@@ -56,6 +56,15 @@ extends Node
 ## matched message. Missing stake fields default to 0 (friendly match).
 
 signal matched(opponent: Dictionary)
+## Match found (2026-11-28 match-start fix / VS pairing screen): fires
+## the moment a validated match is joined and the P2P mesh begin
+## starts (join_match -> _begin_p2p_match), with the same matched
+## payload the lobby consumes (players, seats, stakes, match_id).
+## The pairing screen shows both players + pooled stakes from this
+## while the mesh connects; `matched` still fires only once the mesh
+## is up (game start). Nothing listens yet — the VS-screen worker
+## wires Main to this signal.
+signal match_found(payload: Dictionary)
 signal lobby_ready_received(data: Dictionary) # v11 lobby: a room-mate tapped READY
 signal shot_received(data: Dictionary)
 signal state_received(data: Dictionary)
@@ -98,6 +107,10 @@ const TRANSPORT_LEGACY_ENET := 2
 var transport := TRANSPORT_P2P
 ## P2P connection timeout (plan §1.4): 20 s from offer to CONNECTED.
 const P2P_CONNECT_TIMEOUT := 20.0
+## P2P offer retry interval (2026-11-28 match-start fix): the first
+## offer goes out before the peer joins the match channel, so it is
+## re-issued every 2 s until the peer answers (see _p2p_retry_offers).
+const P2P_OFFER_RETRY_INTERVAL := 2.0
 ## P2P search poll interval (plan §1.3): find_match every 2 s.
 const P2P_POLL_INTERVAL := 2.0
 ## P2P invite wait (same as the old server room hold): 180 s.
@@ -140,6 +153,7 @@ var _p2p_remote_desc_set := {} # peer_id -> bool (remote SDP applied)
 var _p2p_connected_peers := {} # peer_id -> bool (mesh peer_connected)
 var _p2p_all_connected := false
 var _p2p_connect_elapsed := 0.0
+var _p2p_offer_retry_accum := 0.0 # time since the last offer retry (see _p2p_retry_offers)
 var _p2p_searching := false # random queue search in progress (P2P)
 var _p2p_search_starting := false # insert in flight — the first tick
 	# must not fire until the queue row is confirmed landed (2026-11-28:
@@ -804,10 +818,33 @@ func _p2p_tick() -> void:
 				_p2p_poll_busy = false
 				return
 			elif is_not_in_queue_error(data):
-				# Self-heal (2026-11-28): my queue row is gone — put it
-				# back and keep polling. No fail-fast: the re-insert
-				# either lands (the next tick pairs us) or the next
-				# tick says "not in the queue" again and we retry.
+				# NOT-IN-QUEUE (2026-11-28 match-start fix): my queue
+				# row is gone — the other side's find_match may
+				# already have paired us (the winner's call deletes
+				# BOTH queue rows). Poll for a match containing me
+				# FIRST and join it; only re-insert the queue row
+				# when no such match exists. Re-inserting blindly
+				# leaves me queued while already matched, and a
+				# third player can then pair me away from the formed
+				# match. The shared poll below still runs when the
+				# row is re-inserted (it finds nothing new that
+				# tick) — the extra GET only happens on this branch.
+				var prow: Array = await sb3.poll_matches_for_me(_p2p_my_id)
+				if not _p2p_searching:
+					_p2p_poll_busy = false
+					return # cancelled while polling
+				var MatchStateScript0: GDScript = load("res://scripts/match_state.gd")
+				var prowl: Dictionary = MatchStateScript0.pick_match_row(prow, _p2p_my_id, "", String(_p2p_search.get("mode", "2p")))
+				if not prowl.is_empty():
+					print("[MATCH] not-in-queue but a match already exists %s — joining it, no re-queue" % String(prowl.get("id", "")))
+					await join_match(String(prowl.get("id", "")), prowl)
+					_p2p_poll_busy = false
+					return
+				# Self-heal (2026-11-28): my queue row is gone and no
+				# match exists — put it back and keep polling. No
+				# fail-fast: the re-insert either lands (the next
+				# tick pairs us) or the next tick says "not in the
+				# queue" again and we retry.
 				print("[MATCH] find_match says not in queue — re-inserting row (self-heal)")
 				var s := _p2p_search
 				var healed = await sb3.queue_insert(queue_row(_p2p_my_id, String(s.get("name", "Player")), int(s.get("level", 1)), int(s.get("table", 0)), int(s.get("stake", 0)), String(s.get("mode", "2p"))))
@@ -1050,8 +1087,14 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	_p2p_match_id = match_id
 	_p2p_players = players.duplicate(true)
 	_p2p_connect_elapsed = 0.0
+	_p2p_offer_retry_accum = 0.0
 	_p2p_failed = false
 	_p2p_all_connected = false
+	# Pairing-screen hook (2026-11-28 match-start fix / VS screen):
+	# the match is validated + stored — hand it to the UI now, so the
+	# pairing screen can show both players + pooled stakes while the
+	# mesh connects. `matched` still fires only once the mesh is up.
+	match_found.emit(p2p_matched_payload(_p2p_players, _p2p_my_seat, match_id))
 	# Signalling: listen for offers/answers/ICE on the match channel.
 	var sb7 := _sb()
 	if sb7 != null:
@@ -1282,9 +1325,62 @@ func _p2p_poll_connections(delta: float) -> void:
 		if st == 4 or st == 5: # FAILED / CLOSED
 			_fail_p2p("Could not connect to the other player — they may be behind a strict network. Try again, or play NEARBY on the same Wi-Fi.")
 			return
+	# Offer retry (2026-11-28 match-start fix): re-issue an
+	# unanswered offer every P2P_OFFER_RETRY_INTERVAL (see
+	# _p2p_retry_offers). Runs until the mesh connects or fails.
+	_p2p_offer_retry_accum += delta
+	if _p2p_offer_retry_accum >= P2P_OFFER_RETRY_INTERVAL:
+		_p2p_offer_retry_accum = 0.0
+		_p2p_retry_offers()
 	_p2p_maybe_connected()
 	if not _p2p_all_connected and _p2p_connect_elapsed >= P2P_CONNECT_TIMEOUT:
 		_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi.")
+
+## Re-issue my offer to every peer that has not answered yet
+## (2026-11-28 match-start fix — the root cause of the 18:36 retest
+## failure). The first offer is broadcast the moment the match
+## begins — but the peer only joins the match Broadcast channel once
+## it discovers the match (up to ~2 s later via polling), so
+## Broadcast drops the first offer and the mesh can never connect:
+## the phone sits at FINDING OPPONENT until the 20 s timeout. The
+## retry closes that window: every 2 s, any peer I should offer to
+## whose answer has not arrived gets a fresh offer.
+## A second create_offer() on the SAME connection is rejected by
+## Godot 4.3 (the state leaves NEW after the first offer), so the
+## retry builds a FRESH connection per peer: create it, add it to the
+## mesh FIRST, then close the old one — that order never trips the
+## mesh peer_disconnected signal (probed headless 2026-11-28: two
+## offers delivered, zero disconnect events). Only the offering side
+## retries (the lower seat — should_offer); the answerer never
+## offers, and a peer whose answer arrived (remote desc set) is
+## never re-offered. Buffered ICE for the replaced connection is
+## dropped with it (it belongs to the dead connection's ufrag).
+func _p2p_retry_offers() -> void:
+	if _mesh == null or _p2p_failed or _p2p_all_connected or _p2p_match_id == "":
+		return
+	for pid in _p2p_opponent_peer_ids():
+		var peer_id := int(pid)
+		if bool(_p2p_remote_desc_set.get(peer_id, false)):
+			continue # answered already — nothing to retry
+		var seat := peer_id - 1
+		if not P2PSignalling.should_offer(_p2p_my_seat, seat):
+			continue # I answer this peer; I never offer to it
+		var old = _p2p_conns.get(peer_id)
+		var conn = _p2p_create_conn(peer_id)
+		if conn == null:
+			print("[MATCH] P2P_OFFER_RETRY_ABORT match=%s reason=connection to seat %d unavailable" % [_p2p_match_id, seat])
+			continue
+		# Add the fresh connection to the mesh BEFORE closing the old
+		# one (see the header comment — the other order trips
+		# peer_disconnected and fails the match).
+		_mesh.add_peer(conn, peer_id)
+		if old != null:
+			old.close()
+		var oerr: int = conn.create_offer()
+		if oerr != OK:
+			print("[MATCH] P2P_OFFER_RETRY_FAIL match=%s seat=%d %s" % [_p2p_match_id, seat, error_string(oerr)])
+			continue
+		print("[MATCH] P2P_OFFER_RETRY match=%s seat=%d" % [_p2p_match_id, seat])
 
 ## Fail a P2P connection/search: tell the peer (best-effort bye),
 ## tear down, and surface ONE clear error through queue_failed
@@ -1337,6 +1433,7 @@ func _clear_p2p() -> void:
 	_p2p_rpc_in_flight.clear() # round 4: no stale single-flight entry
 	_p2p_all_connected = false
 	_p2p_connect_elapsed = 0.0
+	_p2p_offer_retry_accum = 0.0
 	_p2p_match_id = ""
 	_p2p_players = []
 	var sb12 := _sb()
