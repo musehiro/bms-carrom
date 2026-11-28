@@ -112,6 +112,8 @@ var _ai_wait := 0.0
 var _ai_shot := {}
 var _ai_stage := 0
 var _accum := 0.0
+# F8: max physics catch-up steps per _physics_process frame.
+const MAX_PHYSICS_STEPS := 3
 var _prev_striker_vel := Vector2.ZERO
 var _msg_timer := 0.0
 
@@ -475,7 +477,13 @@ func _physics_process(delta: float) -> void:
 	if phase != "shooting":
 		return
 	_accum += delta
-	while _accum >= CarromPhysics.FIXED_DT:
+	# F8: cap the catch-up (max 3 steps per frame, drop the rest).
+	# Without this, one hitch (ad load, GC, a slow frame) banks time
+	# and the next frame runs many catch-up steps — each O(n^2) over
+	# the pieces — which makes that frame slower still (spiral).
+	var steps := 0
+	while _accum >= CarromPhysics.FIXED_DT and steps < MAX_PHYSICS_STEPS:
+		steps += 1
 		_accum -= CarromPhysics.FIXED_DT
 		var hit := CarromPhysics.step(pieces, CarromPhysics.FIXED_DT)
 		for p in hit:
@@ -487,6 +495,10 @@ func _physics_process(delta: float) -> void:
 		elif (v.y > 0.0) != (_prev_striker_vel.y > 0.0) and absf(v.y) > 60.0:
 			Sfx.cushion()
 		_prev_striker_vel = v
+	# F8: capped above — drop whatever time is still banked so the
+	# next frame does not re-pay it (the spiral-of-death remainder).
+	if steps >= MAX_PHYSICS_STEPS:
+		_accum = 0.0
 	if CarromPhysics.all_stopped(pieces):
 		phase = "settling"
 		_resolve_shot()

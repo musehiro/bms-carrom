@@ -5,7 +5,14 @@ extends Node2D
 ## aim guide and pocketing puffs. All procedural — no image assets.
 
 var pieces: Array = []
-var board_id := "classic"
+# F2: the static board (wood, frame, markings, grain, pockets) is
+# rendered ONCE into a SubViewport texture and blitted each frame;
+# only pieces, aim, puffs, the pocket glow and labels redraw. The
+# setter re-renders the cache whenever the board theme changes.
+var board_id := "classic":
+	set(v):
+		board_id = v
+		_invalidate_static()
 var striker_id := "classic"
 # Full-screen warm backdrop + glow behind the board (match only). The home
 # mini board must NOT draw it: it is scaled/offset and would paint over the
@@ -74,6 +81,44 @@ var _grain: Array = []
 var _puffs: Array = []
 var _font: Font
 
+# F2 static-board cache: the painter is a second BoardView living
+# inside _static_vp; it draws the static board once (UPDATE_ONCE)
+# and the main view blits its texture. The cache rect is the frame
+# rect grown by STATIC_MARGIN so the drop shadows (which spill up
+# to ~37 px past the frame) are inside the texture, not clipped.
+# _is_static_painter stops the painter building its own nested cache.
+const STATIC_MARGIN := 40.0
+var _is_static_painter := false
+var _static_vp: SubViewport = null
+var _static_painter: BoardView = null
+var _static_dirty := true
+# F2 proof counter: how many times the static painter actually drew.
+# Must stay 1 across frames (2 after one theme change) — if it grew
+# every frame the cache would be a re-render, not a cache.
+var _static_draws := 0
+
+func _cache_rect() -> Rect2:
+	var c := CarromPhysics.BOARD_CENTER
+	var half := CarromPhysics.SURFACE_HALF
+	var frame := CarromPhysics.FRAME
+	return Rect2(c - Vector2(half + frame, half + frame), Vector2(2.0 * (half + frame), 2.0 * (half + frame))).grow(STATIC_MARGIN)
+
+func _invalidate_static() -> void:
+	_static_dirty = true
+	if _static_painter != null:
+		_static_painter.board_id = board_id
+		# The painter never queue_redraw()s itself (its _process
+		# early-returns by design) — mark its canvas dirty so the
+		# one-shot viewport update has something new to draw.
+		_static_painter.queue_redraw()
+	if _static_vp != null:
+		# Re-arm the one-shot render. The mode property stays
+		# UPDATE_ONCE after the first render in Godot 4.3, and setting
+		# it to the value it already has does NOT re-trigger — so flip
+		# through DISABLED first to force the change.
+		_static_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_static_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 # Graphics-quality tier (Grok plan step 6, adapted to 2D): the extra
 # glow/shadow/grain layers below are skipped on low-end GPUs so the
 # board stays fast on cheap phones. Detected once, in _ready, from the
@@ -82,15 +127,24 @@ var quality_low := false
 const GRAIN_HIGH := 44
 const GRAIN_LOW := 26
 
-func _is_low_end_gpu() -> bool:
-	var adapter := RenderingServer.get_video_adapter_name()
+# F12: widened low-end detection. Entry parts added: Adreno 710/720
+# and Mali-G68/G78. Two fixes in one: (a) the old "Adreno 5"/"Adreno 6"
+# tags never matched a real GL_RENDERER string, which reads
+# "Adreno (TM) 540" — so the "(TM)" forms are listed too, and the old
+# families finally match; (b) a bare "Adreno 7" substring would wrongly
+# catch the Adreno 730/740 flagships (8 Gen 1/2), so the entry 71x/72x
+# parts are listed explicitly and 730/740 stay full quality.
+static func is_low_end_gpu_name(adapter: String) -> bool:
 	if adapter == "":
 		return false
-	var low := ["Adreno 5", "Adreno 6", "Mali-G31", "Mali-G52", "Mali-G57", "Mali-T", "PowerVR GE8"]
+	var low := ["Adreno 5", "Adreno 6", "Adreno (TM) 5", "Adreno (TM) 6", "Adreno (TM) 710", "Adreno (TM) 720", "Mali-G31", "Mali-G52", "Mali-G57", "Mali-G68", "Mali-G78", "Mali-T", "PowerVR GE8"]
 	for tag in low:
 		if tag in adapter:
 			return true
 	return false
+
+func _is_low_end_gpu() -> bool:
+	return is_low_end_gpu_name(RenderingServer.get_video_adapter_name())
 
 func _ready() -> void:
 	_font = ThemeDB.fallback_font
@@ -101,11 +155,37 @@ func _ready() -> void:
 	for i in range(grain_count):
 		var x := CarromPhysics.BOARD_CENTER.x - CarromPhysics.SURFACE_HALF + rng.randf() * 2.0 * CarromPhysics.SURFACE_HALF
 		_grain.append({"x": x, "amp": rng.randf_range(2.0, 7.0), "phase": rng.randf() * TAU, "dark": rng.randf_range(0.03, 0.07)})
+	if not _is_static_painter:
+		_build_static_cache()
+
+## F2: build the off-screen static renderer. The painter draws the
+## static board in board-local coords, shifted so the cache rect's
+## top-left lands at the SubViewport origin; the main view then blits
+## the texture back at the cache rect. Same seed => identical grain.
+func _build_static_cache() -> void:
+	var rect := _cache_rect()
+	_static_vp = SubViewport.new()
+	_static_vp.size = Vector2i(int(rect.size.x), int(rect.size.y))
+	_static_vp.transparent_bg = true
+	_static_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(_static_vp)
+	_static_painter = BoardView.new()
+	_static_painter._is_static_painter = true
+	_static_painter.board_id = board_id
+	_static_painter.draw_backdrop = false
+	_static_painter.show_labels = false
+	_static_painter.position = -rect.position
+	_static_vp.add_child(_static_painter)
+	_static_dirty = false
 
 func spawn_puff(pos: Vector2, color: Color) -> void:
 	_puffs.append({"pos": pos, "life": 0.35, "max": 0.35, "color": color})
 
 func _process(delta: float) -> void:
+	# F2: the static painter never re-renders on its own — it only
+	# redraws when _invalidate_static() re-arms UPDATE_ONCE.
+	if _is_static_painter:
+		return
 	for i in range(_puffs.size() - 1, -1, -1):
 		_puffs[i]["life"] -= delta
 		if _puffs[i]["life"] <= 0.0:
@@ -113,15 +193,16 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	var board: Dictionary = ShopData.board_by_id(board_id)
+	# F2: the static painter draws the board once off-screen; this
+	# view blits the cached texture and draws only the moving parts.
+	if _is_static_painter:
+		_static_draws += 1
+		_draw_static()
+		return
 	var c := CarromPhysics.BOARD_CENTER
 	var half := CarromPhysics.SURFACE_HALF
 	var frame := CarromPhysics.FRAME
-	var surf: Color = board["surface"]
-	var surf2: Color = board["surface2"]
-	var frame_c: Color = board["frame"]
-	var line_c: Color = board["line"]
-	var accent: Color = board["accent"]
+	# (surf/frame/line/accent live in _draw_static now.)
 
 	# Full-screen backdrop (v11 lighting: calm warm-neutral ivory ->
 	# sand, NOT vivid teal — the wood board is the hero now; the
@@ -148,6 +229,50 @@ func _draw() -> void:
 			# light (skipped on low-end GPUs).
 			if not quality_low:
 				draw_circle(c, half + frame + 250.0, Color(1.0, 0.88, 0.62, 0.02), true, -1.0, true)
+	# Static board: one blit of the cached render (F2). Fallback:
+	# no cache yet (not in the tree) — draw it directly, old behaviour.
+	if _static_vp != null:
+		draw_texture_rect(_static_vp.get_texture(), _cache_rect(), false)
+		_static_dirty = false
+	else:
+		_draw_static()
+	# Pocket glow (animated pulse — dynamic, never in the cache).
+	if pocket_glow >= 0:
+		var pockets := CarromPhysics.pocket_centers()
+		var pp: Vector2 = pockets[pocket_glow]
+		var t := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
+		draw_arc(pp, CarromPhysics.POCKET_R + 7.0, 0, TAU, 32, Color(1.0, 0.85, 0.3, 0.6 + 0.4 * t), 4.0, true)
+	# Coins + striker.
+	for p in pieces:
+		if not p["active"]:
+			continue
+		_draw_piece(p)
+	# Aim guide on top.
+	if aim_visible and aim_mode != "off":
+		_draw_aim_guide()
+	# Puffs.
+	for puff in _puffs:
+		var k := float(puff["life"]) / float(puff["max"])
+		draw_circle(puff["pos"], (1.0 - k) * 26.0 + 6.0, Color(puff["color"], k * 0.7), true, -1.0, true)
+		draw_circle(puff["pos"], (1.0 - k) * 14.0 + 3.0, Color(1, 1, 1, k * 0.5), true, -1.0, true)
+	# Labelled diagram (home only, drawn last so pills sit on top).
+	if show_labels:
+		_draw_labels()
+
+## F2: everything that never moves — frame, wood, grain, markings,
+## centre, pockets (without the animated glow). Drawn once by the
+## static painter into the cache texture; identical pixels to the
+## old every-frame _draw, because it IS the old _draw code, moved.
+func _draw_static() -> void:
+	var board: Dictionary = ShopData.board_by_id(board_id)
+	var c := CarromPhysics.BOARD_CENTER
+	var half := CarromPhysics.SURFACE_HALF
+	var frame := CarromPhysics.FRAME
+	var surf: Color = board["surface"]
+	var surf2: Color = board["surface2"]
+	var frame_c: Color = board["frame"]
+	var line_c: Color = board["line"]
+	var accent: Color = board["accent"]
 	# Frame (rosewood) with a soft drop shadow under the whole board.
 	var frame_rect := Rect2(c - Vector2(half + frame, half + frame), Vector2(2.0 * (half + frame), 2.0 * (half + frame)))
 	# Soft drop shadow under the whole board: three layers, farthest
@@ -278,26 +403,6 @@ func _draw() -> void:
 		draw_arc(p, CarromPhysics.POCKET_R - 2.0, 0, TAU, 24, Color(0.5, 0.4, 0.2, 0.6), 2.0, true)
 		draw_arc(p, CarromPhysics.POCKET_R - 1.0, PI * 1.2, PI * 1.8, 16, Color(1, 1, 1, 0.8), 3.0, true)
 		draw_circle(p + Vector2(-6, -7), 3.5, Color(1, 1, 1, 0.9), true, -1.0, true)
-		if pocket_glow == i:
-			var t := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
-			draw_arc(p, CarromPhysics.POCKET_R + 7.0, 0, TAU, 32, Color(1.0, 0.85, 0.3, 0.6 + 0.4 * t), 4.0, true)
-
-	# Coins + striker.
-	for p in pieces:
-		if not p["active"]:
-			continue
-		_draw_piece(p)
-	# Aim guide on top.
-	if aim_visible and aim_mode != "off":
-		_draw_aim_guide()
-	# Puffs.
-	for puff in _puffs:
-		var k := float(puff["life"]) / float(puff["max"])
-		draw_circle(puff["pos"], (1.0 - k) * 26.0 + 6.0, Color(puff["color"], k * 0.7), true, -1.0, true)
-		draw_circle(puff["pos"], (1.0 - k) * 14.0 + 3.0, Color(1, 1, 1, k * 0.5), true, -1.0, true)
-	# Labelled diagram (home only, drawn last so pills sit on top).
-	if show_labels:
-		_draw_labels()
 
 func _draw_side_markings(c: Vector2, half: float, line_c: Color, accent: Color, side: int) -> void:
 	# side: 0 bottom, 1 top, 2 left, 3 right. ICF geometry from

@@ -8,14 +8,14 @@
 	     @mipmap/icon_background (grey — generated from the broken
 	     icon.png) and the animated icon was @mipmap/icon_foreground
 	     (the small carrom-board icon), so launch flashed grey + a
-	     small icon BEFORE the game's own loading art. NOW: the
-	     background is the same dark brown as the boot splash
+	     small icon BEFORE the game's own loading screen. NOW: the
+	     background is the same dark brown as the engine bg
 	     (project.godot boot_splash/bg_color #100D0A) and the icon is
 	     a transparent drawable, so the system splash is a plain dark
-	     screen that blends seamlessly into the engine boot splash
-	     (art/bms_splash.png — the game's own loading art, first
-	     thing the player sees). Tracked in git and restored by the
-	     CI "Restore tracked Android customizations" step, because
+	     screen that blends seamlessly into the in-game loading
+	     screen (the engine boot splash image was removed
+	     2026-11-28 — the game opens directly into the 0->100 bar).
+	     Tracked in git and restored by the CI step, because
 	     the godot import reinstalls the stock template over it. -->
 	<style name="GodotAppSplashTheme" parent="Theme.SplashScreen">
 		<!-- Set the splash screen background, animated icon, and animation

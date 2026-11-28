@@ -1,9 +1,16 @@
 ---
 name: Android APK
 
-# Builds the BMS Carrom debug APK on every push to main and publishes it
+# Builds the BMS Carrom RELEASE APK on every push to main and publishes it
 # to the "latest" release, so it can be downloaded without a GitHub login:
-# https://github.com/musehiro/bms-carrom/releases/download/latest/BMSCarrom-debug.apk
+# https://github.com/musehiro/bms-carrom/releases/download/latest/BMSCarrom-release.apk
+#
+# Release (2026-11-28, F1): --export-release with the release Godot
+# template (android/build/libs/release/godot-lib.template_release.aar)
+# and the release WebRTC .so — the shipped build was a DEBUG build
+# (debuggable=true, debug template + debug WebRTC .so, ~5.2 MB bigger
+# and slower). The debug keystore doubles as the release keystore:
+# this is a sideload build, not a Play upload.
 #
 # Only `run:` steps are used (no JavaScript actions): the job runs inside the
 # godot-ci container, which may not have Node.js.
@@ -200,14 +207,19 @@ jobs:
           print("\n".join(l for l in open(settings_path).read().splitlines() if l.startswith("export/android")))
           # Point the export preset at the same keystore (the preset wins over
           # editor settings; both are set so either path works).
+          # F1: the release export needs a release keystore too — the
+          # debug keystore doubles as it (sideload build, not Play).
           preset = "export_presets.cfg"
           text = open(preset).read()
           text = re.sub(r'^keystore/debug=.*$', f'keystore/debug="{ks}"', text, flags=re.M)
           text = re.sub(r'^keystore/debug_user=.*$', 'keystore/debug_user="androiddebugkey"', text, flags=re.M)
           text = re.sub(r'^keystore/debug_password=.*$', 'keystore/debug_password="android"', text, flags=re.M)
+          text = re.sub(r'^keystore/release=.*$', f'keystore/release="{ks}"', text, flags=re.M)
+          text = re.sub(r'^keystore/release_user=.*$', 'keystore/release_user="androiddebugkey"', text, flags=re.M)
+          text = re.sub(r'^keystore/release_password=.*$', 'keystore/release_password="android"', text, flags=re.M)
           open(preset, "w").write(text)
           print("--- preset keystore lines ---")
-          print("\n".join(l for l in text.splitlines() if l.startswith("keystore/debug")))
+          print("\n".join(l for l in text.splitlines() if l.startswith("keystore/")))
           PYEOF
 
       - name: Normalize binary assets (repair base64-text files if any)
@@ -269,12 +281,12 @@ jobs:
           test -f android/build/res/drawable/splash_icon_transparent.xml || { echo "ERROR: transparent splash drawable missing"; exit 1; }
           echo "Android customizations restored (intent filter + onNewIntent + dark splash theme present)."
 
-      - name: Export debug APK
+      - name: Export release APK
         run: |
           mkdir -p build
-          godot --headless --export-debug "Android" build/BMSCarrom-debug.apk
+          godot --headless --export-release "Android" build/BMSCarrom-release.apk
           ls -lh build/
-          sha256sum build/BMSCarrom-debug.apk
+          sha256sum build/BMSCarrom-release.apk
 
       - name: Publish APK to "latest" release
         run: |
@@ -289,7 +301,7 @@ jobs:
           if [ -z "$RID" ]; then
             echo "No latest release yet - creating it"
             RESP=$(curl -s -X POST -H "$AUTH" -H "Accept: application/vnd.github+json" \
-              -d '{"tag_name":"latest","name":"Latest build","body":"Latest debug APK built from main. Install on Android to play.","draft":false,"prerelease":true}' \
+              -d '{"tag_name":"latest","name":"Latest build","body":"Latest release APK built from main. Install on Android to play.","draft":false,"prerelease":true}' \
               "$API/releases")
             echo "create release response: $RESP"
             RID=$(echo "$RESP" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*' || true)
@@ -297,10 +309,10 @@ jobs:
           echo "release id: $RID"
           test -n "$RID" || { echo "ERROR: could not find or create the latest release"; exit 1; }
           # Find the old asset's id with real JSON parsing: the assets list is
-          # compact JSON, so the old grep for '"name": "BMSCarrom-debug.apk"'
-          # (with a space) never matched and the old asset was never deleted,
+          # compact JSON, so a grep for '"name": "BMSCarrom-release.apk"'
+          # (with a space) never matches and the old asset is never deleted,
           # which made every upload fail with already_exists (runs #10-#29).
-          AID=$(curl -s -H "$AUTH" "$API/releases/$RID/assets" | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['id'] for a in d if isinstance(a,dict) and a.get('name')=='BMSCarrom-debug.apk'), ''))" 2>/dev/null || true)
+          AID=$(curl -s -H "$AUTH" "$API/releases/$RID/assets" | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['id'] for a in d if isinstance(a,dict) and a.get('name')=='BMSCarrom-release.apk'), ''))" 2>/dev/null || true)
           echo "old asset id: ${AID:-none}"
           if [ -n "$AID" ]; then
             echo "deleting old asset $AID"
@@ -308,19 +320,19 @@ jobs:
             sleep 3
           fi
           UPLOAD=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
-            --data-binary @build/BMSCarrom-debug.apk \
-            "https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=BMSCarrom-debug.apk")
+            --data-binary @build/BMSCarrom-release.apk \
+            "https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=BMSCarrom-release.apk")
           # Safety net: if the upload still hit already_exists (delete was slow),
           # delete again and retry the upload once.
           if echo "$UPLOAD" | grep -q 'already_exists'; then
             echo "upload hit already_exists - deleting and retrying once"
-            AID2=$(curl -s -H "$AUTH" "$API/releases/$RID/assets" | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['id'] for a in d if isinstance(a,dict) and a.get('name')=='BMSCarrom-debug.apk'), ''))" 2>/dev/null || true)
+            AID2=$(curl -s -H "$AUTH" "$API/releases/$RID/assets" | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['id'] for a in d if isinstance(a,dict) and a.get('name')=='BMSCarrom-release.apk'), ''))" 2>/dev/null || true)
             if [ -n "$AID2" ]; then curl -s -X DELETE -H "$AUTH" "$API/releases/assets/$AID2"; sleep 3; fi
             UPLOAD=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
-              --data-binary @build/BMSCarrom-debug.apk \
-              "https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=BMSCarrom-debug.apk")
+              --data-binary @build/BMSCarrom-release.apk \
+              "https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=BMSCarrom-release.apk")
           fi
-          echo "$UPLOAD" | grep -q 'BMSCarrom-debug.apk' || { echo "ERROR: asset upload failed:"; echo "$UPLOAD"; exit 1; }
+          echo "$UPLOAD" | grep -q 'BMSCarrom-release.apk' || { echo "ERROR: asset upload failed:"; echo "$UPLOAD"; exit 1; }
           echo "APK published:"
-          echo "https://github.com/$REPO/releases/download/latest/BMSCarrom-debug.apk"
+          echo "https://github.com/$REPO/releases/download/latest/BMSCarrom-release.apk"
 ---

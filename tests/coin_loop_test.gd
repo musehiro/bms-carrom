@@ -7,8 +7,9 @@ extends SceneTree
 ##   * Full loop through the real Save autoload (snapshot/restore so the
 ##     test never changes the developer's save): broke -> ad grant ->
 ##     can stake -> lock a stake -> win the pot -> can queue again.
-##   * Boot splash: art/bms_splash.png is a real PNG (not base64 text),
-##     720x1280, and project.godot points the boot splash at it.
+##   * Boot splash REMOVAL (2026-11-28): the static image is gone and
+##     project.godot sets no boot splash image or minimum display time,
+##     so the game opens directly into the loading screen.
 ## Run: godot --headless --path . -s tests/coin_loop_test.gd
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -139,28 +140,16 @@ func _test_full_loop_via_save() -> void:
 	save.save()
 
 # ------------------------------------------------------------ boot splash
+# Splash REMOVAL (2026-11-28, Buddhika): the game must open DIRECTLY
+# into the loading screen (0->100 bar). The old static bms_splash.png
+# showed first with nothing loading behind it, so the image, its
+# minimum display time and the file itself are all gone — these checks
+# pin the REMOVAL, so a re-added splash fails loudly.
 func _test_splash_asset() -> void:
 	var path := "res://art/bms_splash.png"
-	_check("splash: file exists", FileAccess.file_exists(path))
-	var f := FileAccess.open(path, FileAccess.READ)
-	var magic := PackedByteArray()
-	if f:
-		magic = f.get_buffer(8)
-		f.close()
-	var png_sig := PackedByteArray([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-	_check("splash: starts with real PNG magic bytes", magic == png_sig)
-	# The old fault: the file was ASCII base64 text ("iVBORw0KGgo...").
-	var head := FileAccess.get_file_as_string(path).substr(0, 8)
-	_check("splash: is NOT base64 text any more", head != "iVBORw0K", head)
-	var img := Image.new()
-	# NOTE: Image.load_from_file() is STATIC and returns an Image, so
-	# `img.load_from_file(path)` would put an Image in `err` and
-	# `err == OK` would not compile. The instance loader is load().
-	var err: Error = img.load(path)
-	_check("splash: loads as an image", err == OK, str(err))
-	_check("splash: portrait 720x1280", img.get_width() == 720 and img.get_height() == 1280, str(img.get_size()))
-	var centre := img.get_pixel(360, 640)
-	_check("splash: centre pixel is opaque (real art, not blank)", centre.a > 0.0, str(centre))
+	_check("splash: static image file is gone", not FileAccess.file_exists(path))
+	_check("splash: .import file is gone", not FileAccess.file_exists(path + ".import"))
 	var proj := FileAccess.get_file_as_string("res://project.godot")
-	_check("splash: project.godot points the boot splash at it", proj.contains("boot_splash/image=\"res://art/bms_splash.png\""))
-	_check("splash: .import file exists", FileAccess.file_exists("res://art/bms_splash.png.import"))
+	_check("splash: project.godot sets no boot splash image", not proj.contains("boot_splash/image="))
+	_check("splash: project.godot sets no minimum display time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("splash: first-frame colour is still the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))

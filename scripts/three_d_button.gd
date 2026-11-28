@@ -43,7 +43,7 @@ extends Button
 ## OFL-1.1 variable font from https://github.com/google/fonts
 ## (ofl/baloo2/Baloo2[wght].ttf), instantiated with fontTools
 ## varLib.instancer (wght=700) + name-table Bold fix. art/ is the
-## repo's bundled-assets dir (cf. art/bms_splash.png). There is no
+## repo's bundled-assets dir. There is no
 ## project-wide Theme resource in this codebase (project.godot sets
 ## no gui/theme; every screen builds its UI in code), so the font is
 ## applied as a theme override on each button — every UiKit button

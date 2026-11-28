@@ -15,7 +15,7 @@ dest_files=["res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

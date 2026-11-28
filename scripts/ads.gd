@@ -34,6 +34,26 @@ var _load_timeout: Timer = null
 # A warm_up() preload leaves this false and just stays preloaded.
 var _interstitial_show_pending := false
 var _simulated := false
+# F9: AdMob init is deferred off the startup path — the native SDK init
+# call lives in initialize_sdk() below, not in _ready().
+var _sdk_initialized := false
+
+## F9: initialise the AdMob SDK. Safe to call repeatedly (second call
+## is a no-op); no-op on non-Android builds. Called from main after
+## the loading screen shows, NOT from _ready.
+func initialize_sdk() -> void:
+	if _sdk_initialized:
+		return
+	_sdk_initialized = true
+	if OS.has_feature("android"):
+		MobileAds.initialize()
+		# NOTE (v9): the interstitial is NOT preloaded here any more.
+		# Preloading at startup meant a returning player could see a
+		# full-screen ad the moment they finished their first match —
+		# before they had played anything in v9. warm_up() is called
+		# from the home screen, after login, instead.
+	else:
+		print("[Ads] Non-Android build: test ads will be simulated.")
 
 func _ready() -> void:
 	_simulated = not OS.has_feature("android")
@@ -48,26 +68,22 @@ func _ready() -> void:
 	_interstitial_content_cb.on_ad_failed_to_show_full_screen_content = _on_interstitial_show_failed
 	_banner_listener.on_ad_loaded = func() -> void: print("[Ads] Home banner loaded.")
 	_banner_listener.on_ad_failed_to_load = func(err: LoadAdError) -> void: print("[Ads] Home banner failed to load: ", err.message)
-	if OS.has_feature("android"):
-		MobileAds.initialize()
-		# NOTE (v9): the interstitial is NOT preloaded here any more.
-		# Preloading at startup meant a returning player could see a
-		# full-screen ad the moment they finished their first match —
-		# before they had played anything in v9. warm_up() is called
-		# from the home screen, after login, instead.
-	else:
-		print("[Ads] Non-Android build: test ads will be simulated.")
-
-func _is_plugin_live() -> bool:
-	# The native singleton only exists inside a real Android export.
-	return OS.has_feature("android")
+	# F9: NO SDK init here any more — see initialize_sdk().
 
 ## Warm up ads after the player is logged in and on the home screen:
 ## preloads the interstitial so it is instant when it is due (after
 ## every 3rd completed match). Called from main._show_home() — never
 ## before registration.
 func warm_up() -> void:
+	# F9: the SDK must be initialised before any load; _show_home
+	# already called initialize_sdk(), this is the belt-and-braces
+	# path for any other caller.
+	initialize_sdk()
 	_preload_interstitial()
+
+func _is_plugin_live() -> bool:
+	# The native singleton only exists inside a real Android export.
+	return OS.has_feature("android")
 
 ## v9 ad gate — ZERO ads of any kind before registration. Every ad
 ## entry point checks this first, so no caller can show an ad to a

@@ -94,6 +94,10 @@ func _ready() -> void:
 		_show_loading("LOADING GAME", "Starting…")
 		_loading.set_progress(0.0)
 		_loading.set_status("Restoring your sign-in…")
+		# F9: the loading screen is visible now — safe to start the
+		# AdMob SDK init here (off the pre-first-frame path); the bar
+		# animates while the native SDK warms up in the background.
+		Ads.initialize_sdk()
 		# Restore the saved Supabase session FIRST (refresh token) —
 		# Friends uses the Auth uid for Realtime and presence, and
 		# without a session the lobby shows an empty list and this
@@ -286,6 +290,11 @@ func _show_home() -> void:
 	_home.invite_send_chosen.connect(_on_invite_send_chosen)
 	_home.group_invite_send_chosen.connect(_on_group_invite_send_chosen)
 	_home.refresh()
+	# F9 backstop: if home is reached without the loading path (e.g.
+	# shot mode, or a future flow), initialise the SDK here — still
+	# after login, never before registration. Idempotent no-op if the
+	# loading path already ran it.
+	Ads.initialize_sdk()
 	Ads.show_home_banner()
 	# §11 presence: back on home = "online" (heartbeat goes out now).
 	Friends.set_presence_status("online")

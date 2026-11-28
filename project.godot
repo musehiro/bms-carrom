@@ -11,11 +11,13 @@ config/description="Play real carrom online or offline. Real physics, fair match
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.png"
-; BMS boot splash at launch: big gold BMS on black, never the Godot logo.
+; No engine boot splash (2026-11-28, Buddhika): the game must open
+; DIRECTLY into the loading screen (0->100 bar). The old static
+; bms_splash.png showed first with nothing loading behind it, so the
+; image, its minimum display time and the file itself are all gone.
+; The dark bg_color stays: it is the colour of the very first frame
+; before the loading screen draws.
 boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)
-boot_splash/image="res://art/bms_splash.png"
-boot_splash/fullsize=true
-boot_splash/minimum_display_time=500
 
 [display]
 

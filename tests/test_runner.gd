@@ -69,6 +69,7 @@ func _initialize() -> void:
 	_test_google_signin_deep_link()
 	_test_coin_colours_literal()
 	_test_ad_ladder_multi_ad()
+	_test_perf_fixes()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
 	# home.gd's first compile runs before the autoloads register, so the
@@ -1479,10 +1480,13 @@ func _test_google_signin_deep_link() -> void:
 	var main_src := _read_text_file("res://scripts/main.gd")
 	_check("googlesignin: startup loading starts at 0", main_src.contains("set_progress(0.0)"))
 	_check("googlesignin: startup loading reaches 1.0 before home", main_src.contains("set_progress(1.0)"))
-	# Boot splash: the game's own loading art, dark bg, short minimum.
+	# Boot splash REMOVED (2026-11-28, Buddhika): no static image before
+	# the loading screen — the game opens directly into the 0->100 bar.
+	# The dark first-frame colour stays.
 	var proj := _read_text_file("res://project.godot")
-	_check("googlesignin: boot splash is the loading art", proj.contains("boot_splash/image=\"res://art/bms_splash.png\""))
-	_check("googlesignin: boot splash is fullsize", proj.contains("boot_splash/fullsize=true"))
+	_check("googlesignin: no boot splash image set", not proj.contains("boot_splash/image="))
+	_check("googlesignin: no boot splash minimum display time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("googlesignin: static splash file is gone", not FileAccess.file_exists("res://art/bms_splash.png"))
 	_check("googlesignin: boot splash bg is the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))
 	# System splash theme: dark background, transparent icon, drawable exists.
 	var theme := _read_text_file("res://android/build/res/values/themes.xml")
@@ -1659,3 +1663,74 @@ func _test_play_games() -> void:
 	pg.queue_free()
 	pg2.queue_free()
 	pg3.queue_free()
+
+## Splash removal + performance fixes (2026-11-28, F1–F6, F8, F9, F12, F13).
+## Static file/config checks + the pure F12 GPU-name classifier. The F2
+## runtime behaviour (cache texture renders once, theme change
+## re-renders) is proven by tests/perf_fix_test.tscn, which runs with
+## real frames; -s mode has no frames to let a SubViewport render.
+func _image_size(path: String) -> Vector2i:
+	var img := Image.new()
+	if img.load(path) != OK:
+		return Vector2i(-1, -1)
+	return Vector2i(img.get_width(), img.get_height())
+
+func _test_perf_fixes() -> void:
+	# Splash removal (pins the user instruction).
+	var proj := _read_text_file("res://project.godot")
+	_check("perf: no boot splash image", not proj.contains("boot_splash/image="))
+	_check("perf: no boot splash minimum time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("perf: splash png gone", not FileAccess.file_exists("res://art/bms_splash.png"))
+	# F1: release export.
+	var preset := _read_text_file("res://export_presets.cfg")
+	_check("perf: release export path", preset.contains('export_path="build/BMSCarrom-release.apk"'))
+	var wf := _read_text_file("res://.github/workflows/android.yml")
+	_check("perf: CI uses --export-release", wf.contains("--export-release"))
+	_check("perf: CI sets a release keystore", wf.contains("keystore/release="))
+	_check("perf: CI publishes the release asset", wf.contains("BMSCarrom-release.apk") and not wf.contains("BMSCarrom-debug.apk"))
+	_check("perf: CI export is not --export-debug", not wf.contains("--export-debug"))
+	# F2: static board cache (structure; runtime in perf_fix_test).
+	var bv := _read_text_file("res://scripts/board_view.gd")
+	_check("perf: board caches the static board", bv.contains("_draw_static()") and bv.contains("SubViewport"))
+	_check("perf: cache renders once, not every frame", bv.contains("UPDATE_ONCE") and not bv.contains("UPDATE_ALWAYS"))
+	_check("perf: board theme change re-renders the cache", bv.contains("_invalidate_static()"))
+	_check("perf: painter never redraws per frame", bv.contains("_is_static_painter"))
+	# F3: downscaled + lossy art.
+	_check("perf: auth bg is viewport size", _image_size("res://art/bg_auth_green.jpg") == Vector2i(720, 1280))
+	_check("perf: home bg is viewport size", _image_size("res://art/bg_home_wood.jpg") == Vector2i(720, 1280))
+	_check("perf: loading logo is 800 wide", _image_size("res://art/logo_carrom_loading.png").x == 800)
+	_check("perf: play logo is 800 wide", _image_size("res://art/logo_carrom_play.png").x == 800)
+	_check("perf: unreferenced welcome logo is gone", not FileAccess.file_exists("res://art/logo_carrom_welcome.png"))
+	for f in ["art/bg_auth_green.jpg.import", "art/bg_home_wood.jpg.import", "art/logo_carrom_loading.png.import", "art/logo_carrom_play.png.import"]:
+		_check("perf: lossy import: " + f, _read_text_file("res://" + f).contains("compress/mode=1"))
+	# F4/F5: export exclusions.
+	_check("perf: export excludes tests", preset.contains("tests/*"))
+	_check("perf: export excludes admob samples", preset.contains("addons/admob/gdscript/sample/*") and preset.contains("addons/admob/csharp/sample/*"))
+	_check("perf: export excludes unused fonts", preset.contains("orange_juice_2_0.ttf") and preset.contains("arial.ttf"))
+	# F8: physics catch-up cap.
+	var match_src := _read_text_file("res://scripts/match.gd")
+	_check("perf: physics cap is 3 steps", match_src.contains("MAX_PHYSICS_STEPS := 3"))
+	_check("perf: physics loop is bounded", match_src.contains("steps < MAX_PHYSICS_STEPS"))
+	_check("perf: capped remainder is dropped", match_src.contains("_accum = 0.0"))
+	# F9: AdMob init deferred.
+	var ads_src := _read_text_file("res://scripts/ads.gd")
+	_check("perf: ads exposes a deferred init", ads_src.contains("func initialize_sdk()"))
+	_check("perf: ads init is idempotent", ads_src.contains("_sdk_initialized"))
+	_check("perf: MobileAds.initialize runs once, in initialize_sdk", ads_src.count("MobileAds.initialize()") == 1)
+	var main_src := _read_text_file("res://scripts/main.gd")
+	_check("perf: main inits ads after the loading screen shows", main_src.contains("Ads.initialize_sdk()"))
+	# F12: low-end GPU classifier (pure function — real assertions).
+	# Adapter strings use the real GL_RENDERER form ("Adreno (TM) 710").
+	_check("perf: Adreno 710 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 710"))
+	_check("perf: Adreno 720 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 720"))
+	_check("perf: Mali-G68 is low-end", BoardView.is_low_end_gpu_name("Mali-G68"))
+	_check("perf: Mali-G78 is low-end", BoardView.is_low_end_gpu_name("Mali-G78"))
+	_check("perf: Adreno 730 flagship is NOT low-end", not BoardView.is_low_end_gpu_name("Adreno (TM) 730"))
+	_check("perf: Adreno 740 flagship is NOT low-end", not BoardView.is_low_end_gpu_name("Adreno (TM) 740"))
+	_check("perf: old low-end entries still match", BoardView.is_low_end_gpu_name("Mali-G31") and BoardView.is_low_end_gpu_name("Adreno (TM) 630"))
+	_check("perf: empty adapter is not low-end", not BoardView.is_low_end_gpu_name(""))
+	# F13: housekeeping.
+	_check("perf: dead admob music is gone", not FileAccess.file_exists("res://addons/admob/assets/music.ogg"))
+	var icon := Image.new()
+	_check("perf: icon.png loads as a real PNG", icon.load("res://icon.png") == OK and icon.get_width() == 512)
+	_check("perf: icon.png is binary, not base64 text", not _read_text_file("res://icon.png").begins_with("iVBORw0K"))
