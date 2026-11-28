@@ -27,6 +27,12 @@ var _search_watchdog_last_elapsed := -1.0
 var _search_watchdog_still := 0.0
 var _lobby: OnlineLobby = null # v11: the post-match lobby (waiting/ready) — null when no lobby is open
 var _lobby_active := false
+## VS pairing screen (2026-11-28): the random-match flow — full-screen
+## VS screen + coin-drop, replacing the FINDING OPPONENT popup. Only
+## for random searches; invite/friend matches keep the lobby below.
+var _vs: VsPairingScreen = null
+var _vs_active := false
+var _vs_pot := 0 # pooled pot from the match_found payload (both/all stakes)
 var _lobby_data := {} # the server `matched` payload the lobby was opened from
 var _lobby_elapsed := 0.0
 var _lobby_panel: Control = null
@@ -63,6 +69,7 @@ func _ready() -> void:
 	Ads.rewarded_earned.connect(_on_rewarded_earned)
 	Ads.rewarded_failed.connect(_on_rewarded_failed)
 	Net.matched.connect(_on_matched)
+	Net.match_found.connect(_on_match_found) # VS pairing screen (random matches only)
 	Net.lobby_ready_received.connect(_on_lobby_ready_received) # v11 lobby
 	Net.opponent_left.connect(_on_lobby_opponent_left) # v11 lobby only — guarded on _lobby_active; mid-match drops stay with MatchScreen
 	Net.queue_failed.connect(_on_queue_failed)
@@ -216,6 +223,10 @@ func _clear() -> void:
 	_match = null
 	_auth = null
 	_searching = null
+	# VS pairing screen is a child too — never leave a dangling ref.
+	_vs = null
+	_vs_active = false
+	_vs_pot = 0
 	# v11: the lobby popup is a child too — never leave a dangling ref
 	# to a freed panel (the lobby functions null these themselves, but
 	# _clear can also run from paths that never touched the lobby).
@@ -503,6 +514,7 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 	# _close_search_popup clears _searching_active/_search_mode, so
 	# set them again right after.
 	_close_search_popup()
+	_close_vs() # a random VS search is superseded by the invite room
 	_searching_active = true
 	_search_mode = "invite"
 	_searching = Control.new()
@@ -1152,37 +1164,50 @@ func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, wide
 	# _close_search_popup clears _searching_active/_search_mode, so
 	# set them again right after.
 	_close_search_popup()
+	_close_vs()
 	_searching_active = true
 	_search_mode = "internet"
-	_searching = Control.new()
-	UiKit.full_rect(_searching)
-	_tag_search_popup(_searching)
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.75)
-	UiKit.full_rect(dim)
-	_searching.add_child(dim)
-	var pop: Dictionary = UiKit.popup_window("FINDING OPPONENT", Vector2(560, 460))
-	_searching.add_child(pop["dim"])
-	var box: VBoxContainer = pop["box"]
-	if players == 4:
-		_search_status = UiKit.body_label("Searching for 3 more players… 0s\nDoubles — matched within ±2 levels.", 22)
+	if host_ip == "":
+		# Random internet search (2026-11-28): the full-screen VS
+		# pairing screen, NOT the FINDING OPPONENT popup — the popup
+		# and its 15 s "play vs computer instead" bot fallback are
+		# gone for random matches. No status label, no timer, no bot
+		# button: the VS screen is the whole search UI.
+		_search_bot_button = null
+		_search_status = null
+		_show_vs_search()
 	else:
-		_search_status = UiKit.body_label("Searching for an opponent… 0s\nMatched within ±2 levels.", 22)
-	box.add_child(_search_status)
-	var stake_label := UiKit.body_label("Your stake ◉ %d — winning TEAM splits the pot (all four stakes)." % stake, 18) if players == 4 else UiKit.body_label("Your stake ◉ %d — winner takes the pot (your stake + opponent's stake)." % stake, 18)
-	box.add_child(stake_label)
-	_search_bot_button = UiKit.dark_button("NO OPPONENT? PLAY vs COMPUTER INSTEAD", 20)
-	_search_bot_button.visible = false
-	_search_bot_button.pressed.connect(_on_play_bot_from_search)
-	box.add_child(_search_bot_button)
-	var cancel := UiKit.dark_button("CANCEL", 24)
-	cancel.pressed.connect(_cancel_search)
-	box.add_child(cancel)
-	pop["close"].pressed.connect(_cancel_search)
-	if _home:
-		_home.add_child(_searching)
-	else:
-		add_child(_searching)
+		# LAN join (a named host, not a random opponent): the popup
+		# stays — this is not a random search.
+		_searching = Control.new()
+		UiKit.full_rect(_searching)
+		_tag_search_popup(_searching)
+		var dim := ColorRect.new()
+		dim.color = Color(0, 0, 0, 0.75)
+		UiKit.full_rect(dim)
+		_searching.add_child(dim)
+		var pop: Dictionary = UiKit.popup_window("FINDING OPPONENT", Vector2(560, 460))
+		_searching.add_child(pop["dim"])
+		var box: VBoxContainer = pop["box"]
+		if players == 4:
+			_search_status = UiKit.body_label("Searching for 3 more players… 0s\nDoubles — matched within ±2 levels.", 22)
+		else:
+			_search_status = UiKit.body_label("Searching for an opponent… 0s\nMatched within ±2 levels.", 22)
+		box.add_child(_search_status)
+		var stake_label := UiKit.body_label("Your stake ◉ %d — winning TEAM splits the pot (all four stakes)." % stake, 18) if players == 4 else UiKit.body_label("Your stake ◉ %d — winner takes the pot (your stake + opponent's stake)." % stake, 18)
+		box.add_child(stake_label)
+		_search_bot_button = UiKit.dark_button("NO OPPONENT? PLAY vs COMPUTER INSTEAD", 20)
+		_search_bot_button.visible = false
+		_search_bot_button.pressed.connect(_on_play_bot_from_search)
+		box.add_child(_search_bot_button)
+		var cancel := UiKit.dark_button("CANCEL", 24)
+		cancel.pressed.connect(_cancel_search)
+		box.add_child(cancel)
+		pop["close"].pressed.connect(_cancel_search)
+		if _home:
+			_home.add_child(_searching)
+		else:
+			add_child(_searching)
 	if Net.transport == NetClient.TRANSPORT_P2P and NetClient.webrtc_available():
 		# v11 P2P: no server — queue in Supabase, pair via find_match,
 		# connect phone-to-phone. Net emits `matched` when the mesh is
@@ -1242,7 +1267,81 @@ func start_matchmaking(mode: String, widen: bool = false, strict: bool = false) 
 func _on_play_same_two_players() -> void:
 	start_matchmaking("2p", false, true)
 
+## VS pairing screen (2026-11-28) — the random-match flow.
+## `match_found` fires the moment a validated match is joined; the VS
+## screen shows the pairing + coin-drop while the mesh connects.
+## Invite/friend matches never open the VS screen (they keep the
+## lobby) — _vs_active is only true for a random search.
+func _on_match_found(payload: Dictionary) -> void:
+	if not _vs_active or _vs == null or not is_instance_valid(_vs):
+		return
+	_vs.show_found(payload)
+	_vs_pot = _vs.pot_total
+
+## Show the VS pairing screen for the current random search. Added to
+## Main (not to home/mode), so it covers whatever screen launched the
+## search and closing it reveals that screen again.
+func _show_vs_search() -> void:
+	_close_vs()
+	_vs = VsPairingScreen.new()
+	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table)
+	_vs.back_pressed.connect(_cancel_vs_search)
+	add_child(_vs)
+	_vs_active = true
+	_vs_pot = 0
+
+## Free the VS screen (no navigation — the screen underneath shows).
+func _close_vs() -> void:
+	_vs_active = false
+	if _vs != null:
+		_vs.queue_free()
+		_vs = null
+
+## After the VS screen closes (cancel / failure): if the screen that
+## launched the search is still there (mode menu or home), it shows —
+## nothing to do. Only when neither survives (e.g. the search started
+## from the online lobby, which closed itself) go to mode select.
+func _return_after_vs() -> void:
+	if (_mode != null and is_instance_valid(_mode)) or (_home != null and is_instance_valid(_home)):
+		return
+	_open_mode_choice()
+
+## Cancel a random search from the VS back arrow: drop the queue row
+## (a cancelled search is never matched), drop the connection, close
+## the VS screen, return to mode select. Cancelling costs nothing —
+## the stake is only locked when a match starts.
+func _cancel_vs_search() -> void:
+	if not _vs_active:
+		return
+	_searching_active = false
+	_search_mode = ""
+	if Net.is_p2p_searching():
+		Net.cancel_p2p_search()
+	Net.disconnect_client()
+	_close_vs()
+	_return_after_vs()
+
+## Random match, mesh up: hard-cut from the VS screen straight to the
+## board — the lobby step is SKIPPED for random matches. The pooled
+## pot carries into the board top bar (MatchScreen.pot_from_pairing).
+func _start_match_from_vs(data: Dictionary) -> void:
+	if not _vs_active:
+		return
+	var pot := _vs_pot
+	_close_vs()
+	_clear()
+	_build_match_screen(data, pot)
+
 func _on_matched(data: Dictionary) -> void:
+	# Random search + VS screen: skip the lobby, straight to the board.
+	if _vs_active:
+		# Legacy-server path: `matched` can arrive without a prior
+		# `match_found` (no VS pairing shown) — derive the pot from
+		# the payload instead of the (never-set) VS total.
+		if _vs_pot <= 0:
+			_vs_pot = _pot_from_matched_payload(data)
+		_start_match_from_vs(data)
+		return
 	# A match found by DISCOVERY (invite sender sitting on home, not
 	# searching) arrives here with _searching_active false — it must
 	# still open the lobby (2026-11-28: the sender never discovered
@@ -1260,6 +1359,18 @@ func _on_matched(data: Dictionary) -> void:
 	# MatchScreen is built only from _start_match_from_lobby, which
 	# keeps the F2/F3 setup-before-add_child contract.
 	_open_lobby(data)
+
+## Pooled pot from a `matched` payload: sum of the players array's
+## stakes, or your stake + opponent stake for the flat 2p shape.
+func _pot_from_matched_payload(data: Dictionary) -> int:
+	if data.has("players"):
+		var total := 0
+		for p in (data["players"] as Array):
+			if p is Dictionary:
+				total += int(p.get("stake", 0))
+		if total > 0:
+			return total
+	return _search_stake + int(data.get("opp_stake", 0))
 
 ## Take my stake + band from a matched payload's players array (the
 ## row carries every player's stake). No-op when the payload has no
@@ -1354,18 +1465,14 @@ func _maybe_start_from_lobby() -> void:
 	if _lobby != null and _lobby.all_ready() and _lobby.begin_start():
 		_start_match_from_lobby()
 
-## Build the MatchScreen from the stored `matched` payload — the
-## exact body the old _on_matched ran, unchanged apart from reading
-## `data` from _lobby_data. In particular the F2 layer 1 + F3
+## Build the MatchScreen from a `matched` payload — the exact body
+## the old _on_matched ran. In particular the F2 layer 1 + F3
 ## contract is preserved: setup()/setup_4p() BEFORE add_child, so
 ## _ready() builds 4-player rules/HUD and reads the server-assigned
-## breaker instead of rolling its own.
-func _start_match_from_lobby() -> void:
-	if not _lobby_active:
-		return
-	var data: Dictionary = _lobby_data
-	_close_lobby()
-	_clear()
+## breaker instead of rolling its own. `pot` is the pooled pot from
+## the VS pairing screen (0 = no VS screen — the board shows the
+## stakes line as before).
+func _build_match_screen(data: Dictionary, pot: int) -> void:
 	# §11 presence: a match is starting — I am "in_match" now.
 	Friends.set_presence_status("in_match")
 	_match = MatchScreen.new()
@@ -1392,11 +1499,22 @@ func _start_match_from_lobby() -> void:
 			bool(data.get("verified_stakes", false)))
 		_match.setup("online", 0, _search_table, opp_name, opp_level, Net, 0 if you_break else 1, int(stakes["your_stake"]), int(stakes["opp_stake"]))
 		_match.stakes_verified = bool(stakes["verified"])
+	# VS pairing pot pill: the pooled pot carries into the board top
+	# bar (set before add_child so _ready()'s HUD build sees it).
+	_match.pot_from_pairing = pot
 	add_child(_match)
 	_match.exit_to_home.connect(_show_home)
 	# Rematch goes back to the stake picker — the player chooses a fresh
 	# stake for every online match.
 	_match.rematch_requested.connect(func() -> void: _show_online_stake())
+
+func _start_match_from_lobby() -> void:
+	if not _lobby_active:
+		return
+	var data: Dictionary = _lobby_data
+	_close_lobby()
+	_clear()
+	_build_match_screen(data, 0)
 
 ## F13 Phase 2 (v11): the server settled the finished online match.
 ## Forwarded to the match screen, which re-prices the held pot (or
@@ -1473,6 +1591,16 @@ func _cancel_search() -> void:
 	_searching = null
 
 func _on_queue_failed(message: String) -> void:
+	if _vs_active:
+		# Mesh failed after pairing (or the search itself failed):
+		# close the VS screen, toast the failure, back to mode
+		# select — never a silent stall on the pairing screen.
+		_searching_active = false
+		_search_mode = ""
+		_close_vs()
+		_toast(message)
+		_return_after_vs()
+		return
 	if _lobby_active:
 		# The match was already found (lobby open) and then the
 		# server failed — close the lobby and go home, then toast.
@@ -1486,6 +1614,13 @@ func _on_queue_failed(message: String) -> void:
 ## — a mid-match drop is MatchScreen's opponent_left path, and must
 ## not show a "search failed" toast over a live match.
 func _on_connection_lost() -> void:
+	if _vs_active:
+		_searching_active = false
+		_search_mode = ""
+		_close_vs()
+		_toast("Connection to the matchmaking server was lost — check your connection and try again.")
+		_return_after_vs()
+		return
 	if _lobby_active:
 		_close_lobby()
 		_show_home()
@@ -1809,14 +1944,34 @@ func _run_shot_mode() -> void:
 			_open_mode_choice()
 			_capture_after(1.0)
 		"search":
-			# Search with the queue-failed handler disconnected so the popup
-			# stays up (no server here); jump near the 12 s timeout so the
-			# labelled-BOT fallback button is visible in the capture.
+			# Random search (2026-11-28): the VS pairing screen, not
+			# the old FINDING OPPONENT popup — the popup and its bot
+			# fallback are gone. Queue-failed disconnected so the
+			# screen stays up (no server here).
 			_show_home()
 			Net.queue_failed.disconnect(_on_queue_failed)
 			_start_matchmaking(0)
-			_search_elapsed = 11.5
 			_capture_after(1.2)
+		"vs_search":
+			# VS pairing screen, searching state (canned, frozen).
+			_debug_vs("search", 2)
+			_capture_after(1.0)
+		"vs_found":
+			# VS pairing screen, opponent just found (frozen).
+			_debug_vs("found", 2)
+			_capture_after(1.0)
+		"vs_burst":
+			# VS pairing screen, coin burst mid-flight (frozen).
+			_debug_vs("burst", 2)
+			_capture_after(1.0)
+		"vs_pile":
+			# VS pairing screen, pot pile at rest (frozen).
+			_debug_vs("pile", 2)
+			_capture_after(1.0)
+		"vs_4p":
+			# VS pairing screen, 4-player doubles searching (frozen).
+			_debug_vs("search", 4)
+			_capture_after(1.0)
 		"ladder":
 			# Home + the free-coins ladder panel (tiers + current highlight).
 			_show_home()
@@ -1838,11 +1993,10 @@ func _run_shot_mode() -> void:
 			_capture_after(1.0)
 		"search4p":
 			# v6: 4-player doubles search — same as "search" but the 4p
-			# wording (3 more players, team splits the pot).
+			# VS screen (two cards per side, team pot).
 			_show_home()
 			Net.queue_failed.disconnect(_on_queue_failed)
 			_start_matchmaking(100, "", 4)
-			_search_elapsed = 11.5
 			_capture_after(1.2)
 		"win":
 			# v6: the premium win screen — force an online win (stake
@@ -2023,6 +2177,27 @@ func _demo_invite_box_4p() -> void:
 			"p-saman": {"id": "p-saman", "display_name": "Saman", "level": 5},
 		}
 		_home._refresh_invite_box()
+
+## VS pairing screenshot helper (shot mode only): a frozen VS screen
+## in a named state, with a canned 2p/4p pairing. Never used by the
+## game itself — the real screen is driven by Net.match_found.
+func _debug_vs(state_name_want: String, players: int) -> void:
+	var vs := VsPairingScreen.new()
+	vs.setup_search("Bm", 2, players, 1)
+	add_child(vs)
+	_vs = vs
+	_vs_active = true
+	var payload := {"mode": "2p", "opponent": "vishan", "opp_level": 1,
+		"you_break": true, "opp_stake": 100, "match_id": "debug-vs",
+		"players": [{"id": "id-me", "name": "Bm", "level": 2, "stake": 100, "seat": 0},
+			{"id": "id-opp", "name": "vishan", "level": 1, "stake": 100, "seat": 1}]}
+	if players == 4:
+		payload = {"mode": "4p", "your_seat": 0, "breaker_seat": 0, "match_id": "debug-vs",
+			"players": [{"id": "a", "name": "Bm", "level": 2, "stake": 100, "seat": 0},
+				{"id": "b", "name": "vishan", "level": 1, "stake": 100, "seat": 1},
+				{"id": "c", "name": "Nimal", "level": 3, "stake": 100, "seat": 2},
+				{"id": "d", "name": "Saman", "level": 5, "stake": 100, "seat": 3}]}
+	vs.debug_freeze(state_name_want, payload)
 
 func _capture_after(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout

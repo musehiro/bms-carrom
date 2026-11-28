@@ -7,16 +7,19 @@ extends Node
 ## the VISIBLE (old) one was orphaned — its timer never advanced and
 ## its CANCEL/X freed the hidden one.
 ##
-## Reproduces the incident sequence on Main with the mock backend:
-##   1. random search (2 PLAYERS) -> 1 popup, timer advancing
+## 2026-11-28 VS pairing screen: a random search no longer shows a
+## popup at all — it shows the full-screen VS screen. The incident
+## sequence is re-expressed in that world:
+##   1. random search (2 PLAYERS) -> VS screen, 0 popups, timer advancing
 ##   2. _on_group_ready fires for an old accepted group (stake 500)
-##      while the random search is still running -> still exactly
-##      1 popup (the invite one), timer advancing
+##      while the random search is still running -> the VS screen is
+##      GONE and exactly 1 popup (the invite one) shows, timer advancing
 ##   3. CANCEL -> 0 popups
 ##   4. watchdog: orphan a popup (visible, no active search) -> the
 ##      watchdog force-closes it within ~1 s
-## On unfixed code step 2 leaves 2 popups, step 3 leaves 1 orphan,
-## and step 4 never closes anything.
+## On unfixed code step 2 leaves the VS screen up under the invite
+## popup (or 2 popups, pre-VS), step 3 leaves 1 orphan, and step 4
+## never closes anything.
 ## Run: godot --headless --path . --resolution 720x1280
 ##      res://tests/search_popup_stuck_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
@@ -127,19 +130,22 @@ func _run() -> void:
 	Save.account_id = Supabase.user_id
 	Save.save()
 
-	# --- Step 1: random search -> exactly 1 popup, timer advancing.
+	# --- Step 1: random search -> VS screen, 0 popups, timer advancing.
 	_main._start_matchmaking(100, "", 2)
 	await get_tree().create_timer(1.0).timeout
-	_check("random search shows exactly 1 popup", _count_visible_search_popups(_main) == 1, str(_count_visible_search_popups(_main)))
+	_check("random search shows the VS screen", _main._vs != null and is_instance_valid(_main._vs) and _main._vs_active)
+	_check("random search shows exactly 0 popups", _count_visible_search_popups(_main) == 0, str(_count_visible_search_popups(_main)))
 	_check("random search timer advances", _main._search_elapsed > 0.5, str(_main._search_elapsed))
 
 	# --- Step 2: an old accepted group fires while the random search
-	# is still running (the incident) -> still exactly 1 popup, and
-	# it is the invite one; the random popup must be GONE.
+	# is still running (the incident) -> the VS screen must be GONE
+	# and still exactly 1 popup (the invite one); the random VS
+	# screen must not linger under/over it.
 	_main._on_group_ready("old-group-test", [{"stake": 500, "mode": "2p", "id": "x"}])
 	await get_tree().create_timer(0.5).timeout
+	_check("invite re-fire closes the VS screen", _main._vs == null and not _main._vs_active)
 	_check("invite re-fire leaves exactly 1 popup", _count_visible_search_popups(_main) == 1, str(_count_visible_search_popups(_main)))
-	_check("invite popup replaced the random one", _main._search_mode == "invite" and _main._searching_active)
+	_check("invite popup replaced the random search", _main._search_mode == "invite" and _main._searching_active)
 	_check("invite search timer advances", _main._search_elapsed > 0.2, str(_main._search_elapsed))
 	await get_tree().create_timer(1.0).timeout
 	_check("invite popup still exactly 1 after a second", _count_visible_search_popups(_main) == 1, str(_count_visible_search_popups(_main)))
@@ -152,7 +158,9 @@ func _run() -> void:
 
 	# --- Step 4: watchdog — orphan a popup (visible, no active
 	# search, timer frozen) and the watchdog must force-close it.
-	_main._start_matchmaking(100, "", 2)
+	# The orphaned popup is an invite WAITING popup (random searches
+	# have no popup to orphan any more).
+	_main._join_invite_room("grp-watchdog", "2p", 100, false)
 	await get_tree().create_timer(0.5).timeout
 	_check("watchdog setup: 1 popup before orphaning", _count_visible_search_popups(_main) == 1, str(_count_visible_search_popups(_main)))
 	_main._searching = null # simulate the orphan: the popup is still

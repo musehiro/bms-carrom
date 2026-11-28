@@ -25,6 +25,11 @@ var difficulty := 1 # 0 Easy, 1 Medium, 2 Hard, 3 Advanced, 4 Expert, 5 Master
 var table := 0 # online matchmaking band (from Stakes.band_for_stake): 0 <250, 1 <1000, 2 >=1000
 var your_stake := 0 # online: own stake, locked (deducted) at match start
 var opp_stake := 0 # online 2p: opponent's stake, from the server's matched message
+## VS pairing pot (2026-11-28): the pooled pot from the VS pairing
+## screen (sum of all players' stakes), carried into the board top
+## bar as a visible "Pot ◉ N" pill. 0 = no VS screen (invite/lobby
+## matches, solo, tour) — the stakes line shows as before.
+var pot_from_pairing := 0
 # F13 Phase 2 (v11): true when the server verified both stakes and put
 # them in the matched payload (verified_stakes=true) — the pot then
 # uses ONLY the server-sent stakes, never the claimed ones. False for
@@ -1694,6 +1699,10 @@ func _update_hud() -> void:
 				stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
 			else:
 				stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
+			# VS pairing pot pill: the pooled pot from the pairing
+			# screen replaces the stakes line in the top bar.
+			if pot_from_pairing > 0:
+				stake_l.text = "Pot ◉ %d" % pot_from_pairing
 	if player_count == 4:
 		# Top panel lists the three other players in seat order, with
 		# a team tag (PARTNER = my team, OPP = the other team).

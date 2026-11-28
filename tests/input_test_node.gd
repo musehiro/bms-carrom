@@ -7,7 +7,7 @@ extends Node
 ##   B: direct _unhandled_input call slides (control — proves handler logic)
 ##   C: real pull-back aim + release fires a shot
 ##   D: PLAY opens a mode choice (never straight into matchmaking)
-##   E: online search offers a labelled-BOT fallback after ~12 s
+##   E: online search shows the VS pairing screen, no BOT fallback
 ## Run headless: godot --headless --path . res://tests/input_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -173,20 +173,25 @@ func _run() -> void:
 		var mode_ok := _main._mode != null and _main._mode.bot_button != null and _main._mode.two_players_button != null and _main._mode.four_players_button != null
 		print("INFO: after PLAY pressed: searching_active=", _main._searching_active, " mode screen=", mode_ok)
 		_check("D: PLAY opens the three-button Play menu", mode_ok)
-	# --- E: online search offers a labelled-BOT fallback after ~12 s ---
+	# --- E: online search shows the VS pairing screen — NO labelled-BOT
+	# fallback (2026-11-28: the FINDING OPPONENT popup + its 15 s bot
+	# offer are gone for random matches; the VS screen is the search
+	# UI, with only the back arrow to cancel). ---
 	# Isolate the timer from the Net failure path: disconnect the queue-failed
-	# handler so the search popup stays up (on a real phone the connection
-	# attempt hangs; in headless it fails fast and would tear the popup down).
+	# handler so the search stays up (on a real phone the connection
+	# attempt hangs; in headless it fails fast and would tear it down).
 	Net.queue_failed.disconnect(_main._on_queue_failed)
 	_main._start_matchmaking(0)
 	await _frames(5)
-	_check("E: search popup stays up", _main._searching != null)
-	if _main._searching != null:
+	_check("E: VS pairing screen stays up", _main._vs != null and _main._vs_active)
+	if _main._vs != null:
 		_main._search_elapsed = 11.9
 		await _frames(30)
 		var bot_visible: bool = _main._search_bot_button != null and is_instance_valid(_main._search_bot_button) and _main._search_bot_button.visible
 		print("INFO: bot fallback visible after 12 s: ", bot_visible)
-		_check("E: search offers labelled-BOT fallback after 12 s", bot_visible)
+		_check("E: NO labelled-BOT fallback after 12 s", not bot_visible)
+		_check("E: VS screen still searching after 12 s", _main._vs.state_name() == "searching")
+		_check("E: VS back arrow is the only control", _main._vs._back_button != null and _main._vs._back_button.visible)
 	_finish()
 
 func _finish() -> void:

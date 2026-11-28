@@ -23,11 +23,11 @@ extends Node
 ##   F1b: real tap on BACK returns to the home screen
 ##   F2: real tap on PLAY WITH A BOT shows the loading screen (no difficulty popup)
 ##   F3: after the loading screen a solo match starts vs a random bot
-##   F4: real tap on 2 PLAYERS — 1 VS 1 starts the search popup at
-##      stake 100 with NO stake picker (with the 12 s BOT fallback
-##      visible after fast-forward)
-##   F5: real tap on 4 PLAYERS — DOUBLES starts the 4p search popup
-##      (3 more players), and CANCEL closes it
+##   F4: real tap on 2 PLAYERS — 1 VS 1 starts the VS pairing screen
+##      at stake 100 with NO stake picker and NO bot fallback after
+##      12 s; the VS back arrow cancels back to mode select
+##   F5: real tap on 4 PLAYERS — DOUBLES starts the 4p VS screen
+##      (2 cards per side), and the back arrow leaves the search
 ##   L3: the home ONLINE tile also opens the stake picker and the
 ##      2P/4P choice — before the fix it jumped straight to 2-player
 ##      matchmaking with no player-count choice.
@@ -212,7 +212,8 @@ func _run() -> void:
 	if _main._match != null:
 		_check("F3: solo match is free (no stake)", _main._match.your_stake == 0 and _main._match.mode == "solo")
 	# --- F4 (2026-11-28): 2 PLAYERS — 1 VS 1 auto-connects — NO stake
-	# picker, straight to the search popup at stake 100 ---
+	# picker, straight to the VS pairing screen at stake 100 (the
+	# FINDING OPPONENT popup + 12 s BOT fallback are gone) ---
 	_main._show_home()
 	await _frames(5)
 	home = _main._home
@@ -226,24 +227,27 @@ func _run() -> void:
 	Net.queue_failed.disconnect(_main._on_queue_failed)
 	await _tap(_center(two_btn))
 	var picker_btn := _find_button(_main, "100")
-	print("INFO: after 2 PLAYERS tap: searching=", _main._searching, " active=", _main._searching_active, " stake=", _main._search_stake, " picker100=", picker_btn)
+	print("INFO: after 2 PLAYERS tap: vs=", _main._vs, " active=", _main._vs_active, " stake=", _main._search_stake, " picker100=", picker_btn)
 	_check("F4: 2 PLAYERS skips the stake picker (no 100 quick button)", picker_btn == null)
-	_check("F4: 2 PLAYERS starts the search popup", _main._searching != null and _main._searching_active)
+	_check("F4: 2 PLAYERS starts the VS pairing screen", _main._vs != null and _main._vs_active)
 	_check("F4: search stake is 100", _main._search_stake == 100)
-	if _main._searching != null:
+	if _main._vs != null:
 		_main._search_elapsed = 11.9
 		await _frames(30)
 		var bot_visible: bool = _main._search_bot_button != null and is_instance_valid(_main._search_bot_button) and _main._search_bot_button.visible
 		print("INFO: bot fallback visible after 12 s: ", bot_visible)
-		_check("F4: search offers BOT fallback after 12 s", bot_visible)
-		# Tap the BOT fallback -> practice match starts.
-		if bot_visible:
-			var search_bot_btn: Button = _main._search_bot_button
-			await _tap(_center(search_bot_btn))
-			print("INFO: after BOT tap: match=", _main._match)
-			_check("F4: BOT fallback starts a practice match", _main._match != null)
-	# --- F5 (2026-11-28): 4 PLAYERS — DOUBLES auto-connects (3 more
-	# players), and CANCEL leaves the search ---
+		_check("F4: NO bot fallback after 12 s", not bot_visible)
+		_check("F4: VS screen still searching after 12 s", _main._vs.state_name() == "searching")
+		# Tap the VS back arrow -> cancel returns to mode select.
+		var vs_back: Button = _main._vs._back_button
+		_check("F4: VS screen has a back arrow", vs_back != null and vs_back.visible)
+		if vs_back != null:
+			await _tap(_center(vs_back))
+			print("INFO: after VS back tap: vs=", _main._vs, " mode=", _main._mode)
+			_check("F4: VS back arrow cancels the search", _main._vs == null and not _main._searching_active)
+			_check("F4: VS back arrow returns to mode select", _main._mode != null)
+	# --- F5 (2026-11-28): 4 PLAYERS — DOUBLES auto-connects to the 4p
+	# VS screen (2 cards per side), and the back arrow leaves it ---
 	_main._show_home()
 	await _frames(5)
 	home = _main._home
@@ -257,15 +261,16 @@ func _run() -> void:
 	if Net.queue_failed.is_connected(_main._on_queue_failed):
 		Net.queue_failed.disconnect(_main._on_queue_failed)
 	await _tap(_center(four_btn))
-	print("INFO: after 4 PLAYERS tap: searching=", _main._searching, " active=", _main._searching_active, " stake=", _main._search_stake)
-	_check("F5: 4 PLAYERS starts the search popup", _main._searching != null and _main._searching_active)
+	print("INFO: after 4 PLAYERS tap: vs=", _main._vs, " active=", _main._vs_active, " stake=", _main._search_stake)
+	_check("F5: 4 PLAYERS starts the VS pairing screen", _main._vs != null and _main._vs_active)
 	_check("F5: search stake is 100", _main._search_stake == 100)
-	_check("F5: 4p search looks for 3 more players", _main._search_status != null and String(_main._search_status.text).contains("3 more players"))
-	var cancel_btn := _find_button(_main, "CANCEL")
-	_check("F5: search popup has CANCEL", cancel_btn != null)
-	if cancel_btn != null:
-		await _tap(_center(cancel_btn))
-		_check("F5: CANCEL closes the search popup", _main._searching == null and not _main._searching_active)
+	_check("F5: 4p VS screen has two cards per side",
+		_main._vs != null and _main._vs.my_team_names().size() == 2 and _main._vs.opponent_names().size() == 2)
+	var vs_back5: Button = _main._vs._back_button if _main._vs != null else null
+	_check("F5: VS screen has a back arrow", vs_back5 != null)
+	if vs_back5 != null:
+		await _tap(_center(vs_back5))
+		_check("F5: VS back arrow closes the search", _main._vs == null and not _main._searching_active)
 	# --- L3: home ONLINE tile — stake picker, then the 2P/4P choice
 	# (same as PLAY → ONLINE; before the fix it went straight to
 	# 2-player matchmaking) ---
@@ -289,7 +294,7 @@ func _run() -> void:
 				_check("L3: home ONLINE offers the 2P/4P choice", two_btn2 != null and four_btn2 != null)
 				if two_btn2 != null:
 					await _tap(_center(two_btn2))
-					_check("L3: 2 PLAYERS from home starts the search popup", _main._searching != null and _main._searching_active)
+					_check("L3: 2 PLAYERS from home starts the VS pairing screen", _main._vs != null and _main._vs_active)
 					_check("L3: search stake is 100", _main._search_stake == 100)
 	_finish()
 

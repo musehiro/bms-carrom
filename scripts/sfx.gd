@@ -82,3 +82,37 @@ func cheer() -> void:
 
 func tap() -> void:
 	_play(_tone(1200.0, 0.04, 120.0, 0.2), -12.0, 1.0)
+
+## Coin-drop sting (VS pairing screen, 2026-11-28): our own
+## synthesised sound — a cascade of short metallic clinks as the
+## pooled coins land in the pile. No audio file, nothing copied.
+func coin_drop() -> void:
+	_play(_coin_sting(), -5.0, 1.0)
+
+func _coin_sting() -> AudioStreamWAV:
+	var sample_rate := 22050
+	var duration := 0.55
+	var frames := int(sample_rate * duration)
+	var data := PackedByteArray()
+	data.resize(frames * 2)
+	# Four clinks, staggered, each a bright metallic tone decaying
+	# fast — the pile landing, not a single note.
+	var clinks := [[0.00, 2093.0], [0.07, 2637.0], [0.15, 1760.0], [0.24, 3136.0]]
+	for i in range(frames):
+		var t := float(i) / sample_rate
+		var s := 0.0
+		for cl in clinks:
+			var t0: float = cl[0]
+			if t >= t0:
+				var dt := t - t0
+				s += sin(TAU * float(cl[1]) * dt) * exp(-dt * 26.0) * 0.45
+				s += sin(TAU * float(cl[1]) * 2.0 * dt) * exp(-dt * 40.0) * 0.15
+		var v := int(clampf(s, -1.0, 1.0) * 32767.0)
+		data[i * 2] = v & 0xFF
+		data[i * 2 + 1] = (v >> 8) & 0xFF
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = data
+	return stream
