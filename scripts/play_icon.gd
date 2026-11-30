@@ -5,7 +5,8 @@ extends Control
 ## Everything is drawn with canvas primitives in `icon_color` — no image
 ## assets, no font glyphs (Baloo 2 has no people/globe/wifi glyphs).
 ## `kind` is one of: robot, people, globe, group, wifi, trophy, star,
-## info. The control is square-ish; drawing scales to min(size).
+## info, gift, film, target, help, home, gear, cart, striker. The
+## control is square-ish; drawing scales to min(size).
 ## mouse_filter is IGNORE by default so taps pass to the parent button.
 
 const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
@@ -150,3 +151,85 @@ func _draw() -> void:
 			_rr(Rect2(hx, hy, s * 0.20, s * 0.30), s * 0.07, col)
 			draw_circle(Vector2(hx + s * 0.05, hy - s * 0.02), s * 0.055, col)
 			draw_line(Vector2(hx + s * 0.20, hy + s * 0.08), Vector2(hx + s * 0.20, hy + s * 0.22), col.darkened(0.25), maxf(1.5, s * 0.02), true)
+		"gift":
+			# Box + lid + bow. The box is the wide body, the lid a
+			# slightly wider flat bar, the bow two loops + a knot.
+			_rr(Rect2(size.x * 0.20, size.y * 0.46, size.x * 0.60, size.y * 0.40), s * 0.06, col)
+			_rr(Rect2(size.x * 0.16, size.y * 0.36, size.x * 0.68, size.y * 0.12), s * 0.05, col)
+			_rr(Rect2(size.x * 0.46, size.y * 0.36, size.x * 0.08, size.y * 0.50), 2.0, col.darkened(0.25))
+			draw_arc(Vector2(size.x * 0.36, size.y * 0.26), s * 0.11, PI * 0.6, PI * 1.9, 16, col, maxf(2.5, s * 0.06), true)
+			draw_arc(Vector2(size.x * 0.64, size.y * 0.26), s * 0.11, PI * 1.1, PI * 2.4, 16, col, maxf(2.5, s * 0.06), true)
+			draw_circle(Vector2(size.x * 0.50, size.y * 0.34), s * 0.05, col)
+		"film":
+			# Film strip: a rounded frame with sprocket holes down
+			# both sides and a play triangle in the middle.
+			_rr(Rect2(size.x * 0.12, size.y * 0.18, size.x * 0.76, size.y * 0.64), s * 0.08, col)
+			var hole_col := Color(0.10, 0.08, 0.05)
+			for k in range(3):
+				var hy := size.y * (0.28 + 0.18 * float(k))
+				_rr(Rect2(size.x * 0.17, hy, size.x * 0.07, size.y * 0.09), 2.0, hole_col)
+				_rr(Rect2(size.x * 0.76, hy, size.x * 0.07, size.y * 0.09), 2.0, hole_col)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(size.x * 0.40, size.y * 0.32),
+				Vector2(size.x * 0.40, size.y * 0.68),
+				Vector2(size.x * 0.66, size.y * 0.50)]), hole_col)
+		"target":
+			# Concentric rings + centre dot (aim-assist).
+			var tc := size * 0.5
+			var tw := maxf(2.5, s * 0.07)
+			draw_arc(tc, s * 0.42, 0.0, TAU, 40, col, tw, true)
+			draw_arc(tc, s * 0.26, 0.0, TAU, 32, col, tw, true)
+			draw_circle(tc, s * 0.09, col)
+		"help":
+			# A "?" in Baloo 2 Bold inside a ring.
+			var hc := size * 0.5
+			var hr := s * 0.44
+			draw_arc(hc, hr, 0.0, TAU, 40, col, maxf(2.5, s * 0.07), true)
+			var hfs := int(s * 0.60)
+			var qw := DISPLAY_FONT.get_string_size("?", HORIZONTAL_ALIGNMENT_LEFT, -1, hfs).x
+			var qpos := Vector2(hc.x - qw * 0.5, hc.y + DISPLAY_FONT.get_ascent(hfs) * 0.5 - s * 0.02)
+			draw_string(DISPLAY_FONT, qpos, "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, hfs, col)
+		"home":
+			# House: roof triangle + body + door.
+			var hx2 := size.x * 0.5
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(size.x * 0.08, size.y * 0.52),
+				Vector2(hx2, size.y * 0.12),
+				Vector2(size.x * 0.92, size.y * 0.52),
+				Vector2(size.x * 0.80, size.y * 0.52),
+				Vector2(size.x * 0.80, size.y * 0.88),
+				Vector2(size.x * 0.20, size.y * 0.88),
+				Vector2(size.x * 0.20, size.y * 0.52)]), col)
+			_rr(Rect2(hx2 - s * 0.09, size.y * 0.64, s * 0.18, size.y * 0.24), 2.0, Color(0.10, 0.08, 0.05))
+		"gear":
+			# Cog: 8 teeth around a ring + centre hole.
+			var gc := size * 0.5
+			var gw := maxf(2.5, s * 0.07)
+			for k in range(8):
+				var a := TAU * float(k) / 8.0
+				var dir := Vector2(cos(a), sin(a))
+				var p0 := gc + dir * s * 0.30
+				var p1 := gc + dir * s * 0.44
+				draw_line(p0, p1, col, s * 0.11, true)
+			draw_arc(gc, s * 0.30, 0.0, TAU, 32, col, gw, true)
+			draw_arc(gc, s * 0.12, 0.0, TAU, 24, col, gw, true)
+		"cart":
+			# Shopping cart: basket trapezoid + handle + two wheels.
+			var cw2 := maxf(2.5, s * 0.06)
+			draw_line(Vector2(size.x * 0.12, size.y * 0.22), Vector2(size.x * 0.30, size.y * 0.22), col, cw2, true)
+			draw_line(Vector2(size.x * 0.30, size.y * 0.22), Vector2(size.x * 0.38, size.y * 0.60), col, cw2, true)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(size.x * 0.30, size.y * 0.30),
+				Vector2(size.x * 0.88, size.y * 0.30),
+				Vector2(size.x * 0.78, size.y * 0.60),
+				Vector2(size.x * 0.38, size.y * 0.60)]), col)
+			draw_circle(Vector2(size.x * 0.46, size.y * 0.76), s * 0.07, col)
+			draw_circle(Vector2(size.x * 0.72, size.y * 0.76), s * 0.07, col)
+		"striker":
+			# A carrom striker disc: outer ring + inner ring + centre
+			# dot — the board piece the player flicks.
+			var sc := size * 0.5
+			var sw := maxf(2.5, s * 0.06)
+			draw_arc(sc, s * 0.42, 0.0, TAU, 40, col, sw, true)
+			draw_arc(sc, s * 0.24, 0.0, TAU, 32, col, sw, true)
+			draw_circle(sc, s * 0.07, col)

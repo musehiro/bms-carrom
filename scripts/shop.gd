@@ -10,6 +10,10 @@ signal closed
 var _coins_label: Label
 var _list: VBoxContainer
 var _tab := "boards"
+## Which tab the shop opens on — the home bottom nav lands
+## Equipment on "boards" and Store on "strikers" (one shop screen,
+## two sections). Main sets this before add_child.
+var start_tab := "boards"
 
 func _ready() -> void:
 	UiKit.full_rect(self)
@@ -60,6 +64,7 @@ func _ready() -> void:
 	scroll.add_child(_list)
 	var note := UiKit.muted_label("Coins only — no real-money purchases. Win matches to earn coins.", 16)
 	root.add_child(note)
+	_tab = start_tab
 	_refresh()
 
 func _set_tab(t: String) -> void:

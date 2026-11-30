@@ -4,15 +4,12 @@ extends Node
 ## also generates an emulated mouse event (emulate_mouse_from_touch=true,
 ## the default). The tap sequence Android produces is:
 ##   touch press -> mouse press -> touch release -> mouse release
-## If the PLAY flow buttons only fail under this sequence, the emulated
+## If the home buttons only fail under this sequence, the emulated
 ## mouse event is interfering with the Button press state.
-## v3 flow: PLAY -> full-screen mode screen -> SOLO -> difficulty popup
-## -> EASY -> match. v10 flow: PLAY -> mode screen -> SOLO -> loading
-## screen -> match (the difficulty popup is deleted; SOLO goes direct).
-## v11 flow: PLAY -> three-button menu -> PLAY WITH A BOT -> loading
-## screen -> match (same direct solo flow; the old SOLO / ONLINE
-## tiles are gone, the buttons are BotButton / WorldButton /
-## FriendsButton on the new PlayMenuScreen).
+## v12 flow (2026-11-30 home redesign): the PLAY button step is gone —
+## the home's Freestyle button goes straight into the solo flow
+## (loading screen -> match, no difficulty popup). The three-button
+## Play menu still exists via Main._open_mode_choice (fallback path).
 ## (The v2 popup is gone; the mode screen is a plain full-screen layout
 ## like the home screen.)
 ## Run: xvfb-run -a -s "-screen 0 720x1640x24" godot --resolution 720x1640
@@ -35,6 +32,7 @@ func _ready() -> void:
 	Save.account_id = "test-account-id"
 	Save.account_verified = true
 	Save.player_name = "Test Player"
+	Save.coins = 10000
 	Save.save()
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_main = main_scene.instantiate()
@@ -106,41 +104,44 @@ func _find_button(root: Node, prefix: String) -> Button:
 func _center(b: Button) -> Vector2:
 	return (b as Control).get_global_rect().get_center()
 
+## Main's loading screen fills over a 1.5 s minimum pace + 0.15 s hold
+## before _show_home() — a fixed frame count is NOT enough in headless
+## (frames run far faster than wall time), so poll on the wall clock.
+## Baseline note: with only `await _frames(5)` this test died at the
+## "home shown" check (0 passed, 1 failed) on pristine d362806.
+func _wait_for_home() -> Control:
+	var deadline := Time.get_ticks_msec() + 6000
+	while _main._home == null and Time.get_ticks_msec() < deadline:
+		await _frames(5)
+	return _main._home
+
 func _run() -> void:
-	await _frames(5)
-	var home = _main._home
+	var home = await _wait_for_home()
 	_check("home shown", home != null)
 	if home == null:
 		_finish()
 		return
-	var play_btn := _find_button(home, "▶")
-	_check("PLAY button exists", play_btn != null)
-	if play_btn == null:
+	# v12: no PLAY button any more — the home Freestyle button goes
+	# straight into the solo flow. Android-style tap on it.
+	var free_btn := _find_button(home, "Freestyle")
+	_check("Freestyle button exists", free_btn != null)
+	if free_btn == null:
 		_finish()
 		return
-	# Android-style tap on PLAY.
-	await _tap_android(_center(play_btn))
-	var bot_btn: Button = _main._mode.bot_button if _main._mode != null else null
-	var two_btn: Button = _main._mode.two_players_button if _main._mode != null else null
-	print("INFO: after PLAY android-tap: bot=", bot_btn, " two_players=", two_btn)
-	_check("PLAY opens the menu (android tap)", bot_btn != null and two_btn != null)
-	if bot_btn == null:
-		_finish()
-		return
-	# Android-style tap on PLAY WITH A BOT (v10: direct play — loading, then board).
-	await _tap_android(_center(bot_btn))
+	await _tap_android(_center(free_btn))
 	var easy_btn := _find_button(_main, "EASY")
-	print("INFO: after BOT android-tap: loading=", _main._loading, " easy=", easy_btn, " mode screen valid=", is_instance_valid(bot_btn))
-	_check("PLAY WITH A BOT shows the loading screen (android tap)", _main._loading != null and is_instance_valid(_main._loading))
-	_check("PLAY WITH A BOT has no difficulty popup (android tap)", easy_btn == null)
+	print("INFO: after Freestyle android-tap: loading=", _main._loading, " easy=", easy_btn)
+	_check("Freestyle shows the loading screen (android tap)", _main._loading != null and is_instance_valid(_main._loading))
+	_check("Freestyle has no difficulty popup (android tap)", easy_btn == null)
 	if _main._loading == null:
 		_finish()
 		return
-	# The loading screen hands over to the board after ~1.2 s.
-	for i in range(40):
+	# The loading screen hands over to the board after the 1.5 s bar
+	# pace — a fixed frame count is NOT enough in headless (frames run
+	# far faster than wall time), so poll on the wall clock.
+	var deadline := Time.get_ticks_msec() + 5000
+	while _main._match == null and Time.get_ticks_msec() < deadline:
 		await _frames(3)
-		if _main._match != null:
-			break
 	print("INFO: after loading (android tap): match=", _main._match)
 	_check("loading starts a match (android tap)", _main._match != null)
 	_finish()

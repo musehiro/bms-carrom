@@ -6,7 +6,8 @@ extends Node
 ##   A: real touch-drag slides the striker along the baseline
 ##   B: direct _unhandled_input call slides (control — proves handler logic)
 ##   C: real pull-back aim + release fires a shot
-##   D: PLAY opens a mode choice (never straight into matchmaking)
+##   D: home Carrom goes straight into 2P matchmaking; the Play menu
+##      still opens via _open_mode_choice (VS-back fallback)
 ##   E: online search shows the VS pairing screen, no BOT fallback
 ## Run headless: godot --headless --path . res://tests/input_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
@@ -153,26 +154,38 @@ func _run() -> void:
 	var shot_fired: bool = _match.phase == "shooting" or (_match._striker["vel"] as Vector2).length() > 1.0
 	print("INFO: phase after aim+release ", _match.phase, " vel ", (_match._striker["vel"] as Vector2))
 	_check("C: real pull-back aim + release fires a shot", shot_fired, "phase=" + str(_match.phase))
-	# --- D: PLAY opens a mode choice, never straight into matchmaking ---
+	# --- D: home Carrom goes straight into 2P matchmaking (v12: the
+	# PLAY button step is gone — each mode button opens its flow
+	# directly). The three-button Play menu still opens via
+	# _open_mode_choice (the VS-back fallback). ---
+	Save.coins = 10000
 	_main._show_home()
 	await _frames(5)
 	var home = _main._home
-	var play_btn := _find_button(home, "▶")
-	_check("D: PLAY button exists", play_btn != null)
-	if play_btn != null:
-		play_btn.pressed.emit()
-		# Synchronous check: matchmaking must NOT have started at all.
-		var no_mm: bool = not _main._searching_active and _main._searching == null
-		_check("D: PLAY does not start matchmaking", no_mm)
+	var carrom_btn := _find_button(home, "Carrom")
+	_check("D: Carrom button exists", carrom_btn != null)
+	if carrom_btn != null:
+		# The headless P2P search has no Supabase session, so
+		# queue_failed fires SYNCHRONOUSLY and tears the VS screen
+		# down again (probe: stake was set to 100, VS created, then
+		# torn down). Disconnect it for this tap, like section E and
+		# popup_flow F4 — reconnect after the cancel.
+		Net.queue_failed.disconnect(_main._on_queue_failed)
+		carrom_btn.pressed.emit()
+		# Synchronous check: matchmaking HAS started (2P auto-connect).
+		var mm: bool = _main._searching_active and _main._vs != null
+		_check("D: Carrom starts 2P matchmaking", mm)
+		# Cancel so section E starts clean; home survives the cancel.
+		_main._cancel_vs_search()
+		Net.queue_failed.connect(_main._on_queue_failed)
 		await _frames(3)
-		# 2026-11-28 redesign: PLAY opens the three-big-button menu (a
-		# child of Main, not a popup on home) — it must offer PLAY
-		# WITH A BOT, 2 PLAYERS — 1 VS 1 and 4 PLAYERS — DOUBLES.
+		_main._open_mode_choice()
+		await _frames(3)
 		# NOTE: home is freed by _open_mode_choice, so do NOT touch it
-		# after the emit (accessing it segfaults the test runner).
+		# after this call (accessing it segfaults the test runner).
 		var mode_ok := _main._mode != null and _main._mode.bot_button != null and _main._mode.two_players_button != null and _main._mode.four_players_button != null
-		print("INFO: after PLAY pressed: searching_active=", _main._searching_active, " mode screen=", mode_ok)
-		_check("D: PLAY opens the three-button Play menu", mode_ok)
+		print("INFO: after _open_mode_choice: searching_active=", _main._searching_active, " mode screen=", mode_ok)
+		_check("D: Play menu still opens (BOT + 2P + 4P)", mode_ok)
 	# --- E: online search shows the VS pairing screen — NO labelled-BOT
 	# fallback (2026-11-28: the FINDING OPPONENT popup + its 15 s bot
 	# offer are gone for random matches; the VS screen is the search

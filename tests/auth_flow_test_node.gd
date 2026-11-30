@@ -247,7 +247,10 @@ func _run() -> void:
 	Save.save()
 	_main._home.refresh()
 	await _frames(2)
-	var free_coins := _find_button_containing(_main._home, "FREE COINS")
+	# v12: the FREE COINS tile is an icon tile + caption label (not a
+	# text button any more), so find it by its caption label — the
+	# deal text it must state is unchanged.
+	var free_coins := _find_label_containing(_main._home, "FREE COINS")
 	_check("ladder: FREE COINS tile shown", free_coins != null)
 	_check("ladder: tile shows +150 and Watch 2 ads", free_coins != null and free_coins.text.contains("+150") and free_coins.text.contains("Watch 2 ads"), free_coins.text if free_coins else "")
 	_check("ladder: strip shows the first tier's coins", _find_label_containing(_main._home, "1st +150") != null)
