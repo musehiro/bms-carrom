@@ -45,6 +45,10 @@ var _wait := 0.0
 var _stub: FakeSupabase = null
 var _live_row := {}
 var _found_payloads := {}
+var _fail_msgs: Array = [] # queue_failed messages captured by _on_fail_capture (t12d)
+
+func _on_fail_capture(msg: String) -> void:
+	_fail_msgs.append(msg)
 
 ## Fake Supabase: the REST surface Net touches on the match path.
 ## Synchronous stubs — Net awaits them, the values land at once.
@@ -195,6 +199,18 @@ func _stored_answer_sdp(net: Node, peer_id: int) -> String:
 	if ans is Dictionary:
 		return String(ans.get(peer_id, ""))
 	return ""
+
+## R4 candidate-type counts for a peer, read defensively: on unfixed
+## code the member does not exist at all, and a direct access would
+## abort _run — Object.get returns null, so the counts read as zero
+## and the delta checks fail cleanly instead.
+func _ice_counts(net: Node, peer_id: int) -> Dictionary:
+	var types = net.get("_p2p_ice_types")
+	if types is Dictionary and (types as Dictionary).has(peer_id):
+		# Duplicate: the stored dict is mutated by later candidates,
+		# so a "before" snapshot must be a copy, not a reference.
+		return ((types as Dictionary).get(peer_id, {}) as Dictionary).duplicate()
+	return {"host": 0, "srflx": 0, "relay": 0, "other": 0}
 
 func _live_row_dict() -> Dictionary:	# The exact 18:36 live row shape: group_id NULL, status waiting,
 	# player_ids + players with stakes 100 each, seats 0/1. No "stake"
@@ -630,6 +646,154 @@ func _run() -> void:
 	_check("ms t11: socket close clears the socket",
 		sb11._ws == null)
 	sb11.queue_free()
+	await _frames(2)
+
+	# ---- (t12) R4: the 2026-11-30 phone stalls — pairing works, the
+	# VS screen shows, the board never opens, and the game could not
+	# say why. Three defects plus the diagnostics that make the next
+	# phone test decisive.
+	# (t12a) Stub detection: without the webrtc-native plugin,
+	# ClassDB.instantiate("WebRTCPeerConnection") returns a
+	# WebRTCPeerConnectionExtension STUB whose methods return OK but
+	# do nothing — no SDP, no ICE, state stays NEW (proven with the
+	# ice/mesh probes in an un-imported worktree). The old
+	# webrtc_available() (class_exists only) returned true for the
+	# stub, so every guard passed and the phone stalled silently
+	# for 20 s. The new check must agree with the actual class.
+	var probe_conn = ClassDB.instantiate("WebRTCPeerConnection")
+	var impl_class := String(probe_conn.get_class()) if probe_conn != null else ""
+	_check("ms t12a: webrtc_available agrees with the real impl class",
+		NetClient.webrtc_available() == (impl_class != "" and impl_class != "WebRTCPeerConnectionExtension"),
+		"available=%s impl=%s" % [str(NetClient.webrtc_available()), impl_class])
+	# The pure helper, reached defensively (Callable.is_valid is
+	# false on unfixed code — no abort, the check fails cleanly).
+	var is_real_call := Callable(NetClient.new(), "webrtc_impl_is_real")
+	_check("ms t12a: webrtc_impl_is_real exists",
+		is_real_call.is_valid())
+	if is_real_call.is_valid():
+		_check("ms t12a: stub class is not a real impl",
+			is_real_call.call("WebRTCPeerConnectionExtension") == false)
+		_check("ms t12a: real impl class is a real impl",
+			is_real_call.call("WebRTCLibPeerConnection") == true)
+		_check("ms t12a: empty class name is not a real impl",
+			is_real_call.call("") == false)
+
+	# (t12b) ICE arriving before the remote description must be
+	# BUFFERED, not dropped. The old code appended to a fresh
+	# temporary array from .get(peer_id, []) when the key was
+	# missing, so the candidate vanished silently. The answerer
+	# (seat 1) has no connection for peer 1 until the offer
+	# arrives, so an early ICE message from the offerer is the
+	# exact case.
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	var buf: Node = NetClient.new()
+	buf.name = "NetBuf"
+	add_child(buf)
+	buf._p2p_my_id = "id-opp"
+	buf.join_match(String(_live_row["id"]), _live_row)
+	await _frames(10)
+	_check("ms t12b: answerer joined the match",
+		String(buf._p2p_match_id) == String(_live_row["id"]))
+	_check("ms t12b: answerer has no connection for peer 1 yet",
+		not (buf._p2p_conns as Dictionary).has(1))
+	_stub.broadcast_received.emit({"type": "ice", "from": "id-me", "mid": "0", "index": 0, "sdp": "candidate:7 1 udp 2122260223 10.88.88.88 59998 typ host"})
+	await _frames(5)
+	var pending_buf = buf.get("_p2p_pending_ice")
+	var buffered := 0
+	if pending_buf is Dictionary and (pending_buf as Dictionary).has(1):
+		buffered = ((pending_buf as Dictionary).get(1, []) as Array).size()
+	_check("ms t12b: early ICE is buffered, not dropped",
+		buffered >= 1,
+		"buffered=%d" % buffered)
+	buf._clear_p2p()
+	buf.queue_free()
+	await _frames(2)
+
+	# (t12c) ICE candidate types are counted and summarised for the
+	# failure toast — the one fact the phone stalls never reported.
+	# The live plugin gathers REAL host candidates in this sandbox
+	# too, so the checks assert DELTAS over whatever is already
+	# counted, never absolute totals.
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	var ice_sum: Node = NetClient.new()
+	ice_sum.name = "NetIceSum"
+	add_child(ice_sum)
+	ice_sum._p2p_my_id = "id-me"
+	ice_sum.join_match(String(_live_row["id"]), _live_row)
+	await _frames(10)
+	var sum_call := Callable(ice_sum, "p2p_ice_summary")
+	_check("ms t12c: p2p_ice_summary exists",
+		sum_call.is_valid())
+	# The empty case, on a net that never joined a match (no
+	# connection, no gathering at all).
+	var fresh_sum: Node = NetClient.new()
+	fresh_sum.name = "NetFreshSum"
+	add_child(fresh_sum)
+	var fresh_call := Callable(fresh_sum, "p2p_ice_summary")
+	if fresh_call.is_valid():
+		_check("ms t12c: summary is 'no candidates yet' before gathering",
+			String(fresh_call.call()) == "no candidates yet",
+			"summary=%s" % String(fresh_call.call()))
+	fresh_sum.queue_free()
+	await _frames(2)
+	if sum_call.is_valid():
+		var before := _ice_counts(ice_sum, 2)
+		ice_sum._on_p2p_ice_created("0", 0, "candidate:1 1 udp 2122260223 10.1.1.1 50000 typ host", 2)
+		ice_sum._on_p2p_ice_created("0", 0, "candidate:2 1 udp 2122260223 10.1.1.2 50001 typ host", 2)
+		ice_sum._on_p2p_ice_created("0", 0, "candidate:3 1 udp 41885439 203.0.113.5 60000 typ srflx raddr 10.1.1.1 rport 50000", 2)
+		ice_sum._on_p2p_ice_created("0", 0, "candidate:4 1 udp 41885439 198.51.100.9 60001 typ relay raddr 203.0.113.5 rport 60000", 2)
+		var after := _ice_counts(ice_sum, 2)
+		_check("ms t12c: summary counts +2 host",
+			int(after.get("host", 0)) == int(before.get("host", 0)) + 2,
+			"before=%s after=%s" % [JSON.stringify(before), JSON.stringify(after)])
+		_check("ms t12c: summary counts +1 srflx",
+			int(after.get("srflx", 0)) == int(before.get("srflx", 0)) + 1)
+		_check("ms t12c: summary counts +1 relay",
+			int(after.get("relay", 0)) == int(before.get("relay", 0)) + 1)
+		_check("ms t12c: summary string reflects the counts",
+			String(sum_call.call()) == "host %d, srflx %d, relay %d" % [int(after.get("host", 0)), int(after.get("srflx", 0)), int(after.get("relay", 0))],
+			"summary=%s" % String(sum_call.call()))
+		var type_call := Callable(NetClient.new(), "ice_candidate_type")
+		_check("ms t12c: ice_candidate_type exists",
+			type_call.is_valid())
+		if type_call.is_valid():
+			_check("ms t12c: ICE type classifier spots a relay",
+				String(type_call.call("candidate:4 1 udp 41885439 198.51.100.9 60001 typ relay raddr 203.0.113.5 rport 60000")) == "relay")
+			_check("ms t12c: ICE type classifier spots a host",
+				String(type_call.call("candidate:1 1 udp 2122260223 10.1.1.1 50000 typ host")) == "host")
+	ice_sum._clear_p2p()
+	ice_sum.queue_free()
+	await _frames(2)
+
+	# (t12d) The 20 s watchdog toast carries the ICE summary, so the
+	# next phone test reports the layer that failed instead of
+	# "still stalls".
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	_fail_msgs.clear()
+	var fail_net: Node = NetClient.new()
+	fail_net.name = "NetFailMsg"
+	add_child(fail_net)
+	fail_net._p2p_my_id = "id-me"
+	fail_net.queue_failed.connect(_on_fail_capture)
+	fail_net.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t12d: watchdog net joined the match",
+		String(fail_net._p2p_match_id) == String(_live_row["id"]))
+	# A RELAY synthetic: the sandbox never gathers a real relay
+	# candidate (UDP blocked, no TURN), so "relay 1" is exact.
+	fail_net._on_p2p_ice_created("0", 0, "candidate:4 1 udp 41885439 198.51.100.9 60001 typ relay raddr 203.0.113.5 rport 60000", 2)
+	for i in range(21):
+		fail_net._process(1.0)
+	_check("ms t12d: watchdog fails the match at 20 s",
+		bool(fail_net._p2p_failed))
+	var fail_text := String(_fail_msgs[0]) if not _fail_msgs.is_empty() else ""
+	_check("ms t12d: watchdog toast carries the ICE summary",
+		fail_text.contains("relay 1"),
+		"toast=%s" % fail_text)
+	fail_net.queue_free()
 	await _frames(2)
 	_finish()
 
