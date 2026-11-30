@@ -19,6 +19,21 @@ extends Node
 ## The mesh itself never connects in the sandbox (UDP blocked) — the
 ## assertions are at the signalling level: offer sent, offer
 ## received, answer sent, answer received.
+## R3 (2026-11-30): the matchfix build STILL stalls on real phones,
+## so three more defects are proven here:
+##   (c) LOST ICE + LOST ANSWER: only the OFFER is retried — the
+##       answer and the trickle ICE candidates are sent once and
+##       lost the same way. The TURN relay candidate (the only one
+##       that can connect two phones on carrier NATs) is allocated
+##       LATE, exactly when the peer may not be subscribed yet.
+##   (d) WATCHDOG RESET ON MIGRATION: _clear_p2p resets the 20 s
+##       match budget (directly, and by clearing _p2p_migrating so
+##       _begin_p2p_match resets it too) — a match that keeps
+##       migrating never fails, no toast, VS screen forever.
+##   (e) STALE MATCH-CHANNEL JOIN: a dropped Realtime socket never
+##       resets _ws_match_joined, so the re-opened socket never
+##       re-joins the match channel while send_broadcast keeps
+##       returning true — all signalling silently lost.
 ## Run: godot --headless --path . res://tests/match_start_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -165,8 +180,23 @@ func _first_sent_after(msg_type: String, from_id: String, after_index: int) -> D
 			return m
 	return {}
 
-func _live_row_dict() -> Dictionary:
-	# The exact 18:36 live row shape: group_id NULL, status waiting,
+## R3 storage checks, read defensively: on unfixed code the members
+## do not exist at all, and a direct access would abort _run with a
+## script error instead of failing the check cleanly (Object.get
+## returns null for a missing property — no error, no abort).
+func _stored_ice_count(net: Node, peer_id: int) -> int:
+	var my_ice = net.get("_p2p_my_ice")
+	if my_ice is Dictionary:
+		return (my_ice.get(peer_id, []) as Array).size()
+	return 0
+
+func _stored_answer_sdp(net: Node, peer_id: int) -> String:
+	var ans = net.get("_p2p_answer_sdp")
+	if ans is Dictionary:
+		return String(ans.get(peer_id, ""))
+	return ""
+
+func _live_row_dict() -> Dictionary:	# The exact 18:36 live row shape: group_id NULL, status waiting,
 	# player_ids + players with stakes 100 each, seats 0/1. No "stake"
 	# key — the matches.stake column is 0 and nothing reads it.
 	return {"id": "031aa133-8ca8-4a0a-8e47-24966d82e1dc", "group_id": null,
@@ -373,6 +403,14 @@ func _run() -> void:
 		and int(winner_found.get("opp_stake", 0)) == 100
 		and int(late_found.get("opp_stake", 0)) == 100,
 		"winner=%s late=%s" % [JSON.stringify(winner_found), JSON.stringify(late_found)])
+	# The t2 pair is done — tear it down so its _on_p2p_signal
+	# cannot see the t9 messages (its late joiner would re-answer
+	# them and pollute the t9 answer counts).
+	winner._clear_p2p()
+	winner.queue_free()
+	late._clear_p2p()
+	late.queue_free()
+	await _frames(2)
 
 	# ---- (t3) 2p payload carries your_seat (2026-11-30 seat-1 bug:
 	# Bm, seat 1, saw his own name on both VS cards) ----
@@ -437,6 +475,161 @@ func _run() -> void:
 	_check("ms t8: rejected channel with no match is ignored",
 		not bool(idle._p2p_failed))
 	idle.queue_free()
+	await _frames(2)
+
+	# ---- (t9) R3: the retry must re-send MY ICE candidates and MY
+	# answer too — Broadcast only delivers to clients subscribed at
+	# send time, so the first answer and the early (esp. late TURN
+	# relay) candidates are lost exactly like the first offer was.
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	var ice_win: Node = NetClient.new()
+	ice_win.name = "NetIceWin"
+	add_child(ice_win)
+	ice_win._p2p_my_id = "id-me"
+	ice_win.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t9: ice retry net joined the match",
+		String(ice_win._p2p_match_id) == String(_live_row["id"]))
+	# Drive one synthetic candidate through the real handler (the
+	# sandbox may or may not gather a real one — the retry must
+	# re-send whatever was stored; the 10.99.99.99 address marks
+	# the synthetic one so a real loopback candidate cannot be
+	# mistaken for it).
+	var sent_before_drive := _stub.sent.size()
+	ice_win._on_p2p_ice_created("0", 0, "candidate:9 1 udp 2122260223 10.99.99.99 59999 typ host", 2)
+	var drove := false
+	for i in range(sent_before_drive, _stub.sent.size()):
+		var dm: Dictionary = _stub.sent[i]
+		if String(dm.get("type", "")) == "ice" and String(dm.get("sdp", "")).contains("10.99.99.99"):
+			drove = true
+	_check("ms t9: ICE candidate is stored for the retry",
+		_stored_ice_count(ice_win, 2) >= 1)
+	_check("ms t9: ICE candidate is broadcast once on creation",
+		drove,
+		"ice sent total=%d" % _count_sent("ice", "id-me"))
+	# The peer never got that candidate (sent before it joined).
+	# One retry drive must re-send it.
+	var sent_before_retry := _stub.sent.size()
+	multiplayer.multiplayer_peer = ice_win._mesh
+	ice_win._p2p_poll_connections(2.1)
+	await _frames(30)
+	var resent := false
+	for i in range(sent_before_retry, _stub.sent.size()):
+		var m: Dictionary = _stub.sent[i]
+		if String(m.get("type", "")) == "ice" and String(m.get("from", "")) == "id-me" and String(m.get("sdp", "")).contains("10.99.99.99"):
+			resent = true
+	_check("ms t9: retry re-sends the stored ICE candidate",
+		resent,
+		"ice sent total=%d" % _count_sent("ice", "id-me"))
+	# Answer retry (answerer side): the late joiner answers, the
+	# offerer never receives it — the retry must re-send the answer.
+	var ice_late: Node = NetClient.new()
+	ice_late.name = "NetIceLate"
+	add_child(ice_late)
+	ice_late._p2p_my_id = "id-opp"
+	ice_late.join_match(String(_live_row["id"]), _live_row)
+	await _frames(10)
+	var offer9 := _latest_sent("offer", "id-me")
+	_stub.broadcast_received.emit(offer9)
+	multiplayer.multiplayer_peer = ice_late._mesh
+	await _frames(30)
+	var first_answer := _latest_sent("answer", "id-opp")
+	_check("ms t9: late joiner answers the offer",
+		not first_answer.is_empty() and String(first_answer.get("sdp", "")) != "")
+	_check("ms t9: answer is stored for the retry",
+		_stored_answer_sdp(ice_late, 1) != "")
+	var answers_before := _count_sent("answer", "id-opp")
+	ice_late._p2p_poll_connections(2.1)
+	await _frames(30)
+	_check("ms t9: retry re-sends the stored answer",
+		_count_sent("answer", "id-opp") >= answers_before + 1,
+		"answers before=%d after=%d" % [answers_before, _count_sent("answer", "id-opp")])
+	var resent_answer := _latest_sent("answer", "id-opp")
+	_check("ms t9: re-sent answer is the SAME SDP",
+		String(resent_answer.get("sdp", "")) == String(first_answer.get("sdp", "")))
+	# A duplicate ICE candidate must not tear the connection down
+	# (the retry re-sends candidates the peer may already have).
+	var ice_msg := _latest_sent("ice", "id-me")
+	_check("ms t9: an ICE message exists to re-deliver",
+		not ice_msg.is_empty())
+	if not ice_msg.is_empty():
+		_stub.broadcast_received.emit(ice_msg)
+		await _frames(10)
+		_stub.broadcast_received.emit(ice_msg)
+		await _frames(10)
+	_check("ms t9: duplicate ICE candidate keeps the remote desc set",
+		bool(ice_late._p2p_remote_desc_set.get(1, false)))
+	ice_win._clear_p2p()
+	ice_win.queue_free()
+	ice_late._clear_p2p()
+	ice_late.queue_free()
+	await _frames(2)
+
+	# ---- (t10) R3: the 20 s watchdog is a MATCH-level budget — a
+	# settle migration must NOT give the match a fresh 20 s, or the
+	# VS screen can stall forever with no toast.
+	_stub.poll_rows = []
+	var watch3: Node = NetClient.new()
+	watch3.name = "NetWatch3"
+	add_child(watch3)
+	watch3._p2p_my_id = "id-me"
+	watch3.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t10: migration net joined the match",
+		String(watch3._p2p_match_id) == String(_live_row["id"]))
+	# 15 s elapse with no mesh progress.
+	for i in range(15):
+		watch3._process(1.0)
+	_check("ms t10: no failure at 15 s",
+		not bool(watch3._p2p_failed))
+	# A settle migration, exactly as _p2p_settle_tick does it: flag,
+	# tear down, re-join the (same) match.
+	watch3._p2p_migrating = true
+	watch3._clear_p2p()
+	_check("ms t10: migration keeps the running watchdog total",
+		watch3._p2p_match_watchdog_elapsed >= 15.0,
+		"watchdog=%s" % str(watch3._p2p_match_watchdog_elapsed))
+	watch3.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t10: migration re-joined the match",
+		String(watch3._p2p_match_id) == String(_live_row["id"]))
+	# 5 more seconds — 20 s total in this match — must fail now.
+	for i in range(5):
+		watch3._process(1.0)
+	_check("ms t10: watchdog fails at 20 s total across the migration",
+		bool(watch3._p2p_failed),
+		"failed=%s watchdog=%s" % [str(watch3._p2p_failed), str(watch3._p2p_match_watchdog_elapsed)])
+	watch3.queue_free()
+	await _frames(2)
+
+	# ---- (t11) R3: a dropped Realtime socket must not strand the
+	# match channel — the join is gone with the socket, so the flag
+	# must reset or the re-opened socket never re-joins while
+	# send_broadcast keeps returning true (silent signalling loss).
+	var SupabaseScript: GDScript = load("res://scripts/supabase.gd")
+	var sb11: Node = SupabaseScript.new()
+	sb11.name = "SupabaseT11"
+	add_child(sb11)
+	# (a) disconnect_realtime resets the flag.
+	sb11._ws_match_channel = "carrom-match-t11"
+	sb11._ws_match_joined = true
+	sb11.disconnect_realtime()
+	_check("ms t11: disconnect_realtime resets the match join flag",
+		not bool(sb11._ws_match_joined))
+	# (b) the STATE_CLOSED branch of _process resets the flag too:
+	# a fresh socket that was never connected is CLOSED, and
+	# _ws_want=true makes _process take the close path.
+	sb11._ws = WebSocketPeer.new()
+	sb11._ws_want = true
+	sb11._ws_match_channel = "carrom-match-t11"
+	sb11._ws_match_joined = true
+	sb11._process(0.1)
+	_check("ms t11: socket close resets the match join flag",
+		not bool(sb11._ws_match_joined))
+	_check("ms t11: socket close clears the socket",
+		sb11._ws == null)
+	sb11.queue_free()
 	await _frames(2)
 	_finish()
 

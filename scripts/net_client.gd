@@ -156,6 +156,16 @@ var _p2p_connect_elapsed := 0.0
 var _p2p_offer_retry_accum := 0.0 # time since the last offer retry (see _p2p_retry_offers)
 var _p2p_offer_sdp := {} # peer_id -> MY first-offer SDP (re-sent by the retry; see _p2p_retry_offers)
 var _p2p_offer_peer_ids: Array = [] # peer ids I have offered to (retry targets)
+## R3 (2026-11-30): MY ICE candidates, per peer, kept so the retry can
+## re-send them. Trickle ICE is sent once via Broadcast, and Broadcast
+## only delivers to clients subscribed at send time — the peer joins
+## the match channel up to ~2 s after the offer, so early candidates
+## are lost. The TURN relay candidate is allocated LATE (~1-3 s) and
+## is the only candidate that can connect two phones on carrier NATs.
+var _p2p_my_ice := {} # peer_id -> Array of {mid, index, sdp}
+## R3: MY answer SDP, per peer, kept for the same reason — if the
+## offerer missed the first answer, the retry re-sends it.
+var _p2p_answer_sdp := {} # peer_id -> answer SDP
 var _p2p_remote_offer_sdp := {} # peer_id -> remote offer SDP I applied (fresh-offer detection)
 var _p2p_match_watchdog_elapsed := 0.0 # total time in one match, across settle migrations (see _process)
 var _p2p_migrating := false # true while a settle migration is joining the newer match
@@ -742,6 +752,9 @@ func join_match(match_id: String, known_row: Dictionary = {}) -> bool:
 		if sb == null:
 			print("[MATCH] join_match %s failed: no Supabase client" % match_id)
 			_p2p_joining = false
+			# R3: a dead migration must not leak its flag into a later
+			# fresh match (which would wrongly keep a stale budget).
+			_p2p_migrating = false
 			return false
 		row = await sb.get_match_by_id(match_id)
 	# Validate with the pure static (same check the autoload runs).
@@ -763,6 +776,8 @@ func join_match(match_id: String, known_row: Dictionary = {}) -> bool:
 			_p2p_last_validate_fail_reason = reason
 			match_notice.emit("Couldn't join that match (%s). Still searching…" % reason)
 		_p2p_joining = false
+		# R3: a dead migration must not leak its flag (see above).
+		_p2p_migrating = false
 		return false
 	var players: Array = []
 	var ms := _match_state()
@@ -995,6 +1010,9 @@ func cancel_p2p_search() -> void:
 		if sb4 != null:
 			sb4.queue_delete(_p2p_my_id)
 	_clear_p2p()
+	# R3: search/match cancelled — same fresh-budget reset as _fail_p2p.
+	_p2p_migrating = false
+	_p2p_match_watchdog_elapsed = 0.0
 
 ## P2P invite resolution: both sides call create_match_from_invites
 ## (idempotent — whoever gets the row first wins) and the invitee also
@@ -1237,6 +1255,10 @@ func _p2p_create_conn(peer_id: int):
 	_p2p_pending_ice[peer_id] = []
 	_p2p_remote_desc_set[peer_id] = false
 	_p2p_remote_offer_sdp.erase(peer_id)
+	# R3: a rebuilt connection gathers NEW candidates under a new
+	# ufrag — the stored candidates/answer belong to the old one.
+	_p2p_my_ice.erase(peer_id)
+	_p2p_answer_sdp.erase(peer_id)
 	return conn
 
 func _p2p_get_or_create_conn(peer_id: int):
@@ -1265,6 +1287,9 @@ func _on_p2p_session_created(type: String, sdp: String, peer_id: int) -> void:
 		if not sb9.send_broadcast(P2PSignalling.offer_message(from_id, sdp)):
 			print("[MATCH] Offer broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 	elif type == "answer":
+		# R3: keep the answer so the retry can re-send it if the
+		# offerer never received the first one.
+		_p2p_answer_sdp[peer_id] = sdp
 		if not sb9.send_broadcast(P2PSignalling.answer_message(from_id, sdp)):
 			print("[MATCH] Answer broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 
@@ -1272,6 +1297,11 @@ func _on_p2p_session_created(type: String, sdp: String, peer_id: int) -> void:
 func _on_p2p_ice_created(mid: String, index: int, sdp: String, peer_id: int) -> void:
 	if _p2p_failed:
 		return
+	# R3: keep the candidate so the retry can re-send it to a peer
+	# that joins the channel after this candidate was first broadcast.
+	if not _p2p_my_ice.has(peer_id):
+		_p2p_my_ice[peer_id] = []
+	(_p2p_my_ice[peer_id] as Array).append({"mid": mid, "index": index, "sdp": sdp})
 	var sb10 := _sb()
 	if sb10 != null:
 		if not sb10.send_broadcast(P2PSignalling.ice_message(_p2p_my_id, mid, index, sdp)):
@@ -1474,6 +1504,24 @@ func _p2p_retry_offers() -> void:
 			continue
 		var sent: bool = sb13.send_broadcast(P2PSignalling.offer_message(_p2p_my_id, sdp))
 		print("[MATCH] P2P_OFFER_RETRY match=%s seat=%d sent=%s" % [_p2p_match_id, seat, str(sent)])
+	# R3: re-send MY answer(s) and MY ICE candidates too. The offer
+	# retry alone does not close the window: the answer and the early
+	# ICE candidates are Broadcast the same way and are lost the same
+	# way when the peer has not joined the channel yet. The TURN relay
+	# candidate is allocated late and is the only one that can connect
+	# two phones on carrier NATs — without this resend the mesh can
+	# never form even though the offer/answer exchange succeeded.
+	# Re-sending is harmless: the peer ignores a duplicate answer
+	# (see _on_p2p_signal) and re-applies a duplicate candidate.
+	var sb14 := _sb()
+	if sb14 != null:
+		for apid in _p2p_answer_sdp.keys():
+			var asdp := String(_p2p_answer_sdp.get(apid, ""))
+			if asdp != "":
+				sb14.send_broadcast(P2PSignalling.answer_message(_p2p_my_id, asdp))
+		for ipid in _p2p_my_ice.keys():
+			for c in _p2p_my_ice.get(ipid, []):
+				sb14.send_broadcast(P2PSignalling.ice_message(_p2p_my_id, String(c.get("mid", "")), int(c.get("index", 0)), String(c.get("sdp", ""))))
 
 ## The match Broadcast channel join was rejected (Supabase
 ## match_channel_failed, 2026-11-30): no signalling can ever arrive
@@ -1511,6 +1559,11 @@ func _fail_p2p(message: String) -> void:
 			sb11.send_broadcast(P2PSignalling.bye_message(_p2p_my_id))
 			sb11.expire_match(_p2p_match_id)
 	_clear_p2p()
+	# R3: the match is over — a fresh match starts a fresh 20 s
+	# budget (see _clear_p2p: it must NOT reset these, or a settle
+	# migration would get a fresh budget too).
+	_p2p_migrating = false
+	_p2p_match_watchdog_elapsed = 0.0
 	queue_failed.emit(message)
 
 ## Tear down every P2P object (mesh, connections, channel, flags).
@@ -1535,14 +1588,25 @@ func _clear_p2p() -> void:
 	_p2p_remote_desc_set.clear()
 	_p2p_offer_sdp.clear()
 	_p2p_offer_peer_ids.clear()
+	_p2p_my_ice.clear()
+	_p2p_answer_sdp.clear()
 	_p2p_remote_offer_sdp.clear()
 	_p2p_connected_peers.clear()
 	_p2p_rpc_in_flight.clear() # round 4: no stale single-flight entry
 	_p2p_all_connected = false
 	_p2p_connect_elapsed = 0.0
 	_p2p_offer_retry_accum = 0.0
-	_p2p_match_watchdog_elapsed = 0.0
-	_p2p_migrating = false
+	# R3: do NOT reset _p2p_match_watchdog_elapsed here, and do NOT
+	# clear _p2p_migrating either. _clear_p2p runs on settle migration
+	# too, and the watchdog is a MATCH-level 20 s budget (see
+	# _begin_p2p_match, which resets it for a fresh match only and
+	# consumes the flag). Resetting here gave every migration a fresh
+	# 20 s — and clearing the flag made _begin_p2p_match reset the
+	# budget even without this line — so a match that kept migrating
+	# could stall on the VS screen forever with no toast. The flag
+	# and the budget are reset where a match definitively ENDS:
+	# _fail_p2p, cancel_p2p_search, stop_all_net (and join_match
+	# clears a dead migration's flag on its failure returns).
 	_p2p_match_id = ""
 	_p2p_players = []
 	var sb12 := _sb()
@@ -1721,6 +1785,9 @@ func stop_all_net() -> void:
 	_discovery_mode = ""
 	_p2p_failed = false
 	_clear_p2p()
+	# R3: torn down — same fresh-budget reset as _fail_p2p.
+	_p2p_migrating = false
+	_p2p_match_watchdog_elapsed = 0.0
 	if _peer:
 		_peer.close()
 		_peer = null

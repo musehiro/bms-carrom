@@ -234,6 +234,13 @@ func _process(delta: float) -> void:
 	elif state == WebSocketPeer.STATE_CLOSED and _ws_want:
 		_ws_want = false
 		_ws = null
+		# R3 (2026-11-30): the socket dropped, so the match-channel
+		# join is gone with it. If the flag stays true, the next
+		# connect_realtime() never re-joins the channel (the
+		# STATE_OPEN branch only joins when _ws_match_joined is
+		# false) while send_broadcast keeps returning true — all
+		# signalling is silently lost and the VS screen stalls.
+		_ws_match_joined = false
 		realtime_failed.emit("Realtime connection closed.")
 
 # ------------------------------------------------------------------ HTTP
@@ -1043,6 +1050,9 @@ func connect_realtime(my_id: String) -> void:
 
 func disconnect_realtime() -> void:
 	_ws_want = false
+	# R3 (2026-11-30): see the STATE_CLOSED branch — a closed socket
+	# means the match-channel join is gone.
+	_ws_match_joined = false
 	if _ws != null:
 		_ws.close()
 		_ws = null
