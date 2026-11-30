@@ -72,6 +72,7 @@ func _initialize() -> void:
 	_test_perf_fixes()
 	_test_aim_toggle()
 	_test_home_redesign()
+	_test_striker_slider()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
 	# home.gd's first compile runs before the autoloads register, so the
@@ -1787,3 +1788,26 @@ func _test_home_redesign() -> void:
 		flows.append(home.mode_flow(button_id))
 	for flow in ["2p", "bot", "friends", "4p", "tour", "same2p", "nearby"]:
 		_check("home redesign: flow %s reachable" % flow, flow in flows)
+
+func _test_striker_slider() -> void:
+	# Striker slider (2026-11-30, user request): the fraction <->
+	# baseline-coordinate mapping the slider and the board drag share,
+	# so both controls position the striker identically. Pure math —
+	# the screen-level wiring is pinned by the scene test.
+	_check("slider: fraction 0 -> coord -194", StrikerSlider.fraction_to_coord(0.0) == -194.0)
+	_check("slider: fraction 0.5 -> coord 0", StrikerSlider.fraction_to_coord(0.5) == 0.0)
+	_check("slider: fraction 1 -> coord +194", StrikerSlider.fraction_to_coord(1.0) == 194.0)
+	_check("slider: fraction clamps to the baseline ends", StrikerSlider.fraction_to_coord(-1.0) == -194.0 and StrikerSlider.fraction_to_coord(2.0) == 194.0)
+	_check("slider: coord -194 -> fraction 0", StrikerSlider.coord_to_fraction(-194.0) == 0.0)
+	_check("slider: coord 0 -> fraction 0.5", StrikerSlider.coord_to_fraction(0.0) == 0.5)
+	_check("slider: coord +194 -> fraction 1", StrikerSlider.coord_to_fraction(194.0) == 1.0)
+	_check("slider: coord clamps outside the baseline", StrikerSlider.coord_to_fraction(-500.0) == 0.0 and StrikerSlider.coord_to_fraction(500.0) == 1.0)
+	_check("slider: round-trip fraction -> coord -> fraction", _approx(StrikerSlider.coord_to_fraction(StrikerSlider.fraction_to_coord(0.37)), 0.37, 0.001))
+	var s := StrikerSlider.new()
+	_check("slider: fresh slider starts centred (0.5)", s.value == 0.5)
+	_check("slider: track left edge -> 0", s._value_at_x(StrikerSlider.TRACK_LEFT) == 0.0)
+	_check("slider: track right edge -> 1", s._value_at_x(StrikerSlider.TRACK_RIGHT) == 1.0)
+	_check("slider: track middle -> 0.5", _approx(s._value_at_x(360.0), 0.5))
+	_check("slider: track sits under the board frame (994 > 930)", StrikerSlider.STRIP_TOP > 930.0)
+	_check("slider: track clears the power bar (1046 < 1084)", StrikerSlider.STRIP_BOTTOM < 1084.0)
+	s.free()
