@@ -125,8 +125,37 @@ const NOT_IN_QUEUE_ERROR := "You are not in the queue."
 ## this build", never a crash. Static + pure so tests can call it
 ## without an instance. Uses ClassDB (no direct class references) so
 ## this script still parses on a build where the classes are absent.
+##
+## ROUND 4 (2026-11-30): ClassDB.class_exists is NOT enough. On native
+## platforms WITHOUT the webrtc-native GDExtension, instantiate()
+## returns a WebRTCPeerConnectionExtension STUB whose methods return OK
+## but do nothing — create_offer() never fires
+## session_description_created, no ICE candidates are ever gathered,
+## the connection state stays NEW forever (proven headless 2026-11-30:
+## in an un-imported worktree the stub returns
+## WebRTCPeerConnectionExtension and the offer SDP is empty; with the
+## plugin it returns WebRTCLibPeerConnection and a real 445-byte offer
+## SDP). The old check returned true for the stub, so a phone without
+## the plugin sailed past every guard and stalled silently for 20 s on
+## the VS screen instead of failing fast with the "plugin did not
+## load" toast. Check the instantiated class, not just existence.
+static func webrtc_impl_class_name() -> String:
+	var probe = ClassDB.instantiate("WebRTCPeerConnection")
+	if probe == null:
+		return ""
+	return String(probe.get_class())
+
+## Pure helper for the check above (and its tests): the stub class name
+## is the one implementation that cannot connect.
+static func webrtc_impl_is_real(impl_class: String) -> bool:
+	return impl_class != "" and impl_class != "WebRTCPeerConnectionExtension"
+
 static func webrtc_available() -> bool:
-	return ClassDB.class_exists("WebRTCPeerConnection") and ClassDB.class_exists("WebRTCMultiplayerPeer")
+	if not ClassDB.class_exists("WebRTCPeerConnection"):
+		return false
+	if not ClassDB.class_exists("WebRTCMultiplayerPeer"):
+		return false
+	return webrtc_impl_is_real(webrtc_impl_class_name())
 
 ## Rollback helper: force the legacy ENet internet path for this run.
 func use_legacy_enet() -> void:
@@ -166,6 +195,14 @@ var _p2p_my_ice := {} # peer_id -> Array of {mid, index, sdp}
 ## R3: MY answer SDP, per peer, kept for the same reason — if the
 ## offerer missed the first answer, the retry re-sends it.
 var _p2p_answer_sdp := {} # peer_id -> answer SDP
+## R4 (2026-11-30): MY gathered ICE candidate types, per peer — the
+## one fact the 2026-11-30 phone stalls never reported. A phone that
+## gathers only host candidates on a carrier NAT can never connect
+## (no relay); a phone that gathers a relay candidate but never
+## connects has a different (ICE-pairing/firewall) problem. The
+## watchdog toast carries the summary so the next phone test is
+## decisive instead of "still stalls".
+var _p2p_ice_types := {} # peer_id -> {host:int, srflx:int, relay:int, other:int}
 var _p2p_remote_offer_sdp := {} # peer_id -> remote offer SDP I applied (fresh-offer detection)
 var _p2p_match_watchdog_elapsed := 0.0 # total time in one match, across settle migrations (see _process)
 var _p2p_migrating := false # true while a settle migration is joining the newer match
@@ -327,7 +364,8 @@ func _process(delta: float) -> void:
 	if _p2p_match_id != "" and not _p2p_all_connected and not _p2p_failed:
 		_p2p_match_watchdog_elapsed += delta
 		if _p2p_match_watchdog_elapsed >= P2P_CONNECT_TIMEOUT:
-			_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi.")
+			# R4: carry the ICE summary (see _p2p_poll_connections).
+			_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
 
 func is_hosting() -> bool:
 	return _hosting
@@ -1244,7 +1282,15 @@ func _p2p_create_conn(peer_id: int):
 		return null
 	var sb8 := _sb()
 	var servers: Array = sb8.ice_servers() if sb8 != null else P2PSignalling.DEFAULT_ICE_SERVERS
-	conn.initialize(P2PSignalling.ice_config(servers))
+	# R4: the return value was unchecked — a failed initialize left a
+	# dead connection in the mesh and the match stalled to the 20 s
+	# watchdog instead of failing fast. (The stub returns OK here, so
+	# this does not catch the missing-plugin case — webrtc_available
+	# does that — but it catches a bad ICE config on a real impl.)
+	var ierr: int = conn.initialize(P2PSignalling.ice_config(servers))
+	if ierr != OK:
+		print("[MATCH] WebRTC initialize failed peer=%d %s" % [peer_id, error_string(ierr)])
+		return null
 	conn.session_description_created.connect(_on_p2p_session_created.bind(peer_id))
 	conn.ice_candidate_created.connect(_on_p2p_ice_created.bind(peer_id))
 	if _mesh != null:
@@ -1293,6 +1339,36 @@ func _on_p2p_session_created(type: String, sdp: String, peer_id: int) -> void:
 		if not sb9.send_broadcast(P2PSignalling.answer_message(from_id, sdp)):
 			print("[MATCH] Answer broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 
+## Classify one ICE candidate SDP by its type ("typ host" / "typ srflx"
+## / "typ relay" / anything else). Pure — unit-tested (t12c).
+static func ice_candidate_type(sdp: String) -> String:
+	if sdp.contains("typ relay"):
+		return "relay"
+	if sdp.contains("typ srflx"):
+		return "srflx"
+	if sdp.contains("typ host"):
+		return "host"
+	return "other"
+
+## One-line summary of MY gathered ICE candidates across all peers,
+## e.g. "host 2, srflx 0, relay 0" — or "no candidates yet" when
+## nothing was gathered (the plugin never produced any, or the
+## connection was never created). Shown in the connect-failure toast.
+func p2p_ice_summary() -> String:
+	var host := 0
+	var srflx := 0
+	var relay := 0
+	var other := 0
+	for pid in _p2p_ice_types.keys():
+		var counts: Dictionary = _p2p_ice_types[pid]
+		host += int(counts.get("host", 0))
+		srflx += int(counts.get("srflx", 0))
+		relay += int(counts.get("relay", 0))
+		other += int(counts.get("other", 0))
+	if host + srflx + relay + other == 0:
+		return "no candidates yet"
+	return "host %d, srflx %d, relay %d" % [host, srflx, relay]
+
 ## ice_candidate_created(mid, index, sdp) — bound peer_id last.
 func _on_p2p_ice_created(mid: String, index: int, sdp: String, peer_id: int) -> void:
 	if _p2p_failed:
@@ -1302,6 +1378,12 @@ func _on_p2p_ice_created(mid: String, index: int, sdp: String, peer_id: int) -> 
 	if not _p2p_my_ice.has(peer_id):
 		_p2p_my_ice[peer_id] = []
 	(_p2p_my_ice[peer_id] as Array).append({"mid": mid, "index": index, "sdp": sdp})
+	# R4: record the candidate type for the failure diagnostics.
+	if not _p2p_ice_types.has(peer_id):
+		_p2p_ice_types[peer_id] = {"host": 0, "srflx": 0, "relay": 0, "other": 0}
+	var counts: Dictionary = _p2p_ice_types[peer_id]
+	var ctype := ice_candidate_type(sdp)
+	counts[ctype] = int(counts.get(ctype, 0)) + 1
 	var sb10 := _sb()
 	if sb10 != null:
 		if not sb10.send_broadcast(P2PSignalling.ice_message(_p2p_my_id, mid, index, sdp)):
@@ -1378,7 +1460,16 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 			else:
 				# ICE can arrive before the remote description — buffer
 				# it (plan §1.4) and apply after set_remote_description.
-				(_p2p_pending_ice.get(peer_id, []) as Array).append(ice)
+				# R4: _p2p_pending_ice.get(peer_id, []) returns a FRESH
+				# temporary array when the key is missing, so appending
+				# to it silently DROPPED the candidate — the key is
+				# normally created by _p2p_create_conn, but an ICE
+				# message can arrive for a peer whose connection does
+				# not exist yet (the answerer side, before the offer
+				# arrives). Create the key first.
+				if not _p2p_pending_ice.has(peer_id):
+					_p2p_pending_ice[peer_id] = []
+				(_p2p_pending_ice[peer_id] as Array).append(ice)
 		"bye":
 			if _p2p_all_connected:
 				opponent_left.emit()
@@ -1444,7 +1535,10 @@ func _p2p_poll_connections(delta: float) -> void:
 			continue
 		var st := int(conn.get_connection_state())
 		if st == 4 or st == 5: # FAILED / CLOSED
-			_fail_p2p("Could not connect to the other player — they may be behind a strict network. Try again, or play NEARBY on the same Wi-Fi.")
+			# R4: carry the ICE summary — "relay 0" means the TURN
+			# relay never allocated (carrier NAT, no relay path);
+			# "relay > 0" with no connect means ICE pairing failed.
+			_fail_p2p("Could not connect to the other player — they may be behind a strict network. Try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
 			return
 	# Offer retry (2026-11-28 match-start fix): re-issue an
 	# unanswered offer every P2P_OFFER_RETRY_INTERVAL (see
@@ -1455,7 +1549,7 @@ func _p2p_poll_connections(delta: float) -> void:
 		_p2p_retry_offers()
 	_p2p_maybe_connected()
 	if not _p2p_all_connected and _p2p_connect_elapsed >= P2P_CONNECT_TIMEOUT:
-		_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi.")
+		_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
 
 ## Re-issue my offer to every peer that has not answered yet
 ## (2026-11-28 match-start fix — the root cause of the 18:36 retest
@@ -1589,6 +1683,7 @@ func _clear_p2p() -> void:
 	_p2p_offer_sdp.clear()
 	_p2p_offer_peer_ids.clear()
 	_p2p_my_ice.clear()
+	_p2p_ice_types.clear() # R4: fresh candidate counts for the next match
 	_p2p_answer_sdp.clear()
 	_p2p_remote_offer_sdp.clear()
 	_p2p_connected_peers.clear()
