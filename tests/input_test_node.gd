@@ -4,6 +4,8 @@ extends Node
 ## events through Input.parse_input_event (the same path a phone uses).
 ## Verifies:
 ##   A: real touch-drag slides the striker along the baseline
+##      (press ON the baseline away from the striker — pressing the
+##      striker itself aims since the aim-rotate fix, it never slides)
 ##   B: direct _unhandled_input call slides (control — proves handler logic)
 ##   C: real pull-back aim + release fires a shot
 ##   D: PLAY opens a mode choice (never straight into matchmaking)
@@ -119,7 +121,10 @@ func _run() -> void:
 	var start: Vector2 = _match._striker["pos"]
 	print("INFO: striker start ", start)
 	# --- A: real-pipeline slide ---
-	Input.parse_input_event(_touch_press(_ev(start)))
+	# Press ON the baseline away from the striker (150 px left of it):
+	# pressing the striker itself aims now, so the slide press must be
+	# on the baseline band, not on the striker.
+	Input.parse_input_event(_touch_press(_ev(Vector2(start.x - 150.0, start.y))))
 	await _frames(2)
 	for x in [start.x + 25.0, start.x + 60.0, start.x + 100.0]:
 		Input.parse_input_event(_touch_drag(_ev(Vector2(x, start.y))))
@@ -130,9 +135,10 @@ func _run() -> void:
 	print("INFO: striker after real-pipeline slide ", after_slide)
 	_check("A: real touch-drag slides striker", absf(after_slide.x - (start.x + 100.0)) < 5.0, str(after_slide))
 	# --- B: direct-call slide (control — handler logic in isolation) ---
+	# Same as A: the slide press is on the baseline away from the striker.
 	_match._striker["pos"] = Vector2(360.0, 795.0)
 	_match._dragging = false
-	_match._unhandled_input(_touch_press(Vector2(360.0, 795.0)))
+	_match._unhandled_input(_touch_press(Vector2(250.0, 795.0)))
 	_match._unhandled_input(_touch_drag(Vector2(420.0, 795.0)))
 	_match._unhandled_input(_touch_release(Vector2(420.0, 795.0)))
 	var after_direct: Vector2 = _match._striker["pos"]

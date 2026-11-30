@@ -56,19 +56,6 @@ static func baseline_pos(seat: int) -> Vector2:
 static func baseline_axis(seat: int) -> String:
 	return "y" if int(seat) % 4 >= 2 else "x"
 
-## Unit vector pointing INTO the board from this seat (aim must have a
-## positive dot with it — you shoot toward the board, never away).
-static func aim_into_board(seat: int) -> Vector2:
-	match int(seat) % 4:
-		0:
-			return Vector2(0, -1)
-		1:
-			return Vector2(0, 1)
-		2:
-			return Vector2(1, 0)
-		_:
-			return Vector2(-1, 0)
-
 static func make_piece(kind: String, pos: Vector2) -> Dictionary:
 	var r := COIN_R
 	var mass := 1.0
