@@ -1,0 +1,145 @@
+class_name StrikerSlider
+extends Control
+
+## Striker-position slider (user 2026-11-30): a long horizontal wooden
+## track directly under the board with a circular handle on it — the
+## look of Carrom Gold's 4P screen, recreated with our own art (never
+## their assets). Drag the handle, or tap anywhere on the track, and
+## the striker slides left/right along the baseline. Board-drag
+## positioning keeps working too — this is an additional control, not
+## a replacement, and the handle stays in sync with the striker both
+## ways (the match screen drives it through value_changed, and syncs
+## it back whenever the striker moves another way).
+##
+## Geometry (720x1280 design size, board coords == screen coords):
+## the track spans x 130..590, centred on the board (360), at y 1020
+## — in the free band between the board frame bottom (~930, shadow
+## to ~967) and the power bar top (1084), so it never overlaps the
+## board, the power bar, the bottom panel (top 1104), or the pot
+## display at the top. Handle is 44 px across, the same size as the
+## pause and AIM buttons. The control itself is a full-width strip
+## (0, 994)-(720, 1046); local x == screen x.
+
+signal value_changed(v: float)
+
+const TRACK_LEFT := 130.0
+const TRACK_RIGHT := 590.0
+const TRACK_Y := 1020.0
+const TRACK_HALF_H := 13.0
+const HANDLE_R := 22.0
+const STRIP_TOP := TRACK_Y - HANDLE_R - 4.0
+const STRIP_BOTTOM := TRACK_Y + HANDLE_R + 4.0
+## Local y of the track centre inside the strip: the strip is
+## STRIP_TOP..STRIP_BOTTOM, so its middle is 26 px from its top.
+## Drawing uses this, never position — the strip is full-width at
+## x 0, so local x == screen x.
+const TRACK_Y_LOCAL := 26.0
+
+## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
+var value := 0.5
+## When true the slider ignores input and draws dimmed (not your turn).
+var slider_disabled := false:
+	set(v):
+		slider_disabled = v
+		modulate = Color(1, 1, 1, 0.45) if v else Color(1, 1, 1, 1)
+		queue_redraw()
+
+var _dragging := false
+var _track_style: StyleBoxFlat
+
+## Baseline coordinate (px from the board centre, along the seat's
+## slide axis) for a slider fraction. Pure — the match screen shares
+## it with the board drag, so both controls can never disagree, and
+## the logic runner pins it.
+static func fraction_to_coord(t: float) -> float:
+	return -CarromPhysics.BASELINE_HALF_LEN + clampf(t, 0.0, 1.0) * 2.0 * CarromPhysics.BASELINE_HALF_LEN
+
+## Inverse of fraction_to_coord: slider fraction for a baseline coord.
+static func coord_to_fraction(coord: float) -> float:
+	return clampf((coord + CarromPhysics.BASELINE_HALF_LEN) / (2.0 * CarromPhysics.BASELINE_HALF_LEN), 0.0, 1.0)
+
+func _ready() -> void:
+	_track_style = StyleBoxFlat.new()
+	_track_style.bg_color = Color(0.72, 0.55, 0.32) # light wood, like the reference track
+	_track_style.border_color = UiKit.GOLD
+	_track_style.set_border_width_all(3)
+	_track_style.set_corner_radius_all(int(TRACK_HALF_H))
+	_track_style.anti_aliasing = true
+
+func _handle_center() -> Vector2:
+	return Vector2(TRACK_LEFT + value * (TRACK_RIGHT - TRACK_LEFT), TRACK_Y_LOCAL)
+
+func _value_at_x(x: float) -> float:
+	return clampf((x - TRACK_LEFT) / (TRACK_RIGHT - TRACK_LEFT), 0.0, 1.0)
+
+## Set the value without emitting (match screen syncing the handle to
+## a striker moved by board-drag — must not echo back).
+func set_value_no_signal(v: float) -> void:
+	value = clampf(v, 0.0, 1.0)
+	queue_redraw()
+
+func _set_from_x(x: float) -> void:
+	var v := _value_at_x(x)
+	if v != value:
+		value = v
+		queue_redraw()
+		value_changed.emit(v)
+
+func _gui_input(event: InputEvent) -> void:
+	if slider_disabled:
+		return
+	var pos := Vector2.ZERO
+	var pressed := false
+	var released := false
+	var dragged := false
+	if event is InputEventScreenTouch:
+		pos = event.position
+		pressed = event.pressed
+		released = not event.pressed
+	elif event is InputEventScreenDrag:
+		pos = event.position
+		dragged = true
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		pos = event.position
+		pressed = event.pressed
+		released = not event.pressed
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		pos = event.position
+		dragged = true
+	if pressed:
+		# Grab the handle AND the track alike: tapping anywhere on
+		# the track jumps the striker there, dragging slides it.
+		_dragging = true
+		_set_from_x(pos.x)
+		accept_event()
+	elif dragged and _dragging:
+		_set_from_x(pos.x)
+		accept_event()
+	elif released and _dragging:
+		_dragging = false
+		# Deliberately NOT accepted: a release that started as a
+		# board drag (finger slid down onto the track mid-aim) must
+		# still reach the match screen so the shot fires.
+
+func _draw() -> void:
+	var cy := TRACK_Y_LOCAL
+	var track_rect := Rect2(TRACK_LEFT, cy - TRACK_HALF_H, TRACK_RIGHT - TRACK_LEFT, 2.0 * TRACK_HALF_H)
+	# Wooden track: light-wood bar with a gold border, and a darker
+	# groove line down the middle for the handle to sit in.
+	if _track_style != null:
+		draw_style_box(_track_style, track_rect)
+	draw_line(Vector2(TRACK_LEFT + 8.0, cy), Vector2(TRACK_RIGHT - 8.0, cy), Color(0, 0, 0, 0.25), 3.0, true)
+	# Circular handle: gold like our striker, with the same sun
+	# emblem the board draws on the striker, so it reads as the
+	# striker at a glance. Dark outline + gloss dot for depth.
+	var hc := _handle_center()
+	draw_circle(hc + Vector2(2, 3), HANDLE_R + 1.0, Color(0, 0, 0, 0.35), true, -1.0, true)
+	draw_circle(hc, HANDLE_R, Color(0.95, 0.78, 0.32), true, -1.0, true)
+	draw_arc(hc, HANDLE_R - 1.0, 0, TAU, 32, Color(0.45, 0.28, 0.08), 2.5, true)
+	var sun := Color(0.9, 0.35, 0.12)
+	draw_circle(hc, HANDLE_R * 0.3, sun, true, -1.0, true)
+	for k in range(8):
+		var a := TAU * float(k) / 8.0
+		var d := Vector2(cos(a), sin(a))
+		draw_line(hc + d * (HANDLE_R * 0.36), hc + d * (HANDLE_R * 0.52), sun, 2.0, true)
+	draw_circle(hc + Vector2(-HANDLE_R * 0.25, -HANDLE_R * 0.28), HANDLE_R * 0.16, Color(1, 1, 1, 0.8), true, -1.0, true)

@@ -144,6 +144,9 @@ var _opp_panel: PanelContainer
 var _my_panel: PanelContainer
 var _aim_toggle: Button # aim-line switch (2026-11-30): bottom panel,
 	# right side, next to pause — toggles the guide line on/off.
+var _striker_slider: StrikerSlider = null # striker slider (2026-11-30):
+	# long wooden track + circular handle directly under the board —
+	# drag the handle or tap the track to slide the striker.
 
 var _breaker_override := -1
 var _ready_done := false # F2 layer 2: true once _ready() has run — if
@@ -330,9 +333,61 @@ func _place_striker_for_turn() -> void:
 	# singles it is identical to the old baseline_y behaviour.
 	_striker["pos"] = CarromPhysics.baseline_pos(seat)
 	board_view.aim_visible = false
+	_sync_slider_to_striker()
+
+## Slide the striker to fraction t (0..1) along the local seat's
+## baseline — the ONE positioning path shared by the board drag and
+## the slider below the board, so both controls can never disagree.
+## t = 0 is one end of the baseline, t = 1 the other; out-of-range
+## values clamp to the ends (the striker never leaves the baseline).
+func _slide_striker_to(t: float) -> void:
+	var base := CarromPhysics.baseline_pos(local_seat)
+	var coord := StrikerSlider.fraction_to_coord(t)
+	if CarromPhysics.baseline_axis(local_seat) == "x":
+		_striker["pos"].x = CarromPhysics.BOARD_CENTER.x + coord
+		_striker["pos"].y = base.y
+	else:
+		_striker["pos"].y = CarromPhysics.BOARD_CENTER.y + coord
+		_striker["pos"].x = base.x
+
+## Inverse of _slide_striker_to: where the striker sits on its
+## baseline as a 0..1 fraction (used to keep the slider handle in
+## sync when the striker moves another way).
+func _striker_baseline_fraction() -> float:
+	var coord: float
+	if CarromPhysics.baseline_axis(local_seat) == "x":
+		coord = float(_striker["pos"].x) - CarromPhysics.BOARD_CENTER.x
+	else:
+		coord = float(_striker["pos"].y) - CarromPhysics.BOARD_CENTER.y
+	return StrikerSlider.coord_to_fraction(coord)
+
+## Move the slider handle to match the striker (no signal — the
+## handle follows the striker, it must not echo back and move it).
+func _sync_slider_to_striker() -> void:
+	if _striker_slider != null and _striker != null:
+		_striker_slider.set_value_no_signal(_striker_baseline_fraction())
+
+## Enable the slider only on the local player's turn (same rule as
+## striker positioning itself): while aiming it stays live, while
+## shooting or on the opponent's turn it dims and ignores input.
+func _refresh_slider_state() -> void:
+	if _striker_slider != null:
+		_striker_slider.slider_disabled = not _is_local_turn()
+
+## Slider handler: the handle (or a tap on the track) moves the
+## striker through the shared slide path. Guarded to the local
+## turn — a stale signal while shooting or on the opponent's turn
+## is dropped, never applied.
+func _on_slider_value(v: float) -> void:
+	if not _is_local_turn() or _striker == null:
+		return
+	_slide_striker_to(v)
 
 func _is_local_turn() -> bool:
-	return int(rules_state["turn"]) == local_seat and phase == "place"
+	# .get("turn", -1): _build_hud() refreshes the slider before
+	# _ready() creates rules_state — a missing turn means "not your
+	# turn yet", never an error.
+	return int(rules_state.get("turn", -1)) == local_seat and phase == "place"
 
 # ------------------------------------------------------------------- input
 
@@ -404,13 +459,17 @@ func _handle_drag(pos: Vector2) -> void:
 			elif absf(delta.x) > 10.0:
 				_drag_mode = "aim"
 	if _drag_mode == "slide":
-		var base := CarromPhysics.baseline_pos(local_seat)
+		# The pointer's position along the baseline as a 0..1
+		# fraction, then through the shared slide path (the slider
+		# below the board drives the same helper, so both controls
+		# position the striker identically) — and the handle follows.
+		var t: float
 		if CarromPhysics.baseline_axis(local_seat) == "x":
-			_striker["pos"].x = clampf(pos.x, CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN, CarromPhysics.BOARD_CENTER.x + CarromPhysics.BASELINE_HALF_LEN)
-			_striker["pos"].y = base.y
+			t = (pos.x - (CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN)) / (2.0 * CarromPhysics.BASELINE_HALF_LEN)
 		else:
-			_striker["pos"].y = clampf(pos.y, CarromPhysics.BOARD_CENTER.y - CarromPhysics.BASELINE_HALF_LEN, CarromPhysics.BOARD_CENTER.y + CarromPhysics.BASELINE_HALF_LEN)
-			_striker["pos"].x = base.x
+			t = (pos.y - (CarromPhysics.BOARD_CENTER.y - CarromPhysics.BASELINE_HALF_LEN)) / (2.0 * CarromPhysics.BASELINE_HALF_LEN)
+		_slide_striker_to(t)
+		_sync_slider_to_striker()
 	elif _drag_mode == "aim":
 		var pull: Vector2 = _striker["pos"] - pos
 		if pull.length() < 12.0:
@@ -467,6 +526,7 @@ func _shoot(dir: Vector2, power: float, by_local: bool) -> void:
 	if phase != "place":
 		return
 	phase = "shooting"
+	_refresh_slider_state()
 	_striker["vel"] = dir * power * ShopData.max_speed(Save.equipped_striker)
 	_shot_pocketed.clear()
 	_shot_striker_pocketed = false
@@ -1530,6 +1590,23 @@ func _build_hud() -> void:
 	_power_bar.add_theme_stylebox_override("fill", pfill)
 	_power_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 8, 0))
 	root.add_child(_power_bar)
+	# Striker slider (user 2026-11-30): long wooden track + circular
+	# handle directly under the board — the reference look (Carrom
+	# Gold's 4P screen), recreated with our own art. Drag the handle
+	# or tap the track to slide the striker; board-drag still works.
+	# It sits in the free band between the board frame and the power
+	# bar, so it never overlaps the board, the power bar, the bottom
+	# panel, or the pot display at the top.
+	_striker_slider = StrikerSlider.new()
+	_striker_slider.name = "StrikerSlider"
+	_striker_slider.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_striker_slider.offset_left = 0
+	_striker_slider.offset_right = 0
+	_striker_slider.offset_top = StrikerSlider.STRIP_TOP
+	_striker_slider.offset_bottom = StrikerSlider.STRIP_BOTTOM
+	_striker_slider.value_changed.connect(_on_slider_value)
+	root.add_child(_striker_slider)
+	_refresh_slider_state()
 	# My panel (bottom). Premium: dark wood + gold border, same as the
 	# opponent panel (reference in-game screen).
 	_my_panel = PanelContainer.new()
@@ -1813,6 +1890,8 @@ func _update_hud() -> void:
 	# Glowing orange halo around the striker on your turn (Carrom Pool look).
 	if board_view != null:
 		board_view.your_turn = int(rules_state["turn"]) == local_seat
+	# Striker slider: live only on the local player's turn.
+	_refresh_slider_state()
 	if Save.aim_assist_active():
 		var left := Save.aim_assist_remaining_sec()
 		_assist_chip.text = "✦ AIM-ASSIST %02d:%02d" % [left / 60, left % 60]
