@@ -116,6 +116,30 @@ func _run() -> void:
 	_check("vs A3: pot label shows ◉ 200", vs._pot_label != null and vs._pot_label.text == "◉ 200", vs._pot_label.text if vs._pot_label else "null")
 	_check("vs A3: back arrow hidden once found",
 		vs._back_button == null or not vs._back_button.visible)
+	# A3b — the 2026-11-30 two-phone test: Damith (Lv 1) created the
+	# match, so Bm (Lv 2) is seat 1. The 2p payload used to omit
+	# "your_seat", so the screen kept my_seat = 0 and showed Bm's own
+	# name on BOTH cards. The payload is built through the REAL
+	# p2p_matched_payload (not hand-written), so this test fails on
+	# the unfixed code. Columns are by seat (left = seat 0, right =
+	# seat 1), so the seat-1 phone shows Damith left / Bm right.
+	var vs2 := VsPairingScreen.new()
+	vs2.setup_search("Bm Sirimanna", 2, 2, 0)
+	add_child(vs2)
+	await _frames(3)
+	var payload_seat1: Dictionary = NetClient.p2p_matched_payload([
+		{"id": "id-damith", "name": "Damith Dinesha", "level": 1, "stake": 100, "seat": 0},
+		{"id": "id-bm", "name": "Bm Sirimanna", "level": 2, "stake": 100, "seat": 1}], 1, "match-seat1")
+	vs2.show_found(payload_seat1)
+	_check("vs A3b: seat 1 - left card is the seat-0 opponent, not me",
+		vs2.my_team_names() == ["Damith Dinesha"], str(vs2.my_team_names()))
+	_check("vs A3b: seat 1 - right card is me, not the opponent",
+		vs2.opponent_names() == ["Bm Sirimanna"], str(vs2.opponent_names()))
+	_check("vs A3b: seat 1 - the two cards show different players",
+		vs2.my_team_names() != vs2.opponent_names())
+	_check("vs A3b: seat 1 - pot is both stakes pooled", vs2.pot_total == 200, str(vs2.pot_total))
+	vs2.queue_free()
+	await _frames(2)
 	# Hold ~0.3 s, then the burst: ~20 coins from both cards.
 	vs._process(0.2)
 	_check("vs A4: still found during the 0.3 s hold", vs.state_name() == "found", vs.state_name())

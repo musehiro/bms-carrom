@@ -51,6 +51,11 @@ signal session_refresh_invalid(message: String)
 ## channel — {type: offer|answer|ice|bye, from, sdp, ...}. Emitted
 ## after P2PSignalling.parse_message validation in _handle_realtime_text.
 signal broadcast_received(msg: Dictionary)
+## v11 P2P (2026-11-30): the match Broadcast channel join was
+## REJECTED by the server — no signalling can ever arrive on a
+## rejected channel, so Net fails the match fast instead of sitting
+## on the VS screen until the 20 s watchdog.
+signal match_channel_failed(reason: String)
 
 const CONFIG_PATH := "res://backend_config.json"
 const REALTIME_VSN := "1.0.0"
@@ -1136,6 +1141,14 @@ func _handle_realtime_text(text: String) -> void:
 			realtime_failed.emit("Realtime invites channel rejected: %s" % reason)
 		"invite":
 			realtime_invite_changed.emit(parsed.get("record", {}))
+		"match_join_error":
+			# The match Broadcast channel join was REJECTED (2026-11-30):
+			# a rejected join used to fall through to "heartbeat", so
+			# ALL signalling silently never arrived and the VS screen
+			# stalled. Surface it so Net fails the match fast.
+			var mreason := String((parsed.get("record", {}) as Dictionary).get("message", ""))
+			print("[MATCH] Realtime match channel join rejected: %s" % mreason)
+			match_channel_failed.emit(mreason)
 		"broadcast":
 			# v11 P2P: a signalling message on the match channel.
 			# Validated here (own echoes + malformed messages dropped)
@@ -1151,7 +1164,10 @@ func _handle_realtime_text(text: String) -> void:
 ## Kinds: "joined" (our channel join was accepted), "realtime_error"
 ## (our invites channel join was REJECTED — the payload's reason is in
 ## "record"."message"; a rejected join used to be swallowed as a
-## heartbeat, so live invites silently never arrived), "invite" (a
+## heartbeat, so live invites silently never arrived), "match_joined"
+## (our match Broadcast channel join was accepted), "match_join_error"
+## (our match Broadcast channel join was REJECTED — same silent-drop
+## class of bug as realtime_error, fixed 2026-11-30), "invite" (a
 ## postgres_changes INSERT/UPDATE on invites, with the row in "record"),
 ## "broadcast" (a Broadcast "signal" on a carrom-match-* channel, with
 ## the message in "record"), "heartbeat" (a phx_reply to our heartbeat).
@@ -1166,6 +1182,23 @@ static func parse_realtime_message(text: String) -> Dictionary:
 		var pstatus := String(payload.get("status", ""))
 		if pstatus == "ok" and topic == "realtime:public:invites":
 			return {"kind": "joined"}
+		if pstatus == "ok" and topic.begins_with("realtime:carrom-match-"):
+			# Our match Broadcast channel join was accepted (2026-11-30).
+			return {"kind": "match_joined"}
+		if pstatus == "error" and topic.begins_with("realtime:carrom-match-"):
+			# Our match Broadcast channel join was REJECTED (2026-11-30):
+			# this used to fall through to "heartbeat", so a rejected
+			# join silently dropped ALL signalling and the VS screen
+			# stalled with no error. The reason is in "record"."message".
+			var resp2 = payload.get("response", {})
+			var reason2 := ""
+			if resp2 is Dictionary:
+				reason2 = String(resp2.get("reason", resp2.get("message", "")))
+			elif resp2 is String:
+				reason2 = resp2
+			if reason2 == "":
+				reason2 = JSON.stringify(payload)
+			return {"kind": "match_join_error", "record": {"message": reason2}}
 		if pstatus == "error" and topic == "realtime:public:invites":
 			var resp: Dictionary = payload.get("response", {})
 			var reason := String(resp.get("reason", resp.get("message", "")))

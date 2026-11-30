@@ -154,6 +154,11 @@ var _p2p_connected_peers := {} # peer_id -> bool (mesh peer_connected)
 var _p2p_all_connected := false
 var _p2p_connect_elapsed := 0.0
 var _p2p_offer_retry_accum := 0.0 # time since the last offer retry (see _p2p_retry_offers)
+var _p2p_offer_sdp := {} # peer_id -> MY first-offer SDP (re-sent by the retry; see _p2p_retry_offers)
+var _p2p_offer_peer_ids: Array = [] # peer ids I have offered to (retry targets)
+var _p2p_remote_offer_sdp := {} # peer_id -> remote offer SDP I applied (fresh-offer detection)
+var _p2p_match_watchdog_elapsed := 0.0 # total time in one match, across settle migrations (see _process)
+var _p2p_migrating := false # true while a settle migration is joining the newer match
 var _p2p_searching := false # random queue search in progress (P2P)
 var _p2p_search_starting := false # insert in flight — the first tick
 	# must not fire until the queue row is confirmed landed (2026-11-28:
@@ -302,6 +307,17 @@ func _process(delta: float) -> void:
 			_p2p_settle_tick()
 	if _mesh != null and not _p2p_all_connected and not _p2p_failed:
 		_p2p_poll_connections(delta)
+	# Match-level watchdog (2026-11-30): the per-connection timer in
+	# _p2p_poll_connections only runs while the mesh exists, and the
+	# settle tick can migrate the match to a newer row. This timer
+	# bounds the TOTAL time in one match (across migrations) so the
+	# VS screen can never stall silently past 20 s — the exact
+	# 2026-11-30 failure (coin pile shown, board never opened, no
+	# toast) was a mesh that could never connect but never failed.
+	if _p2p_match_id != "" and not _p2p_all_connected and not _p2p_failed:
+		_p2p_match_watchdog_elapsed += delta
+		if _p2p_match_watchdog_elapsed >= P2P_CONNECT_TIMEOUT:
+			_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi.")
 
 func is_hosting() -> bool:
 	return _hosting
@@ -1043,11 +1059,18 @@ static func p2p_matched_payload(players: Array, my_seat: int, match_id: String) 
 	for p in players:
 		if int(p.get("seat", 0)) != my_seat:
 			opp = p
+	# FIX (2026-11-30 two-phone test): the 2p return used to omit
+	# "your_seat" (only the 4p branch had it), so the VS screen kept
+	# my_seat = 0 from setup_search and showed the local player on
+	# BOTH cards whenever the local player was seat 1 — exactly the
+	# 10:33 screenshot (Bm saw "Bm Sirimanna" twice; Damith, seat 0,
+	# saw it right by luck).
 	return {"mode": "2p",
 		"opponent": String(opp.get("name", "Player")),
 		"opp_level": int(opp.get("level", 1)),
 		"you_break": breaker == my_seat,
 		"opp_stake": int(opp.get("stake", 0)),
+		"your_seat": my_seat,
 		"match_id": match_id, "players": players}
 
 ## Start the mesh for a formed match: join the Broadcast channel,
@@ -1090,6 +1113,12 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	_p2p_offer_retry_accum = 0.0
 	_p2p_failed = false
 	_p2p_all_connected = false
+	# Match-level watchdog (2026-11-30): a fresh match starts a fresh
+	# 20 s budget; a settle migration keeps the running total (see
+	# _process) so the VS screen can never stall silently past 20 s.
+	if not _p2p_migrating:
+		_p2p_match_watchdog_elapsed = 0.0
+	_p2p_migrating = false
 	# Pairing-screen hook (2026-11-28 match-start fix / VS screen):
 	# the match is validated + stored — hand it to the UI now, so the
 	# pairing screen can show both players + pooled stakes while the
@@ -1100,6 +1129,11 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	if sb7 != null:
 		if not sb7.broadcast_received.is_connected(_on_p2p_signal):
 			sb7.broadcast_received.connect(_on_p2p_signal)
+		# Match-channel join rejection (2026-11-30): a rejected join
+		# drops ALL signalling silently, so fail fast with a clear
+		# message instead of sitting on the VS screen for 20 s.
+		if not sb7.match_channel_failed.is_connected(_on_match_channel_failed):
+			sb7.match_channel_failed.connect(_on_match_channel_failed)
 		sb7.join_match_channel(match_id)
 	# The queue row is gone in the normal path (find_match deletes it
 	# on pairing) — delete it anyway, best-effort: a search abandoned
@@ -1131,9 +1165,9 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 				print("[MATCH] P2P_BEGIN_ABORT match=%s reason=connection to seat %d unavailable" % [match_id, seat])
 				_fail_p2p("Could not start the online connection.")
 				return
-			# The offer goes out via session_description_created; the
-			# mesh peer needs the connection registered first.
-			_mesh.add_peer(conn, seat + 1)
+			# The offer goes out via session_description_created;
+			# _p2p_create_conn already registered the connection
+			# with the mesh (add-before-close order).
 			var oerr: int = conn.create_offer()
 			if oerr != OK:
 				print("[MATCH] P2P_BEGIN_ABORT match=%s reason=create_offer seat %d %s" % [match_id, seat, error_string(oerr)])
@@ -1171,13 +1205,22 @@ func _p2p_settle_tick() -> void:
 	var from_id := _p2p_match_id
 	var to_id := String(newer.get("id", ""))
 	print("[MATCH] SETTLE_MIGRATE from=%s to=%s — newer match with the same players" % [from_id, to_id])
+	# Match-level watchdog (2026-11-30): a migration keeps the running
+	# 20 s budget — _begin_p2p_match only resets it for a fresh match.
+	_p2p_migrating = true
 	_clear_p2p()
 	await join_match(to_id, newer)
 
 ## Create one WebRTCPeerConnection for a remote peer (untyped — see
 ## the state comment above) and wire its 3 signals. Returns null when
-## the class is unavailable.
+## the class is unavailable. Replacing an existing connection (the
+## fresh-offer rebuild in _on_p2p_signal): the new connection is added
+## to the mesh BEFORE the old one is closed — the other order trips
+## the mesh peer_disconnected signal and fails the match (probed
+## headless 2026-11-28). Also registers the connection with the mesh
+## here, so every caller gets the same order.
 func _p2p_create_conn(peer_id: int):
+	var old_conn = _p2p_conns.get(peer_id)
 	var conn = ClassDB.instantiate("WebRTCPeerConnection")
 	if conn == null:
 		return null
@@ -1186,18 +1229,20 @@ func _p2p_create_conn(peer_id: int):
 	conn.initialize(P2PSignalling.ice_config(servers))
 	conn.session_description_created.connect(_on_p2p_session_created.bind(peer_id))
 	conn.ice_candidate_created.connect(_on_p2p_ice_created.bind(peer_id))
+	if _mesh != null:
+		_mesh.add_peer(conn, peer_id)
+	if old_conn != null:
+		old_conn.close()
 	_p2p_conns[peer_id] = conn
 	_p2p_pending_ice[peer_id] = []
 	_p2p_remote_desc_set[peer_id] = false
+	_p2p_remote_offer_sdp.erase(peer_id)
 	return conn
 
 func _p2p_get_or_create_conn(peer_id: int):
 	if _p2p_conns.has(peer_id):
 		return _p2p_conns[peer_id]
-	var conn = _p2p_create_conn(peer_id)
-	if conn != null:
-		_mesh.add_peer(conn, peer_id)
-	return conn
+	return _p2p_create_conn(peer_id)
 
 ## session_description_created(type, sdp) — bound peer_id last.
 ## Offer (we offered) or answer (auto-created when we set a remote
@@ -1210,9 +1255,18 @@ func _on_p2p_session_created(type: String, sdp: String, peer_id: int) -> void:
 	if sb9 == null:
 		return
 	if type == "offer":
-		sb9.send_broadcast(P2PSignalling.offer_message(from_id, sdp))
+		# FIX (2026-11-30): keep the first offer SDP. The retry
+		# re-sends THIS SDP (see _p2p_retry_offers) — it must never
+		# build a fresh connection, whose new ufrag the peer's
+		# existing connection rejects ("Invalid ICE settings").
+		_p2p_offer_sdp[peer_id] = sdp
+		if not _p2p_offer_peer_ids.has(peer_id):
+			_p2p_offer_peer_ids.append(peer_id)
+		if not sb9.send_broadcast(P2PSignalling.offer_message(from_id, sdp)):
+			print("[MATCH] Offer broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 	elif type == "answer":
-		sb9.send_broadcast(P2PSignalling.answer_message(from_id, sdp))
+		if not sb9.send_broadcast(P2PSignalling.answer_message(from_id, sdp)):
+			print("[MATCH] Answer broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 
 ## ice_candidate_created(mid, index, sdp) — bound peer_id last.
 func _on_p2p_ice_created(mid: String, index: int, sdp: String, peer_id: int) -> void:
@@ -1220,7 +1274,8 @@ func _on_p2p_ice_created(mid: String, index: int, sdp: String, peer_id: int) -> 
 		return
 	var sb10 := _sb()
 	if sb10 != null:
-		sb10.send_broadcast(P2PSignalling.ice_message(_p2p_my_id, mid, index, sdp))
+		if not sb10.send_broadcast(P2PSignalling.ice_message(_p2p_my_id, mid, index, sdp)):
+			print("[MATCH] ICE broadcast FAILED peer=%d (match channel not joined?)" % peer_id)
 
 ## One signalling message from a peer (already validated by Supabase).
 func _on_p2p_signal(msg: Dictionary) -> void:
@@ -1235,19 +1290,55 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 		"offer":
 			# Lower seat offers; we are the higher seat. The answer
 			# is auto-created inside set_remote_description.
+			var offer_sdp := String(msg.get("sdp", ""))
+			if offer_sdp == "":
+				return
+			var prev_offer := String(_p2p_remote_offer_sdp.get(peer_id, ""))
+			if prev_offer != "" and prev_offer != offer_sdp:
+				# FIX (2026-11-30): a FRESH offer (new ICE ufrag) on
+				# a connection that already has a remote offer is
+				# REJECTED by Godot 4.3 ("Invalid ICE settings from
+				# remote SDP", probed) — the old offerer's retry sent
+				# exactly this, and the mesh could never connect
+				# after one lost answer. Rebuild the connection for
+				# this peer (fresh conn, added to the mesh first —
+				# same order as the old retry, so no disconnect
+				# fires), then apply the new offer to the new conn.
+				# Peers on the fixed build re-send the SAME offer
+				# SDP instead, so this path only fires against old
+				# builds or a genuine renegotiation.
+				_p2p_create_conn(peer_id)
 			var conn = _p2p_get_or_create_conn(peer_id)
 			if conn == null:
 				return
-			conn.set_remote_description("offer", String(msg.get("sdp", "")))
-			_p2p_remote_desc_set[peer_id] = true
-			_p2p_flush_ice(peer_id)
+			var orr: int = conn.set_remote_description("offer", offer_sdp)
+			if orr == OK:
+				_p2p_remote_offer_sdp[peer_id] = offer_sdp
+				_p2p_remote_desc_set[peer_id] = true
+				_p2p_flush_ice(peer_id)
+			else:
+				print("[MATCH] Remote offer rejected peer=%d %s" % [peer_id, error_string(orr)])
 		"answer":
+			var answer_sdp := String(msg.get("sdp", ""))
+			if answer_sdp == "":
+				return
+			if bool(_p2p_remote_desc_set.get(peer_id, false)):
+				# FIX (2026-11-30): we already applied an answer for
+				# this peer. A second answer (e.g. the peer re-answered
+				# a re-sent offer) adds nothing and Godot 4.3 rejects
+				# it ("Unexpected remote answer description in
+				# signaling state stable", probed) — skip it.
+				print("[MATCH] Duplicate answer ignored peer=%d" % peer_id)
+				return
 			var conn2 = _p2p_conns.get(peer_id)
 			if conn2 == null:
 				return
-			conn2.set_remote_description("answer", String(msg.get("sdp", "")))
-			_p2p_remote_desc_set[peer_id] = true
-			_p2p_flush_ice(peer_id)
+			var arr: int = conn2.set_remote_description("answer", answer_sdp)
+			if arr == OK:
+				_p2p_remote_desc_set[peer_id] = true
+				_p2p_flush_ice(peer_id)
+			else:
+				print("[MATCH] Remote answer rejected peer=%d %s" % [peer_id, error_string(arr)])
 		"ice":
 			var ice := {"mid": String(msg.get("mid", "")), "index": int(msg.get("index", 0)), "sdp": String(msg.get("sdp", ""))}
 			if bool(_p2p_remote_desc_set.get(peer_id, false)):
@@ -1344,43 +1435,56 @@ func _p2p_poll_connections(delta: float) -> void:
 ## Broadcast drops the first offer and the mesh can never connect:
 ## the phone sits at FINDING OPPONENT until the 20 s timeout. The
 ## retry closes that window: every 2 s, any peer I should offer to
-## whose answer has not arrived gets a fresh offer.
-## A second create_offer() on the SAME connection is rejected by
-## Godot 4.3 (the state leaves NEW after the first offer), so the
-## retry builds a FRESH connection per peer: create it, add it to the
-## mesh FIRST, then close the old one — that order never trips the
-## mesh peer_disconnected signal (probed headless 2026-11-28: two
-## offers delivered, zero disconnect events). Only the offering side
-## retries (the lower seat — should_offer); the answerer never
-## offers, and a peer whose answer arrived (remote desc set) is
-## never re-offered. Buffered ICE for the replaced connection is
-## dropped with it (it belongs to the dead connection's ufrag).
+## whose answer has not arrived gets the offer again.
+## FIX (2026-11-30, two-phone test): the retry re-sends the FIRST
+## offer SDP, stored in _p2p_offer_sdp. It must NOT build a fresh
+## connection: a fresh offer carries a new ICE ufrag, and Godot 4.3
+## REJECTS it on a connection that already has a remote offer
+## ("Invalid ICE settings from remote SDP", probed headless
+## 2026-11-30) — so the old fresh-connection retry DEADLOCKED the
+## mesh the moment one answer was lost: the offerer kept offering
+## new ufrags, the answerer kept rejecting them, no answer ever
+## arrived, and the VS screen sat on the coin pile until the 20 s
+## timeout with no game. Re-applying the SAME offer SDP is harmless
+## and makes the peer generate a fresh answer each time (probed),
+## which also heals a lost answer. A second create_offer() on the
+## SAME connection is rejected by Godot 4.3 (state leaves NEW after
+## the first offer), so the stored SDP is re-sent — no new offer is
+## ever created. Only the offering side retries (the lower seat —
+## should_offer); the answerer never offers, and a peer whose answer
+## arrived (remote desc set) is never re-offered. Buffered ICE for a
+## connection is dropped with it (it belongs to that ufrag) — the
+## answerer rebuilds its connection for a genuinely fresh offer (see
+## _on_p2p_signal), which clears its own buffer.
 func _p2p_retry_offers() -> void:
 	if _mesh == null or _p2p_failed or _p2p_all_connected or _p2p_match_id == "":
 		return
-	for pid in _p2p_opponent_peer_ids():
+	for pid in _p2p_offer_peer_ids:
 		var peer_id := int(pid)
 		if bool(_p2p_remote_desc_set.get(peer_id, false)):
 			continue # answered already — nothing to retry
 		var seat := peer_id - 1
 		if not P2PSignalling.should_offer(_p2p_my_seat, seat):
 			continue # I answer this peer; I never offer to it
-		var old = _p2p_conns.get(peer_id)
-		var conn = _p2p_create_conn(peer_id)
-		if conn == null:
-			print("[MATCH] P2P_OFFER_RETRY_ABORT match=%s reason=connection to seat %d unavailable" % [_p2p_match_id, seat])
+		var sdp := String(_p2p_offer_sdp.get(peer_id, ""))
+		if sdp == "":
+			continue # first offer not generated yet — next retry
+		var sb13 := _sb()
+		if sb13 == null:
 			continue
-		# Add the fresh connection to the mesh BEFORE closing the old
-		# one (see the header comment — the other order trips
-		# peer_disconnected and fails the match).
-		_mesh.add_peer(conn, peer_id)
-		if old != null:
-			old.close()
-		var oerr: int = conn.create_offer()
-		if oerr != OK:
-			print("[MATCH] P2P_OFFER_RETRY_FAIL match=%s seat=%d %s" % [_p2p_match_id, seat, error_string(oerr)])
-			continue
-		print("[MATCH] P2P_OFFER_RETRY match=%s seat=%d" % [_p2p_match_id, seat])
+		var sent: bool = sb13.send_broadcast(P2PSignalling.offer_message(_p2p_my_id, sdp))
+		print("[MATCH] P2P_OFFER_RETRY match=%s seat=%d sent=%s" % [_p2p_match_id, seat, str(sent)])
+
+## The match Broadcast channel join was rejected (Supabase
+## match_channel_failed, 2026-11-30): no signalling can ever arrive
+## on a rejected channel, so fail fast with a clear message instead
+## of sitting on the VS screen until the 20 s watchdog. Ignored when
+## no match is in progress (stale reply from an earlier match).
+func _on_match_channel_failed(reason: String) -> void:
+	if _p2p_match_id == "" or _p2p_failed:
+		return
+	print("[MATCH] Match channel join rejected: %s" % reason)
+	_fail_p2p("Could not join the match channel (%s) — please try again." % reason)
 
 ## Fail a P2P connection/search: tell the peer (best-effort bye),
 ## tear down, and surface ONE clear error through queue_failed
@@ -1429,11 +1533,16 @@ func _clear_p2p() -> void:
 	_p2p_conns.clear()
 	_p2p_pending_ice.clear()
 	_p2p_remote_desc_set.clear()
+	_p2p_offer_sdp.clear()
+	_p2p_offer_peer_ids.clear()
+	_p2p_remote_offer_sdp.clear()
 	_p2p_connected_peers.clear()
 	_p2p_rpc_in_flight.clear() # round 4: no stale single-flight entry
 	_p2p_all_connected = false
 	_p2p_connect_elapsed = 0.0
 	_p2p_offer_retry_accum = 0.0
+	_p2p_match_watchdog_elapsed = 0.0
+	_p2p_migrating = false
 	_p2p_match_id = ""
 	_p2p_players = []
 	var sb12 := _sb()

@@ -161,6 +161,12 @@ func _test_transport_interface() -> void:
 	var payload2: Dictionary = NetClient.p2p_matched_payload(players2, 0, mid)
 	_check("transport: 2p payload has opponent fields", String(payload2.get("opponent", "")) == "Opp" and int(payload2.get("opp_level", 0)) == 6 and int(payload2.get("opp_stake", 0)) == 100)
 	_check("transport: 2p you_break matches deterministic breaker", bool(payload2.get("you_break", false)) == (NetClient.breaker_seat_for_match(mid, 2) == 0))
+	# 2026-11-30 two-phone test: the 2p payload omitted "your_seat",
+	# so a seat-1 player kept my_seat = 0 and the VS screen showed
+	# their own name on both cards.
+	var payload2_seat1: Dictionary = NetClient.p2p_matched_payload(players2, 1, mid)
+	_check("transport: 2p payload carries your_seat for seat 1", int(payload2_seat1.get("your_seat", -1)) == 1)
+	_check("transport: 2p payload opponent is the seat-0 player for seat 1", String(payload2_seat1.get("opponent", "")) == "Me")
 	var players4 := [
 		{"id": "id-0", "name": "A", "level": 5, "stake": 100, "seat": 0},
 		{"id": "id-1", "name": "B", "level": 5, "stake": 100, "seat": 1},
@@ -197,6 +203,20 @@ func _test_broadcast_parse() -> void:
 	var invite := JSON.stringify({"topic": "realtime:public:invites", "event": "postgres_changes",
 		"payload": {"data": {"record": {"id": "r1", "status": "pending"}}}})
 	_check("broadcast: invites postgres_changes still parses", String(SupabaseClient.parse_realtime_message(invite).get("kind", "")) == "invite")
+	# Match-channel join replies (2026-11-30): a rejected join used to
+	# fall through to "heartbeat", silently dropping ALL signalling
+	# while the VS screen stalled with no error.
+	var match_ok := JSON.stringify({"topic": "realtime:carrom-match-" + mid, "event": "phx_reply",
+		"payload": {"status": "ok", "response": {}}, "ref": "3"})
+	_check("broadcast: match join ok parses", String(SupabaseClient.parse_realtime_message(match_ok).get("kind", "")) == "match_joined")
+	var match_err := JSON.stringify({"topic": "realtime:carrom-match-" + mid, "event": "phx_reply",
+		"payload": {"status": "error", "response": {"reason": "channel not found"}}, "ref": "3"})
+	var parsed_err := SupabaseClient.parse_realtime_message(match_err)
+	_check("broadcast: match join error parses", String(parsed_err.get("kind", "")) == "match_join_error")
+	_check("broadcast: match join error carries the reason", String((parsed_err.get("record", {}) as Dictionary).get("message", "")) == "channel not found")
+	var match_err_str := JSON.stringify({"topic": "realtime:carrom-match-" + mid, "event": "phx_reply",
+		"payload": {"status": "error", "response": "bad topic"}, "ref": "3"})
+	_check("broadcast: match join error with a string response parses", String(SupabaseClient.parse_realtime_message(match_err_str).get("kind", "")) == "match_join_error")
 
 # ------------------------------------------- 8. presence filter (§11)
 func _test_presence_filter() -> void:

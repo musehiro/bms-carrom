@@ -36,6 +36,7 @@ var _found_payloads := {}
 class FakeSupabase:
 	extends Node
 	signal broadcast_received(msg: Dictionary)
+	signal match_channel_failed(reason: String)
 	var configured := true
 	var user_id := ""
 	var sent: Array = []
@@ -154,6 +155,16 @@ func _latest_sent_after(msg_type: String, from_id: String, after_index: int) -> 
 			return m
 	return {}
 
+## FIRST sent message of a type, sent at or after `after_index` — the
+## counterpart of _latest_sent_after, for pinning a NEW offerer's
+## first offer before any other peer re-offers in the same window.
+func _first_sent_after(msg_type: String, from_id: String, after_index: int) -> Dictionary:
+	for i in range(after_index, _stub.sent.size()):
+		var m: Dictionary = _stub.sent[i]
+		if String(m.get("type", "")) == msg_type and String(m.get("from", "")) == from_id:
+			return m
+	return {}
+
 func _live_row_dict() -> Dictionary:
 	# The exact 18:36 live row shape: group_id NULL, status waiting,
 	# player_ids + players with stakes 100 each, seats 0/1. No "stake"
@@ -221,6 +232,12 @@ func _run() -> void:
 	_check("ms t2: winner broadcasts its first offer on begin",
 		_count_sent("offer", "id-me") >= 1,
 		"offers=%d" % _count_sent("offer", "id-me"))
+	# (t4) The retry must re-send the SAME offer SDP on the SAME
+	# connection — a fresh connection/offer deadlocks the mesh
+	# (2026-11-30 probe: Godot 4.3 rejects a new ufrag on a
+	# connection that already has a remote offer).
+	var first_offer := _latest_sent("offer", "id-me")
+	var winner_conn_before = winner._p2p_conns.get(2)
 	# No answer arrives — the peer has not joined the channel yet.
 	# Drive the connect watch past two retry intervals (2 s each).
 	winner._p2p_poll_connections(2.1)
@@ -230,6 +247,13 @@ func _run() -> void:
 	_check("ms t2: winner re-offers while the peer has not answered",
 		_count_sent("offer", "id-me") >= 2,
 		"offers=%d" % _count_sent("offer", "id-me"))
+	var second_offer := _latest_sent("offer", "id-me")
+	_check("ms t4: retry re-sends the SAME offer SDP (no fresh ufrag)",
+		String(second_offer.get("sdp", "")) != ""
+		and String(second_offer.get("sdp", "")) == String(first_offer.get("sdp", "")),
+		"first_len=%d second_len=%d" % [String(first_offer.get("sdp", "")).length(), String(second_offer.get("sdp", "")).length()])
+	_check("ms t4: retry keeps the SAME connection (no fresh conn built)",
+		winner._p2p_conns.get(2) == winner_conn_before)
 	# The late joiner discovers the match and begins (seat 1).
 	# Anything the winner sent BEFORE this point went out before
 	# this peer subscribed — it is lost, never delivered.
@@ -268,6 +292,53 @@ func _run() -> void:
 	_check("ms t2: late joiner answers the offer",
 		not answer.is_empty() and String(answer.get("sdp", "")) != "",
 		"answers=%d" % _count_sent("answer", "id-opp"))
+	# ---- (t5a) Re-deliver the SAME offer: harmless, and the peer
+	# regenerates an answer (this is what heals a lost answer when
+	# the retry re-sends the stored SDP — probed 2026-11-30).
+	var answers_before_a := _count_sent("answer", "id-opp")
+	_stub.broadcast_received.emit(offer)
+	multiplayer.multiplayer_peer = late._mesh
+	await _frames(30)
+	_check("ms t5a: same offer re-applied regenerates an answer",
+		_count_sent("answer", "id-opp") == answers_before_a + 1,
+		"answers before=%d after=%d" % [answers_before_a, _count_sent("answer", "id-opp")])
+	_check("ms t5a: same offer re-applied keeps the remote desc set",
+		bool(late._p2p_remote_desc_set.get(1, false)))
+	# ---- (t5b) A FRESH offer (the old-build retry behaviour — a new
+	# ufrag) must REBUILD the answerer's connection instead of being
+	# rejected ("Invalid ICE settings from remote SDP", probed).
+	var late_conn_before = late._p2p_conns.get(1)
+	var winner2: Node = NetClient.new()
+	winner2.name = "NetWinner2"
+	add_child(winner2)
+	winner2._p2p_my_id = "id-me"
+	var sent_before_w2 := _stub.sent.size()
+	winner2.join_match(String(_live_row["id"]), _live_row)
+	await _frames(10)
+	multiplayer.multiplayer_peer = winner2._mesh
+	await _frames(30)
+	var fresh_offer := _first_sent_after("offer", "id-me", sent_before_w2)
+	_check("ms t5b: second offerer makes a fresh offer (new ufrag)",
+		not fresh_offer.is_empty() and String(fresh_offer.get("sdp", "")) != ""
+		and String(fresh_offer.get("sdp", "")) != String(offer.get("sdp", "")),
+		"fresh==first? %s" % str(String(fresh_offer.get("sdp", "")) == String(offer.get("sdp", ""))))
+	var answers_before_b := _count_sent("answer", "id-opp")
+	_stub.broadcast_received.emit(fresh_offer)
+	multiplayer.multiplayer_peer = late._mesh
+	await _frames(30)
+	_check("ms t5b: fresh offer rebuilds the answerer connection",
+		late._p2p_conns.get(1) != late_conn_before)
+	_check("ms t5b: fresh offer applies on the rebuilt connection",
+		bool(late._p2p_remote_desc_set.get(1, false)))
+	_check("ms t5b: fresh offer gets a new answer",
+		_count_sent("answer", "id-opp") > answers_before_b,
+		"answers before=%d after=%d" % [answers_before_b, _count_sent("answer", "id-opp")])
+	winner2._clear_p2p()
+	winner2.queue_free()
+	await _frames(2)
+	# The answer the winner gets is the latest one (after the
+	# re-applied offer + the fresh offer, both answered).
+	answer = _latest_sent("answer", "id-opp")
 	_stub.broadcast_received.emit(answer)
 	await _frames(10)
 	_check("ms t2: winner receives the answer (remote desc set)",
@@ -281,6 +352,17 @@ func _run() -> void:
 	_check("ms t2: winner stops re-offering once answered",
 		_count_sent("offer", "id-me") == offers_before,
 		"offers before=%d after=%d" % [offers_before, _count_sent("offer", "id-me")])
+	# ---- (t6) Re-deliver the SAME answer: ignored — the winner must
+	# not reset its answered state (Godot 4.3 rejects a second remote
+	# answer, "Unexpected remote answer description", probed).
+	var offers_before_dup := _count_sent("offer", "id-me")
+	_stub.broadcast_received.emit(answer)
+	await _frames(10)
+	_check("ms t6: duplicate answer is ignored (no new offer)",
+		_count_sent("offer", "id-me") == offers_before_dup,
+		"offers before=%d after=%d" % [offers_before_dup, _count_sent("offer", "id-me")])
+	_check("ms t6: duplicate answer keeps the remote desc set",
+		bool(winner._p2p_remote_desc_set.get(2, false)))
 	_check("ms t2: answerer never offers",
 		_count_sent("offer", "id-opp") == 0)
 	var winner_found: Dictionary = _found_payloads.get("NetWinner", {})
@@ -291,6 +373,71 @@ func _run() -> void:
 		and int(winner_found.get("opp_stake", 0)) == 100
 		and int(late_found.get("opp_stake", 0)) == 100,
 		"winner=%s late=%s" % [JSON.stringify(winner_found), JSON.stringify(late_found)])
+
+	# ---- (t3) 2p payload carries your_seat (2026-11-30 seat-1 bug:
+	# Bm, seat 1, saw his own name on both VS cards) ----
+	var players_seat1 := [
+		{"id": "id-opp", "name": "Damith Dinesha", "level": 1, "stake": 100, "seat": 0},
+		{"id": "id-me", "name": "Bm Sirimanna", "level": 2, "stake": 100, "seat": 1}]
+	var payload_seat1: Dictionary = NetClient.p2p_matched_payload(players_seat1, 1, "match-seat1")
+	_check("ms t3: 2p payload carries your_seat=1",
+		int(payload_seat1.get("your_seat", -1)) == 1,
+		JSON.stringify(payload_seat1))
+	_check("ms t3: 2p payload opponent is the seat-0 player for seat 1",
+		String(payload_seat1.get("opponent", "")) == "Damith Dinesha")
+
+	# ---- (t7) match-level watchdog (2026-11-30): a match whose mesh
+	# is gone (or that keeps migrating) must fail at 20 s, never
+	# stall on the VS screen with the coin pile showing and no game.
+	var watch: Node = NetClient.new()
+	watch.name = "NetWatch"
+	add_child(watch)
+	watch._p2p_my_id = "id-me"
+	watch.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t7: watchdog net joined the match",
+		String(watch._p2p_match_id) == String(_live_row["id"]))
+	# Simulate the mesh being torn down (a settle migration that
+	# never completed): the per-connection timer cannot run without
+	# a mesh, so only the watchdog can fail the match.
+	var watch_mesh = watch._mesh
+	watch._mesh = null
+	for i in range(21):
+		watch._process(1.0)
+	_check("ms t7: watchdog fails the match at 20 s without a mesh",
+		bool(watch._p2p_failed),
+		"failed=%s match_id=%s" % [str(watch._p2p_failed), String(watch._p2p_match_id)])
+	if watch_mesh != null:
+		watch_mesh.close()
+	watch.queue_free()
+	await _frames(2)
+
+	# ---- (t8) match-channel join rejection fails fast (2026-11-30):
+	# a rejected join drops ALL signalling, so the match must fail
+	# at once instead of sitting on the VS screen until the watchdog.
+	var watch2: Node = NetClient.new()
+	watch2.name = "NetWatch2"
+	add_child(watch2)
+	watch2._p2p_my_id = "id-me"
+	watch2.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	watch2._on_match_channel_failed("channel not found")
+	_check("ms t8: rejected match channel fails the match fast",
+		bool(watch2._p2p_failed))
+	_check("ms t8: rejected match channel clears the match",
+		String(watch2._p2p_match_id) == "")
+	watch2.queue_free()
+	await _frames(2)
+	# A rejection with no match in progress (stale reply from an
+	# earlier match) must be ignored, not fail a future search.
+	var idle: Node = NetClient.new()
+	idle.name = "NetIdle"
+	add_child(idle)
+	idle._on_match_channel_failed("stale")
+	_check("ms t8: rejected channel with no match is ignored",
+		not bool(idle._p2p_failed))
+	idle.queue_free()
+	await _frames(2)
 	_finish()
 
 func _finish() -> void:
