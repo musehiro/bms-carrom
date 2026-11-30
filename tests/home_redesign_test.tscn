@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://d7k2m9x4q1w8z"]
+
+[ext_resource type="Script" path="res://tests/home_redesign_test_node.gd" id="1"]
+
+[node name="HomeRedesignTest" type="Node"]
+script = ExtResource("1")

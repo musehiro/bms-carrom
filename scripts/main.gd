@@ -280,12 +280,33 @@ func _show_home() -> void:
 	_clear()
 	_home = HomeScreen.new()
 	add_child(_home)
-	_home.play_solo_direct.connect(_start_solo_direct)
-	# L3: the home ONLINE tile used to call _start_matchmaking directly
-	# (always 2 players). Route it through the same 2p/4p choice the
-	# PLAY → ONLINE path uses, so a 4-player match can start from home.
-	_home.play_online.connect(_show_online_players)
-	_home.open_mode_choice.connect(_open_mode_choice)
+	# v12 home redesign: the five big mode buttons go straight into
+	# their flows — no Play step. Same handlers the play menu uses.
+	_home.carrom_chosen.connect(_on_play_two_players)
+	_home.freestyle_chosen.connect(_start_solo_direct)
+	_home.friends_chosen.connect(_open_friends_invite)
+	_home.doubles_chosen.connect(_on_play_four_players)
+	_home.arena_chosen.connect(_on_tour_chosen)
+	_home.same_level_chosen.connect(_on_play_same_two_players)
+	_home.nearby_chosen.connect(_open_nearby)
+	# Bottom nav: Friends opens the invite box; Leaderboard opens
+	# the Play Games leaderboard (toast when Play Games is
+	# unavailable — never a dead button); Home refreshes; Equipment
+	# and Store open the shop at its two tabs.
+	_home.nav_friends.connect(_open_friends_invite)
+	_home.nav_leaderboard.connect(func() -> void:
+		if PlayGames.is_available():
+			PlayGames.show_leaderboard()
+		else:
+			_toast("Leaderboard needs Google Play Games"))
+	_home.nav_home.connect(func() -> void: _home.refresh())
+	_home.nav_equipment.connect(func() -> void: _open_shop_at("boards"))
+	_home.nav_store.connect(func() -> void: _open_shop_at("strikers"))
+	_home.achievements_chosen.connect(func() -> void:
+		if PlayGames.is_available():
+			PlayGames.show_achievements()
+		else:
+			_toast("Achievements need Google Play Games"))
 	_home.open_shop.connect(_open_shop)
 	_home.open_howto.connect(_open_howto)
 	_home.open_aim_assist.connect(_open_aim_assist)
@@ -764,12 +785,17 @@ func _open_mode_choice() -> void:
 	_mode.same_two_players_chosen.connect(_on_play_same_two_players)
 	_mode.four_players_chosen.connect(_on_play_four_players)
 	_mode.search_friend_chosen.connect(_open_friends_invite)
-	_mode.tour_chosen.connect(func() -> void:
-		_show_stake_picker(func(stake: int) -> void: _start_tour_random(stake),
-			"World Tour — a random advanced computer champion (BOT), near your level. Your stake is mirrored by the bot — winner takes the pot (both stakes).",
-			"WORLD TOUR — CHOOSE YOUR STAKE"))
+	_mode.tour_chosen.connect(_on_tour_chosen)
 	_mode.nearby_chosen.connect(_open_nearby)
 	_mode.go_back.connect(_show_home)
+
+## World Tour: stake picker first, then a random advanced bot near
+## the player's level (stake mirrored — winner takes the pot).
+## Shared by the play menu's tour button and the home Arena button.
+func _on_tour_chosen() -> void:
+	_show_stake_picker(func(stake: int) -> void: _start_tour_random(stake),
+		"World Tour — a random advanced computer champion (BOT), near your level. Your stake is mirrored by the bot — winner takes the pot (both stakes).",
+		"WORLD TOUR — CHOOSE YOUR STAKE")
 
 ## 2026-11-28 Play-screen redesign (user): 2 PLAYERS / 4 PLAYERS
 ## auto-connect — tap and the player is queued straight into random
@@ -991,7 +1017,7 @@ func _open_nearby() -> void:
 	add_child(_nearby)
 	_nearby.host_chosen.connect(func() -> void: _show_stake_picker(func(s: int) -> void: _start_lan_host(s), "Same-Wi-Fi match — the other phone joins from the NEARBY screen. You choose your own stake — any amount up to your balance. Winner takes the pot (both stakes)."))
 	_nearby.join_chosen.connect(func() -> void: _show_stake_picker(func(s: int) -> void: _start_lan_join(s), "Same-Wi-Fi match — find a phone on your Wi-Fi that is hosting. You choose your own stake — any amount up to your balance. Winner takes the pot (both stakes)."))
-	_nearby.go_back.connect(_open_mode_choice)
+	_nearby.go_back.connect(_show_home)
 
 func _start_lan_host(stake: int) -> void:
 	if not Stakes.valid_stake(stake, Save.coins):
@@ -1103,11 +1129,15 @@ func _join_lan_host(ip: String) -> void:
 	_search_mode = ""
 	_start_matchmaking(_search_stake, ip)
 
-func _open_shop() -> void:
+func _open_shop_at(tab: String) -> void:
 	_clear()
 	var shop := ShopScreen.new()
+	shop.start_tab = tab
 	add_child(shop)
 	shop.closed.connect(_show_home)
+
+func _open_shop() -> void:
+	_open_shop_at("boards")
 
 func _open_howto() -> void:
 	if _home:

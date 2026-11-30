@@ -113,10 +113,21 @@ func _force_online_win(your_stake: int, opp_stake: int, lose_reason: String = ""
 	m._show_result()
 	await _frames(3)
 
+## Main's loading screen fills over a 1.5 s minimum pace + 0.15 s hold
+## before _show_home() — a fixed frame count is NOT enough in headless
+## (frames run far faster than wall time), so poll on the wall clock.
+## Baseline note: with only `await _frames(5)` this test died at the
+## "home shown" check (0 passed, 1 failed) on pristine d362806.
+func _wait_for_home() -> Control:
+	var deadline := Time.get_ticks_msec() + 6000
+	while _main._home == null and Time.get_ticks_msec() < deadline:
+		await _frames(5)
+	return _main._home
+
 func _run() -> void:
-	await _frames(5)
-	_check("home shown", _main._home != null)
-	if _main._home == null:
+	var home = await _wait_for_home()
+	_check("home shown", home != null)
+	if home == null:
 		_finish()
 		return
 	# Reset the ad ladder for this run so the ladder math is

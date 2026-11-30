@@ -1,23 +1,23 @@
 class_name HomeScreen
 extends Control
 
-## Homepage (v5, design doc 8): top bar (avatar + level, coins, sound),
-## OUT OF COINS banner (only at zero coins), hero with a LARGE clean
-## board (the homepage logo — board only, no title text, no tutorial
-## labels; the labelled-board tutorial moved to HOW TO PLAY, P1-3),
-## big PLAY as the single primary, SOLO / ONLINE as secondary buttons,
-## SHOP / HOW TO PLAY / AIM-ASSIST row, ad-ladder strip, daily bonus +
-## free coins in one row, level bar, version, and a banner-ad slot at
-## the very bottom.
+## Homepage (v12 home redesign, 2026-11-30, user request — match the
+## Carrom Gold home look with OUR OWN original art): wooden
+## background, top bar (avatar + level star, coins + shop, settings
+## gear), the big BMS CARROM crown logo flanked by the daily-bonus /
+## free-coins / aim-assist / how-to-play icons, FIVE big chunky mode
+## buttons right on the home (Carrom, Freestyle, Friends, 2v2,
+## Arena) — NO separate Play button step — plus SAME 2 PLAYER and
+## NEARBY in a second row, the ad-ladder strip, level bar, version +
+## sign out, a bottom nav (Friends / Leaderboard / Home / Equipment /
+## Store), and a banner-ad slot at the very bottom.
 ##
-## P1-3 declutter (2026-11-24): PLAY is the only primary action. The
-## old big SOLO / ONLINE tiles are gone — same entries, now plain
-## secondary dark pills in the grouped row below PLAY (and PLAY's mode
-## menu offers them too). SHOP / HOW TO PLAY / AIM-ASSIST and
-## LEADERBOARD / ACHIEVEMENTS stay as secondary dark pills; DAILY
-## BONUS + FREE COINS share one row. Nothing is removed, only
-## re-ordered — every feature stays reachable. One button language:
-## gold primary + blue secondary pills (UiKit); no tile style on home.
+## Deliberately OMITTED from the reference (no fakes): gems (our game
+## has coins only) and chest slots (we have no chests — the ad ladder
+## + daily bonus are the real reward progress shown here).
+## Every mode stays reachable: the five buttons + the second row
+## cover BOT, 2P random, SAME 2P, 4P doubles, NEARBY, WORLD TOUR and
+## SEARCH FRIEND (see MODE_BUTTONS).
 
 ## P2-1: the game's version — ONE constant, the APK's real version
 ## (project.godot version/name "1.0", versionCode 2). Both footers
@@ -25,9 +25,42 @@ extends Control
 ## a version string in a label again.
 const APP_VERSION := "1.0"
 
-signal play_solo_direct
-signal play_online(stake: int)
-signal open_mode_choice
+## Mode map — the single source of truth for the home buttons.
+## button id -> flow id: "2p" random 1 vs 1, "bot" play with a bot,
+## "friends" search / invite, "4p" 4-player doubles, "tour" World
+## Tour, "same2p" same-level 1 vs 1, "nearby" nearby play.
+const MODE_BUTTONS := {
+	"carrom": "2p",
+	"freestyle": "bot",
+	"friends": "friends",
+	"doubles": "4p",
+	"arena": "tour",
+	"same2p": "same2p",
+	"nearby": "nearby",
+}
+
+## Which flow a home button id opens ("" for an unknown id).
+func mode_flow(button_id: String) -> String:
+	return String(MODE_BUTTONS.get(button_id, ""))
+
+# Mode buttons — tapping one goes straight into that mode's flow
+# (no Play step in between). Main wires each to the matching handler.
+signal carrom_chosen
+signal freestyle_chosen
+signal friends_chosen
+signal doubles_chosen
+signal arena_chosen
+signal same_level_chosen
+signal nearby_chosen
+# Bottom nav — each tab opens a real screen (Main wires them).
+signal nav_friends
+signal nav_leaderboard
+signal nav_home
+signal nav_equipment
+signal nav_store
+# Settings popup: achievements live here now (Main shows the Play
+# Games UI, or toasts when Play Games is unavailable).
+signal achievements_chosen
 signal open_shop
 signal open_howto
 signal open_aim_assist
@@ -51,16 +84,22 @@ signal group_invite_send_chosen(players: Array)
 
 var _coins_label: Label
 var _level_label: Label
+var _level_star_label: Label
 var _xp_bar: ProgressBar
 var _daily_button: Button
-var _sound_button: Button
-var _sign_out_button: Button
-var _invite_button: Button
-var _assist_button: Button
+var _daily_label: Label
 var _free_coins_button: Button
+var _free_coins_label: Label
+var _assist_button: Button
+var _assist_label: Label
+var _settings_button: Button
+var _sign_out_button: Button
 var _out_box: PanelContainer
 var _verify_box: PanelContainer
 var _ladder_box: VBoxContainer
+var _nav_friends_label: Label
+var _mode_buttons: Dictionary = {}
+var _nav_buttons: Dictionary = {}
 # v7 invite box (side panel) + friend search state.
 var _invite_dim: ColorRect = null
 var _invite_panel: PanelContainer = null
@@ -87,10 +126,15 @@ func _ready() -> void:
 	root.offset_bottom = -14
 	root.add_theme_constant_override("separation", 8)
 	add_child(root)
-	# ---- Top bar ----
+	# ---- Top bar: avatar + level star, name, coins + shop, gear ----
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	root.add_child(top)
+	# Avatar with a level star badge straddling its top-right corner
+	# (reference top bar): the star carries the level number.
+	var avatar_wrap := Control.new()
+	avatar_wrap.custom_minimum_size = Vector2(64, 64)
+	top.add_child(avatar_wrap)
 	var avatar := PanelContainer.new()
 	avatar.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.83, 0.69, 0.22), Color(0.83, 0.69, 0.22), 28, 2))
 	var av_label := Label.new()
@@ -98,9 +142,26 @@ func _ready() -> void:
 	av_label.add_theme_font_size_override("font_size", 28)
 	av_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
 	av_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	av_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	avatar.add_child(av_label)
-	avatar.custom_minimum_size = Vector2(56, 56)
-	top.add_child(avatar)
+	avatar.position = Vector2(0, 8)
+	avatar.size = Vector2(56, 56)
+	avatar_wrap.add_child(avatar)
+	var star := PlayIcon.new()
+	star.kind = "star"
+	star.icon_color = UiKit.GOLD_LIGHT
+	star.position = Vector2(32, 0)
+	star.size = Vector2(32, 32)
+	avatar_wrap.add_child(star)
+	_level_star_label = Label.new()
+	_level_star_label.add_theme_font_size_override("font_size", 14)
+	_level_star_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+	_level_star_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_level_star_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_level_star_label.position = Vector2(32, 0)
+	_level_star_label.size = Vector2(32, 32)
+	_level_star_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	avatar_wrap.add_child(_level_star_label)
 	var id_box := VBoxContainer.new()
 	id_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var name_label := Label.new()
@@ -122,27 +183,41 @@ func _ready() -> void:
 	_level_label.add_theme_constant_override("shadow_offset_y", 2)
 	id_box.add_child(_level_label)
 	top.add_child(id_box)
+	# Coins pill: a coin glyph + the real balance, then a green "+"
+	# that opens the shop (reference top bar). No gems — coins only.
+	var coins_pill := PanelContainer.new()
+	var pill_style := StyleBoxFlat.new()
+	pill_style.bg_color = Color(0.12, 0.07, 0.03, 0.95)
+	pill_style.border_color = UiKit.GOLD
+	pill_style.set_border_width_all(2)
+	pill_style.set_corner_radius_all(24)
+	coins_pill.add_theme_stylebox_override("panel", pill_style)
+	coins_pill.custom_minimum_size = Vector2(0, 52)
+	top.add_child(coins_pill)
+	var coins_row := HBoxContainer.new()
+	coins_row.add_theme_constant_override("separation", 6)
+	coins_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	coins_pill.add_child(coins_row)
+	var coin_glyph := Label.new()
+	coin_glyph.text = "◉"
+	coin_glyph.add_theme_font_size_override("font_size", 22)
+	coin_glyph.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	coins_row.add_child(coin_glyph)
 	_coins_label = Label.new()
 	_coins_label.add_theme_font_size_override("font_size", 24)
 	_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	_coins_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_coins_label.add_theme_constant_override("shadow_offset_x", 2)
-	_coins_label.add_theme_constant_override("shadow_offset_y", 2)
-	top.add_child(_coins_label)
-	var coins_btn := UiKit.dark_button("◉", 24)
-	coins_btn.custom_minimum_size = Vector2(52, 52)
-	coins_btn.pressed.connect(func() -> void: open_shop.emit())
-	top.add_child(coins_btn)
-	_sound_button = UiKit.dark_button("♪", 24)
-	_sound_button.custom_minimum_size = Vector2(52, 52)
-	_sound_button.pressed.connect(_on_sound_pressed)
-	top.add_child(_sound_button)
-	# v7: invite box — ✉ in the top bar, with the pending-invite count
-	# in the label (e.g. "✉ 2"). Tapping opens the side panel.
-	_invite_button = UiKit.dark_button("✉", 24)
-	_invite_button.custom_minimum_size = Vector2(52, 52)
-	_invite_button.pressed.connect(_toggle_invite_box)
-	top.add_child(_invite_button)
+	coins_row.add_child(_coins_label)
+	var coins_plus := UiKit.green_button("+", 30)
+	coins_plus.custom_minimum_size = Vector2(52, 52)
+	coins_plus.pressed.connect(func() -> void: open_shop.emit())
+	top.add_child(coins_plus)
+	# Settings gear — sound, how to play and achievements live in the
+	# popup now; the top bar keeps only the gear.
+	_settings_button = UiKit.dark_button("", 24)
+	_settings_button.custom_minimum_size = Vector2(52, 52)
+	_attach_icon(_settings_button, "gear", 0, 30.0)
+	_settings_button.pressed.connect(_open_settings_popup)
+	top.add_child(_settings_button)
 	Friends.invites_changed.connect(_on_invites_changed)
 	# ---- Verify-Gmail banner (v7, only until the Gmail is proven) ----
 	# An unverified account has no cloud profile yet — if the player
@@ -186,148 +261,96 @@ func _ready() -> void:
 	var out_bot := UiKit.dark_button("PLAY vs BOT — FREE", 22)
 	out_bot.pressed.connect(func() -> void: play_broke_bot.emit())
 	out_v.add_child(out_bot)
-	# ---- Hero: large CLEAN board (P1-3) ----
-	# No tutorial labels on home any more — the board is the hero and
-	# should be clean. New players learn the parts in HOW TO PLAY,
-	# which shows this same board with labels. The hero shows the real
-	# starting setup (queen + rings + striker), not the sparse diagram
-	# set the labels needed.
-	var hero := VBoxContainer.new()
-	hero.add_theme_constant_override("separation", 0)
-	# The hero takes the leftover height so the board centres in the
-	# slack on tall screens (720x1640) instead of leaving empty space
-	# below the banner slot.
+	# ---- Hero: crown logo flanked by the reward / help icons ----
+	# The reference home has the big logo in the centre with icon
+	# buttons down both sides — gift + watch-ad on the left, aim
+	# assist + how to play on the right. The old hero board is gone:
+	# the reference has no board on the home (the board lives in
+	# HOW TO PLAY and in matches). The logo is our own code-drawn
+	# PlayLogo (crown + BMS CARROM ribbon), never the reference art.
+	# The hero takes leftover height on tall screens, so the logo
+	# centres in the slack instead of leaving empty space below.
+	var hero := HBoxContainer.new()
+	hero.add_theme_constant_override("separation", 10)
 	hero.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(hero)
-	# Premium logo (reference home screen): golden crown CARROM +
-	# "PLAY & ENJOY" ribbon. The tagline + divider are gone — the
-	# reference has neither, and the logo + board need the room.
-	var vp := get_viewport_rect().size
-	var logo_w := 320.0
-	var logo_h := logo_w * 848.0 / 1200.0
-	var logo := TextureRect.new()
-	logo.texture = preload("res://art/logo_carrom_play.png")
-	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	logo.stretch_mode = TextureRect.STRETCH_SCALE
-	logo.custom_minimum_size = Vector2(logo_w, logo_h)
-	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(logo)
-	# Board size adapts to the real viewport height so the screen fills
-	# at both 720x1280 and 720x1640: up to 680 px wide (full width).
-	# Premium chrome 760 (was 720) + the logo height: the logo and the
-	# board trade height 1:1, so the hero total stays flat.
-	var chrome := 760.0 + logo_h + 8.0 + (72.0 if Save.coins == 0 else 0.0)
-	var board_px := clampf(minf(vp.x - 40.0, vp.y - chrome), 300.0, 680.0)
-	var s := board_px / 680.0
-	var center := CenterContainer.new()
-	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hero.add_child(center)
-	var board_holder := Control.new()
-	board_holder.custom_minimum_size = Vector2(board_px, board_px)
-	board_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center.add_child(board_holder)
-	var mini := BoardView.new()
-	mini.board_id = Save.equipped_board
-	mini.striker_id = Save.equipped_striker
-	mini.draw_backdrop = false
-	mini.show_labels = false # P1-3: labels live in HOW TO PLAY only
-	mini.pieces = CarromPhysics.setup_pieces()
-	mini.position = Vector2(-20, -250) * s
-	mini.scale = Vector2(s, s)
-	board_holder.add_child(mini)
-	# ---- Big PLAY ----
-	var play := UiKit.red_button("▶  PLAY", 40)
-	play.custom_minimum_size = Vector2(0, 76)
-	# v3: PLAY opens the full-screen mode-choice screen (Main handles it).
-	# The v2 popup's SOLO/ONLINE buttons were dead on Buddhika's phone
-	# (only the X worked); this screen uses the home screen's own plain
-	# button layout, which works on his phone. No popup overlay here.
-	play.pressed.connect(func() -> void: open_mode_choice.emit())
-	root.add_child(play)
-	# ---- SOLO / ONLINE — secondary row (P1-3 declutter) ----
-	# PLAY above is the single primary. These two stay reachable here
-	# as plain secondary dark pills — the same style as the SHOP /
-	# HOW TO PLAY row below, not big tiles — and PLAY's mode menu
-	# offers them too. Text still starts with SOLO / ONLINE (the
-	# popup-flow test L3 finds ONLINE by prefix, and Main's
-	# play_solo_direct / play_online wiring is unchanged).
-	var modes := HBoxContainer.new()
-	modes.add_theme_constant_override("separation", 12)
-	root.add_child(modes)
-	var solo := UiKit.cream_tile("SOLO\nvs AI (offline)", 20)
-	solo.custom_minimum_size = Vector2(0, 56)
-	solo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	solo.pressed.connect(_on_solo_pressed)
-	modes.add_child(solo)
-	var online := UiKit.cream_tile("ONLINE\nvs real players", 20)
-	online.custom_minimum_size = Vector2(0, 56)
-	online.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	online.pressed.connect(_on_online_pressed)
-	modes.add_child(online)
-	# ---- Row of 3 ----
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	root.add_child(row)
-	var shop := UiKit.cream_tile("SHOP", 22)
-	shop.custom_minimum_size = Vector2(0, 56)
-	shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	shop.pressed.connect(func() -> void: open_shop.emit())
-	row.add_child(shop)
-	var howto := UiKit.cream_tile("HOW TO PLAY", 22)
-	howto.custom_minimum_size = Vector2(0, 56)
-	howto.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	howto.pressed.connect(func() -> void: open_howto.emit())
-	row.add_child(howto)
-	_assist_button = UiKit.cream_tile("AIM-ASSIST", 22)
-	_assist_button.custom_minimum_size = Vector2(0, 56)
-	_assist_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var left_col := VBoxContainer.new()
+	left_col.add_theme_constant_override("separation", 8)
+	left_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	hero.add_child(left_col)
+	_daily_button = _icon_tile("gift", UiKit.TILE_GOLD, UiKit.DARK_TEXT)
+	_daily_button.pressed.connect(func() -> void: watch_ad_daily.emit())
+	left_col.add_child(_daily_button)
+	_daily_label = _side_label()
+	left_col.add_child(_daily_label)
+	_free_coins_button = _icon_tile("film", UiKit.TILE_PURPLE, Color.WHITE)
+	_free_coins_button.pressed.connect(func() -> void: watch_ad_coins.emit())
+	left_col.add_child(_free_coins_button)
+	_free_coins_label = _side_label()
+	left_col.add_child(_free_coins_label)
+	var logo_center := CenterContainer.new()
+	logo_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	logo_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(logo_center)
+	var logo := PlayLogo.new()
+	# PlayLogo draws at fixed pixels (ribbon + tails = 506 wide);
+	# give it that minimum size so the CenterContainer centres it.
+	logo.custom_minimum_size = Vector2(506, 170)
+	logo_center.add_child(logo)
+	var right_col := VBoxContainer.new()
+	right_col.add_theme_constant_override("separation", 8)
+	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	hero.add_child(right_col)
+	_assist_button = _icon_tile("target", UiKit.TILE_GOLD, UiKit.DARK_TEXT)
 	_assist_button.pressed.connect(func() -> void: open_aim_assist.emit())
-	row.add_child(_assist_button)
-	# ---- Play Games row: native leaderboard + achievements popups ----
-	# Hidden where Play Games is unavailable (editor/desktop/headless);
-	# on Android the buttons sign in on first tap, then open the UI.
-	var pg_row := HBoxContainer.new()
-	pg_row.add_theme_constant_override("separation", 12)
-	pg_row.visible = PlayGames.is_available()
-	root.add_child(pg_row)
-	var lb_btn := UiKit.cream_tile("LEADERBOARD", 22)
-	lb_btn.custom_minimum_size = Vector2(0, 56)
-	lb_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lb_btn.pressed.connect(func() -> void: PlayGames.show_leaderboard())
-	pg_row.add_child(lb_btn)
-	var ach_btn := UiKit.cream_tile("ACHIEVEMENTS", 22)
-	ach_btn.custom_minimum_size = Vector2(0, 56)
-	ach_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ach_btn.pressed.connect(func() -> void: PlayGames.show_achievements())
-	pg_row.add_child(ach_btn)
+	right_col.add_child(_assist_button)
+	_assist_label = _side_label()
+	right_col.add_child(_assist_label)
+	var howto_btn := _icon_tile("help", UiKit.TILE_BLUE, Color.WHITE)
+	howto_btn.pressed.connect(func() -> void: open_howto.emit())
+	right_col.add_child(howto_btn)
+	var howto_label := _side_label()
+	howto_label.text = "HOW TO"
+	right_col.add_child(howto_label)
+	# ---- Five big mode buttons — the modes, right on the home ----
+	# No Play step: each button goes straight into its flow (Main
+	# wires the signals). Two columns + a centred Arena, like the
+	# reference; the second row holds the two modes that don't fit
+	# the five (same-level 1 vs 1, nearby).
+	var mode_row1 := HBoxContainer.new()
+	mode_row1.add_theme_constant_override("separation", 12)
+	root.add_child(mode_row1)
+	mode_row1.add_child(_mode_tile("carrom", "Carrom\n1 vs 1 — online", UiKit.TILE_GREEN, "people", "globe"))
+	mode_row1.add_child(_mode_tile("freestyle", "Freestyle\nPlay with a bot", UiKit.TILE_GOLD, "robot", ""))
+	var mode_row2 := HBoxContainer.new()
+	mode_row2.add_theme_constant_override("separation", 12)
+	root.add_child(mode_row2)
+	mode_row2.add_child(_mode_tile("friends", "Friends\nInvite & play", UiKit.TILE_BLUE, "group", ""))
+	mode_row2.add_child(_mode_tile("doubles", "2v2\nDoubles — online", UiKit.TILE_TEAL, "people", "group"))
+	var mode_row3 := HBoxContainer.new()
+	mode_row3.add_theme_constant_override("separation", 12)
+	mode_row3.alignment = BoxContainer.ALIGNMENT_CENTER
+	root.add_child(mode_row3)
+	var arena := _mode_tile("arena", "Arena\nWorld Tour", UiKit.TILE_ORANGE, "trophy", "")
+	arena.custom_minimum_size = Vector2(380, 96)
+	arena.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	mode_row3.add_child(arena)
+	# ---- Second row: same-level + nearby (cream, like the old
+	# secondary rows — dark text + dark icons on the pale tile) ----
+	var mode_row4 := HBoxContainer.new()
+	mode_row4.add_theme_constant_override("separation", 12)
+	root.add_child(mode_row4)
+	mode_row4.add_child(_mode_tile("same2p", "SAME 2 PLAYER\nSame level only", UiKit.TILE_CREAM, "", "star", 22, true, UiKit.DARK_TEXT))
+	mode_row4.add_child(_mode_tile("nearby", "NEARBY\nPlay nearby", UiKit.TILE_CREAM, "wifi", "", 22, true, UiKit.DARK_TEXT))
 	# ---- Ad-ladder strip (visible tiers, current one highlighted) ----
+	# The daily bonus + free coins used to share a row here; they now
+	# live as icon tiles flanking the logo (hero row above).
 	var ladder_panel := PanelContainer.new()
 	ladder_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.10, 0.06, 0.97), UiKit.GOLD, 14, 1))
 	root.add_child(ladder_panel)
 	_ladder_box = VBoxContainer.new()
 	_ladder_box.add_theme_constant_override("separation", 6)
 	ladder_panel.add_child(_ladder_box)
-	# ---- Daily + free coins — ONE grouped row (P1-3) ----
-	# Two stacked full-width bonus bars shouted as loud as PLAY; side
-	# by side they stay reachable and take one row, not two. Texts are
-	# kept short on purpose: each button is half-width now, and the
-	# custom button draws its label unclipped, so a long label would
-	# spill past the button face.
-	var bonus_row := HBoxContainer.new()
-	bonus_row.add_theme_constant_override("separation", 12)
-	root.add_child(bonus_row)
-	_daily_button = UiKit.gold_button("DAILY BONUS", 20)
-	_daily_button.custom_minimum_size = Vector2(0, 52)
-	_daily_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_daily_button.pressed.connect(func() -> void: watch_ad_daily.emit())
-	bonus_row.add_child(_daily_button)
-	_free_coins_button = UiKit.purple_tile("FREE COINS", 20)
-	_free_coins_button.custom_minimum_size = Vector2(0, 52)
-	_free_coins_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_free_coins_button.pressed.connect(func() -> void: watch_ad_coins.emit())
-	bonus_row.add_child(_free_coins_button)
 	# ---- Level bar + version + sign out ----
 	_xp_bar = ProgressBar.new()
 	_xp_bar.min_value = 0
@@ -355,6 +378,32 @@ func _ready() -> void:
 	_sign_out_button.custom_minimum_size = Vector2(110, 36)
 	_sign_out_button.pressed.connect(_on_sign_out_pressed)
 	ver_row.add_child(_sign_out_button)
+	# ---- Bottom nav (reference home screen) ----
+	# Friends opens the invite box; Leaderboard opens the Play Games
+	# leaderboard (Main toasts when Play Games is unavailable — never
+	# a dead button); Home refreshes this screen; Equipment opens the
+	# shop at the boards tab; Store opens the shop at the strikers
+	# tab. One shop screen serves both — the two tabs land on its two
+	# sections. (The centre Home tab is gold-highlighted, not raised:
+	# the HBox gives every tab the same height.)
+	var nav := HBoxContainer.new()
+	nav.add_theme_constant_override("separation", 6)
+	root.add_child(nav)
+	var tab_friends := _nav_tab("friends", "Friends", "people", Color.WHITE, UiKit.TEXT, false)
+	tab_friends.pressed.connect(func() -> void: nav_friends.emit())
+	nav.add_child(tab_friends)
+	var tab_leaderboard := _nav_tab("leaderboard", "Leaderboard", "trophy", Color.WHITE, UiKit.TEXT, false)
+	tab_leaderboard.pressed.connect(func() -> void: nav_leaderboard.emit())
+	nav.add_child(tab_leaderboard)
+	var tab_home := _nav_tab("home", "Home", "home", UiKit.DARK_TEXT, UiKit.DARK_TEXT, true)
+	tab_home.pressed.connect(func() -> void: nav_home.emit())
+	nav.add_child(tab_home)
+	var tab_equipment := _nav_tab("equipment", "Equipment", "striker", Color.WHITE, UiKit.TEXT, false)
+	tab_equipment.pressed.connect(func() -> void: nav_equipment.emit())
+	nav.add_child(tab_equipment)
+	var tab_store := _nav_tab("store", "Store", "cart", Color.WHITE, UiKit.TEXT, false)
+	tab_store.pressed.connect(func() -> void: nav_store.emit())
+	nav.add_child(tab_store)
 	# ---- Banner-ad slot (bottom; the native banner covers it on Android) ----
 	var banner_slot := PanelContainer.new()
 	banner_slot.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.80, 0.86, 0.84, 0.4), 10, 1))
@@ -371,39 +420,44 @@ func _ready() -> void:
 	refresh()
 
 func refresh() -> void:
-	_coins_label.text = "◉ %s" % _fmt(Save.coins)
+	_coins_label.text = _fmt(Save.coins)
 	_level_label.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
+	_level_star_label.text = str(Save.level())
 	_xp_bar.value = Save.xp_into_level()
 	_xp_bar.max_value = Save.XP_PER_LEVEL
-	_sound_button.text = "♪" if Save.sound_on else "∅"
 	var pending := Friends.pending_count()
-	_invite_button.text = "✉ %d" % pending if pending > 0 else "✉"
+	_nav_friends_label.text = "Friends (%d)" % pending if pending > 0 else "Friends"
 	_verify_box.visible = Supabase.configured and Accounts.has_account() and not Accounts.is_verified()
 	_out_box.visible = Save.coins == 0
 	if Save.can_claim_daily():
 		_daily_button.visible = true
-		_daily_button.text = "DAILY BONUS\n+%d" % Save.daily_bonus_amount()
+		_daily_label.visible = true
+		_daily_label.text = "DAILY +%d" % Save.daily_bonus_amount()
 	else:
 		_daily_button.visible = false
+		_daily_label.visible = false
 	if Save.ad_cap_reached():
-		_free_coins_button.text = "FREE COINS\ncap reached"
+		_free_coins_label.text = "FREE COINS\ncap reached"
 		_free_coins_button.disabled = true
 	else:
-		# The tile states the deal exactly: the coins the tier pays
+		# The label states the deal exactly: the coins the tier pays
 		# and how many ads it takes (2 for the first tier, then 3, 4,
 		# 5, 6). While a tier is part-watched it shows the ads left.
+		# The first line names the tile (the auth-flow ladder test
+		# finds it by "FREE COINS" — the tile is an icon + caption,
+		# not a text button, since the redesign).
 		var amount := Save.ad_claim_amount()
 		var remaining := Save.ad_ads_remaining()
 		if Save.ad_progress() > 0:
-			_free_coins_button.text = "FREE COINS\n+%d · %d more %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
+			_free_coins_label.text = "FREE COINS\n+%d · %d more %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
 		else:
-			_free_coins_button.text = "FREE COINS\n+%d · Watch %d %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
+			_free_coins_label.text = "FREE COINS\n+%d · Watch %d %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
 		_free_coins_button.disabled = false
 	if Save.aim_assist_active():
 		var left := Save.aim_assist_remaining_sec()
-		_assist_button.text = "AIM-ASSIST %02d:%02d" % [left / 60, left % 60]
+		_assist_label.text = "AIM %02d:%02d" % [left / 60, left % 60]
 	else:
-		_assist_button.text = "AIM-ASSIST"
+		_assist_label.text = "AIM-ASSIST"
 	_build_ladder()
 	if _invite_panel != null:
 		_refresh_invite_box()
@@ -795,11 +849,166 @@ func _on_sound_pressed() -> void:
 func _on_sign_out_pressed() -> void:
 	sign_out_requested.emit()
 
-## v10 direct play: no difficulty choice — tap SOLO and a random bot
-## is picked (loading screen first, then straight to the board).
-func _on_solo_pressed() -> void:
-	play_solo_direct.emit()
+## Pin a code-drawn icon to the left (-1), centre (0) or right (+1)
+## edge of a button, vertically centred (same pattern as the play
+## menu's _attach_icon, plus the centred case for icon-only tiles).
+## Icons are mouse-transparent so taps still hit the button.
+func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = Color.WHITE) -> void:
+	var ic := PlayIcon.new()
+	ic.kind = kind
+	ic.icon_color = col
+	ic.custom_minimum_size = Vector2(px, px)
+	ic.anchor_top = 0.5
+	ic.anchor_bottom = 0.5
+	ic.offset_top = -px * 0.5
+	ic.offset_bottom = px * 0.5
+	if side < 0:
+		ic.anchor_left = 0.0
+		ic.anchor_right = 0.0
+		ic.offset_left = 16.0
+		ic.offset_right = 16.0 + px
+	elif side > 0:
+		ic.anchor_left = 1.0
+		ic.anchor_right = 1.0
+		ic.offset_left = -16.0 - px
+		ic.offset_right = -16.0
+	else:
+		ic.anchor_left = 0.5
+		ic.anchor_right = 0.5
+		ic.offset_left = -px * 0.5
+		ic.offset_right = px * 0.5
+	btn.add_child(ic)
 
-func _on_online_pressed() -> void:
-	var pop := UiKit.stake_picker(Save.coins, func(stake: int) -> void: play_online.emit(stake))
+## A 72x72 chunky icon tile with a centred code-drawn icon (hero
+## side columns: daily bonus, free coins, aim-assist, how to play).
+func _icon_tile(kind: String, pair: Dictionary, icon_col: Color) -> Button:
+	var b := UiKit.tile_button("", 20, pair)
+	b.custom_minimum_size = Vector2(72, 72)
+	_attach_icon(b, kind, 0, 40.0, icon_col)
+	return b
+
+## Small centred caption under a hero side icon tile.
+func _side_label() -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_color_override("font_color", UiKit.MUTED)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	l.add_theme_constant_override("shadow_offset_x", 1)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+## One big mode tile: chunky 3D tile + edge icons + a map-driven
+## press (MODE_BUTTONS). `dark_text` uses the cream tile (dark label
+## + dark icons) for the pale second row.
+func _mode_tile(button_id: String, title: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE) -> Button:
+	var b: Button
+	if dark_text:
+		b = UiKit.cream_tile(title, font_size)
+	else:
+		b = UiKit.tile_button(title, font_size, pair)
+	b.custom_minimum_size = Vector2(0, 96)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if icon_left != "":
+		_attach_icon(b, icon_left, -1, 52.0, icon_col)
+	if icon_right != "":
+		# The same-level star stays gold even on the pale tile.
+		var rc := Color(1.0, 0.85, 0.40) if icon_right == "star" else icon_col
+		_attach_icon(b, icon_right, 1, 52.0, rc)
+	b.pressed.connect(_on_mode_pressed.bind(button_id))
+	_mode_buttons[button_id] = b
+	return b
+
+## One bottom-nav tab: an icon over a caption, the whole tab
+## tappable. `highlighted` is the active Home tab (gold tint).
+func _nav_tab(tab_id: String, label_text: String, icon_kind: String, icon_col: Color, label_col: Color, highlighted: bool) -> Button:
+	var b := Button.new()
+	b.text = ""
+	var sb := StyleBoxFlat.new()
+	if highlighted:
+		sb.bg_color = Color(UiKit.GOLD.r, UiKit.GOLD.g, UiKit.GOLD.b, 0.28)
+		sb.border_color = UiKit.GOLD
+		sb.set_border_width_all(2)
+	else:
+		sb.bg_color = Color(0, 0, 0, 0)
+		sb.set_border_width_all(0)
+	sb.set_corner_radius_all(16)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb)
+	b.add_theme_stylebox_override("pressed", sb)
+	b.add_theme_stylebox_override("disabled", sb)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.custom_minimum_size = Vector2(0, 84)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.full_rect(vb)
+	b.add_child(vb)
+	var ic := PlayIcon.new()
+	ic.kind = icon_kind
+	ic.icon_color = icon_col
+	ic.custom_minimum_size = Vector2(34, 34)
+	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(ic)
+	var lab := Label.new()
+	lab.text = label_text
+	lab.add_theme_font_size_override("font_size", 15)
+	lab.add_theme_color_override("font_color", label_col)
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(lab)
+	_nav_buttons[tab_id] = b
+	if tab_id == "friends":
+		_nav_friends_label = lab
+	return b
+
+## A mode button was tapped: emit the signal for its flow (Main
+## owns the actual screen switch / matchmaking).
+func _on_mode_pressed(button_id: String) -> void:
+	match mode_flow(button_id):
+		"2p":
+			carrom_chosen.emit()
+		"bot":
+			freestyle_chosen.emit()
+		"friends":
+			friends_chosen.emit()
+		"4p":
+			doubles_chosen.emit()
+		"tour":
+			arena_chosen.emit()
+		"same2p":
+			same_level_chosen.emit()
+		"nearby":
+			nearby_chosen.emit()
+
+## Settings popup (gear): sound toggle, how to play, achievements,
+## version. Built on demand — never in _ready, so the home tree
+## stays exactly what the tests expect at startup.
+func _open_settings_popup() -> void:
+	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 420))
 	add_child(pop["dim"])
+	var box: VBoxContainer = pop["box"]
+	var sound_btn := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 22)
+	sound_btn.pressed.connect(func() -> void:
+		_on_sound_pressed()
+		sound_btn.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF")
+	box.add_child(sound_btn)
+	var howto := UiKit.gold_button("HOW TO PLAY", 22)
+	howto.pressed.connect(func() -> void:
+		pop["dim"].queue_free()
+		open_howto.emit())
+	box.add_child(howto)
+	var ach := UiKit.dark_button("ACHIEVEMENTS", 22)
+	ach.pressed.connect(func() -> void:
+		pop["dim"].queue_free()
+		achievements_chosen.emit())
+	box.add_child(ach)
+	box.add_child(UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play", 15))
+	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())

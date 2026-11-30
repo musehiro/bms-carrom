@@ -71,6 +71,7 @@ func _initialize() -> void:
 	_test_ad_ladder_multi_ad()
 	_test_perf_fixes()
 	_test_aim_toggle()
+	_test_home_redesign()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
 	# home.gd's first compile runs before the autoloads register, so the
@@ -1760,3 +1761,29 @@ func _test_aim_toggle() -> void:
 	s.aim_guide = "off"
 	s.aim_line_on = true
 	_check("aim toggle: off + ON stays off", s.aim_guide_effective() == "off")
+
+func _test_home_redesign() -> void:
+	# Home redesign (2026-11-30, user request): the five big mode
+	# buttons + the second row map onto every mode — the map is the
+	# single source of truth, checked here without building UI (the
+	# scene test covers the layout + signals; HomeScreen._ready is
+	# never run here, so the -s autoload caveat does not apply).
+	var HomeScript: GDScript = load("res://scripts/home.gd")
+	var home = HomeScript.new()
+	_check("home redesign: mode map exists", home.has_method("mode_flow"))
+	if not home.has_method("mode_flow"):
+		return
+	_check("home redesign: carrom -> 2p", home.mode_flow("carrom") == "2p")
+	_check("home redesign: freestyle -> bot", home.mode_flow("freestyle") == "bot")
+	_check("home redesign: friends -> friends", home.mode_flow("friends") == "friends")
+	_check("home redesign: doubles -> 4p", home.mode_flow("doubles") == "4p")
+	_check("home redesign: arena -> tour", home.mode_flow("arena") == "tour")
+	_check("home redesign: same2p -> same2p", home.mode_flow("same2p") == "same2p")
+	_check("home redesign: nearby -> nearby", home.mode_flow("nearby") == "nearby")
+	_check("home redesign: unknown -> empty", home.mode_flow("nope") == "")
+	# Every flow is reachable from the home buttons.
+	var flows: Array = []
+	for button_id in ["carrom", "freestyle", "friends", "doubles", "arena", "same2p", "nearby"]:
+		flows.append(home.mode_flow(button_id))
+	for flow in ["2p", "bot", "friends", "4p", "tour", "same2p", "nearby"]:
+		_check("home redesign: flow %s reachable" % flow, flow in flows)

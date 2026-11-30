@@ -43,6 +43,11 @@ const TILE_RED := {"top": Color(0.91, 0.27, 0.18), "bottom": Color(0.72, 0.12, 0
 const TILE_GREEN := {"top": Color(0.21, 0.78, 0.35), "bottom": Color(0.12, 0.62, 0.27), "lip": Color(0.07, 0.42, 0.16)} # #36C759 -> #1F9E45
 const TILE_CREAM := {"top": Color(1.0, 0.96, 0.86), "bottom": Color(0.94, 0.85, 0.63), "lip": Color(0.79, 0.66, 0.42)} # #FFF5DB -> #F0D9A1
 const TILE_PURPLE := {"top": Color(0.55, 0.36, 0.96), "bottom": Color(0.43, 0.16, 0.85), "lip": Color(0.29, 0.09, 0.60)} # #8C5CF5 -> #6E29D9
+## Home-redesign tiles (2026-11-30, Carrom Gold home look — five big
+## mode buttons need five distinct colours): teal for 2v2 doubles,
+## orange for the Arena / World Tour.
+const TILE_TEAL := {"top": Color(0.13, 0.78, 0.76), "bottom": Color(0.05, 0.55, 0.58)} # #21C7C2 -> #0D8C94
+const TILE_ORANGE := {"top": Color(1.0, 0.62, 0.18), "bottom": Color(0.93, 0.38, 0.07)} # #FF9E2E -> #ED6112
 
 static func panel_style(bg: Color = PANEL, border: Color = PANEL_BORDER, radius: int = 16, border_w: int = 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
