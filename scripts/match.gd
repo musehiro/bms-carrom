@@ -107,6 +107,20 @@ var entry_paid := false
 var _striker = null
 var _dragging := false
 var _drag_mode := ""
+# Gesture reconciliation (v4, 2026-11-30): pressing the striker is
+# AMBIGUOUS — a sideways drag is both "slide the striker" (the old
+# way, before aim-rotate) and "pull to aim sideways" (the aim-rotate
+# fix). Geometry alone cannot separate them — the two drags trace
+# the same path — so TIME does: a press HELD for AIM_ARM_MS arms aim
+# (pull any way after that, incl. sideways/back); a drag started
+# sooner slides when it runs along the baseline, and aims at once
+# when it runs across it (a cross-baseline pull can only be an aim
+# pull). "pending" = pressed on the striker, not yet resolved.
+# Pressing the baseline away from the striker, and the track slider
+# under the board, still slide immediately.
+const AIM_ARM_MS := 300
+const DRAG_DEADZONE := 14.0
+var _press_ticks := 0
 # Retained for tests that seed a drag directly (striker_slider_test);
 # the drag resolver that used to read it is gone — the press branch
 # now decides the mode and _handle_drag just follows it.
@@ -418,14 +432,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	if pressed:
 		if _striker["active"]:
 			# The press point decides the gesture, not the drag
-			# direction: on/near the striker -> aim (any direction); on
-			# the baseline away from the striker -> slide. Deciding at
-			# the press means a sideways aim pull is never mistaken
-			# for a slide.
+			# direction: on/near the striker -> aim CANDIDATE
+			# (pending — the hold in _process, or the first drag in
+			# _handle_drag, resolves it into aim or slide); on the
+			# baseline away from the striker -> slide at once.
+			# Deciding the aim/slide split at the press would make a
+			# sideways aim pull slide the striker, and deciding it
+			# from the drag alone would make a striker slide aim —
+			# so the striker press stays pending until time or the
+			# drag direction resolves it.
 			var mode := drag_mode_for_press(_striker["pos"], pos, local_seat)
 			if mode != "":
 				_dragging = true
-				_drag_mode = mode
+				_press_pos = pos
+				if mode == "aim":
+					_drag_mode = "pending"
+					_press_ticks = Time.get_ticks_msec()
+				else:
+					_drag_mode = mode
 	elif dragged and _dragging:
 		_handle_drag(pos)
 	elif released and _dragging:
@@ -440,9 +464,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 static func drag_mode_for_press(striker_pos: Vector2, press: Vector2, seat: int) -> String:
 	# Which gesture does this press start? Pressing on (or near) the
-	# striker aims the shot; pressing on the baseline band away from the
-	# striker slides it along the baseline (the forgiving v2 grab, so
-	# the striker stays easy to move on a phone). Anything else is not
+	# striker is an AIM CANDIDATE — "aim" here means pending: held
+	# for AIM_ARM_MS it arms aim in any direction; dragged along the
+	# baseline it slides instead; dragged across the baseline it aims
+	# at once. Pressing on the baseline band away from the striker
+	# slides it along the baseline (the forgiving v2 grab, so the
+	# striker stays easy to move on a phone). Anything else is not
 	# a drag. Bottom/top seats slide along x; left/right seats along y.
 	if press.distance_to(striker_pos) < 70.0:
 		return "aim"
@@ -456,6 +483,22 @@ static func drag_mode_for_press(striker_pos: Vector2, press: Vector2, seat: int)
 	return ""
 
 func _handle_drag(pos: Vector2) -> void:
+	if _drag_mode == "pending":
+		# First real movement off the striker resolves the pending
+		# press: along the baseline = slide (the old striker drag —
+		# the striker follows the finger); across it = aim at once
+		# (a cross-baseline pull can only be an aim pull, so the
+		# classic pull-back shot needs no hold). Below the deadzone
+		# the press is still just a hold — stay pending so the
+		# _process hold can arm aim. The resolving drag falls
+		# through to its branch below, so it applies immediately.
+		var delta := pos - _press_pos
+		if delta.length() < DRAG_DEADZONE:
+			return
+		if CarromPhysics.baseline_axis(local_seat) == "x":
+			_drag_mode = "slide" if absf(delta.x) >= absf(delta.y) else "aim"
+		else:
+			_drag_mode = "slide" if absf(delta.y) >= absf(delta.x) else "aim"
 	if _drag_mode == "slide":
 		# The pointer's position along the baseline as a 0..1
 		# fraction, then through the shared slide path (the slider
@@ -776,6 +819,13 @@ func _on_opponent_left() -> void:
 # ---------------------------------------------------------------------- AI
 
 func _process(delta: float) -> void:
+	# Held press on the striker arms aim (gesture reconciliation):
+	# once armed, any drag — even a purely sideways one — is an aim
+	# pull in any direction. A drag started before the hold resolves
+	# in _handle_drag instead, so this only fires while the finger
+	# is still near the striker.
+	if _dragging and _drag_mode == "pending" and Time.get_ticks_msec() - _press_ticks >= AIM_ARM_MS:
+		_drag_mode = "aim"
 	if _msg_timer > 0.0:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
@@ -1670,7 +1720,7 @@ func _build_hud() -> void:
 	_points_label.name = "PointsLine"
 	_points_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	my_box.add_child(_points_label)
-	var hint := UiKit.muted_label("Drag the baseline to slide • Pull the striker any way to aim • Release to shoot", 16)
+	var hint := UiKit.muted_label("Drag the striker to slide • Hold it, then pull any way to aim • Release to shoot", 16)
 	my_box.add_child(hint)
 
 ## Aim-line switch handler (user 2026-11-30): visibility ONLY.

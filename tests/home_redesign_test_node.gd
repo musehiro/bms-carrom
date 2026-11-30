@@ -47,6 +47,11 @@ func _check(test_name: String, cond: bool, detail: String = "") -> void:
 		_failed += 1
 		print("FAIL: ", test_name, (" — " + detail if detail != "" else ""))
 
+## Colour distance (Color has no length()/distance_to()): summed
+## absolute channel differences, 0..3.
+func _col_dist(a: Color, b: Color) -> float:
+	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+
 func _finish() -> void:
 	if _done:
 		return
@@ -181,6 +186,48 @@ func _run() -> void:
 			_check("t4: pressing the %s button emits its signal" % key, bool(seen[key]))
 	else:
 		_check("t4: home has the carrom_chosen signal", false)
+	# ---- T8: rich button colours (v4, user 2026-11-30: too much white) ----
+	# Every mode button carries its deep palette colour (read off the
+	# ThreeDButton's own top/bottom colours) — deep green Carrom, rich
+	# gold Freestyle, deep blue Friends, teal 2v2, orange-red Arena,
+	# deep wood for the second row — and NO button is cream/white:
+	# each top colour sits far from the old cream. Labels stay white
+	# on the deep colours (readable), and the white gloss edge is
+	# reduced so it cannot wash the colours out.
+	var palette := {
+		"Carrom": UiKit.TILE_GREEN, "Freestyle": UiKit.TILE_GOLD,
+		"Friends": UiKit.TILE_BLUE, "2v2": UiKit.TILE_TEAL,
+		"Arena": UiKit.TILE_ORANGE,
+		"SAME 2 PLAYER": UiKit.TILE_WOOD, "NEARBY": UiKit.TILE_WOOD,
+	}
+	var cream_top: Color = UiKit.TILE_CREAM["top"]
+	for needle in palette.keys():
+		var cbtn := _find_button(home, needle)
+		var pair: Dictionary = palette[needle]
+		if cbtn == null:
+			_check("t8: %s button found for its colour check" % needle, false)
+			continue
+		var top: Color = cbtn.get("top_color")
+		var bottom: Color = cbtn.get("bottom_color")
+		_check("t8: %s top is its deep palette colour" % needle, top.is_equal_approx(pair["top"]), str(top))
+		_check("t8: %s bottom is its deep palette colour" % needle, bottom.is_equal_approx(pair["bottom"]), str(bottom))
+		_check("t8: %s is not cream (top far from the old cream)" % needle, _col_dist(top, cream_top) > 0.3, str(top))
+		_check("t8: %s label is white on the deep colour" % needle, (cbtn.get("text_color") as Color).is_equal_approx(Color.WHITE), str(cbtn.get("text_color")))
+		var border_sb = cbtn.get("_border_sb")
+		if border_sb != null:
+			_check("t8: %s white gloss edge is reduced (<= 0.2)" % needle, (border_sb as StyleBoxFlat).border_color.a <= 0.2, str((border_sb as StyleBoxFlat).border_color))
+	# The palette itself: the second-row wood is dark, and the five
+	# mode colours are five distinct hues (no two tiles alike).
+	_check("t8: second-row wood tile is dark", (UiKit.TILE_WOOD["top"] as Color).get_luminance() < 0.45, str(UiKit.TILE_WOOD["top"]))
+	var tops: Array = []
+	for pair2 in [UiKit.TILE_GREEN, UiKit.TILE_GOLD, UiKit.TILE_BLUE, UiKit.TILE_TEAL, UiKit.TILE_ORANGE]:
+		tops.append(pair2["top"])
+	var distinct := true
+	for i in range(tops.size()):
+		for j in range(i + 1, tops.size()):
+			if _col_dist(tops[i] as Color, tops[j] as Color) < 0.2:
+				distinct = false
+	_check("t8: the five mode colours are distinct", distinct)
 	# ---- T5: nav tabs emit their signals ----
 	if home.has_signal("nav_friends"):
 		var nav_seen := {"friends": false, "leaderboard": false, "home": false, "equipment": false, "store": false}

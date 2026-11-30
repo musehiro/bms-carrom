@@ -9,6 +9,15 @@ extends Node
 ## never even entered for side shots. The fix: the striker IS the aim
 ## handle (press on it = aim in ANY direction) and the baseline IS
 ## the slide track (press on it away from the striker = slide).
+##
+## v4 gesture reconciliation (2026-11-30): a sideways drag on the
+## striker is BOTH a slide and a side-aim pull, so the striker press
+## is now pending until time or direction resolves it — HOLD the
+## striker a moment to arm aim, then pull any way (side/back); drag
+## it right away and it slides when the drag runs along the baseline,
+## aims at once when it runs across it. The side/back aims below
+## therefore hold first (_hold); the straight pull-back aims (r3, r5)
+## need no hold — a cross-baseline pull aims immediately.
 ## Run headless: godot --headless --path . res://tests/aim_rotate_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -87,6 +96,16 @@ func _release(m, pos: Vector2) -> void:
 	e.index = 0
 	m._unhandled_input(e)
 
+## Simulate the user HOLDING the striker: wait ~450 ms of wall-clock
+## time (frames run faster than real time headless, so frame counts
+## cannot time it) while the match screen's _process arms aim once
+## the press is AIM_ARM_MS old. On unfixed code the wait is a harmless
+## no-op — the press already aimed there.
+func _hold(m) -> void:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 450:
+		await get_tree().process_frame
+
 func _reset_shot(m) -> void:
 	m.phase = "place"
 	m.rules_state["turn"] = m.local_seat
@@ -122,6 +141,7 @@ func _run() -> void:
 	if coin != null:
 		coin["pos"] = Vector2(150, 799)
 	_press(m, Vector2(360, 799))
+	await _hold(m) # sideways pull is ambiguous: hold to arm aim first
 	_drag(m, Vector2(410, 799))
 	_drag(m, Vector2(460, 799))
 	_check("r1: sideways pull enters aim mode (not slide)", m._drag_mode == "aim", m._drag_mode)
@@ -142,6 +162,7 @@ func _run() -> void:
 	# ---- r2: side aim RIGHT (finger pulls left) ----
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
+	await _hold(m) # hold to arm aim — a bare sideways pull slides now
 	_drag(m, Vector2(310, 799))
 	_drag(m, Vector2(260, 799))
 	_check("r2: sideways pull (other way) enters aim mode", m._drag_mode == "aim", m._drag_mode)
@@ -150,6 +171,7 @@ func _run() -> void:
 	var v2: Vector2 = m._striker["vel"]
 	_check("r2: release fires the shot to the right", m.phase == "shooting" and v2.x > 50.0 and absf(v2.y) < 50.0, "phase=%s vel=%s" % [m.phase, str(v2)])
 	# ---- r3: back aim DOWN (finger pulls up — rebound off your own cushion) ----
+	# No hold needed: pulling up runs ACROSS the baseline, so it aims at once.
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(360, 749))
@@ -170,6 +192,7 @@ func _run() -> void:
 	_release(m, Vector2(300, 799))
 	_check("r4: release after a slide fires no shot", m.phase == "place" and (m._striker["vel"] as Vector2).length() < 1.0, "phase=%s" % m.phase)
 	# ---- r5: up aim still works (regression — the shot everyone plays) ----
+	# No hold needed: pulling down runs ACROSS the baseline, so it aims at once.
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(360, 849))
@@ -183,6 +206,7 @@ func _run() -> void:
 	_check("r6: toggle OFF hides the guide", m.board_view.aim_mode == "off", m.board_view.aim_mode)
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
+	await _hold(m) # hold to arm aim — the toggle hides the guide, not the shot
 	_drag(m, Vector2(460, 799))
 	_check("r6: side aim still enters aim mode with the line off", m._drag_mode == "aim", m._drag_mode)
 	_release(m, Vector2(460, 799))
@@ -201,6 +225,7 @@ func _run() -> void:
 	var s2: Vector2 = m4._striker["pos"]
 	_check("r7: seat-2 striker on the left baseline", s2.distance_to(Vector2(151, 590)) < 1.0, str(s2))
 	_press(m4, s2)
+	await _hold(m4) # armed aim, as on the bottom seat
 	_drag(m4, s2 + Vector2(50, 0))
 	_drag(m4, s2 + Vector2(100, 0))
 	_check("r7: seat-2 backward pull enters aim mode", m4._drag_mode == "aim", m4._drag_mode)

@@ -36,18 +36,26 @@ const TILE_PHONICS := {"top": Color(0.494, 0.827, 0.129), "bottom": Color(0.275,
 const TILE_SPELLING := {"top": Color(0.098, 0.760, 0.941), "bottom": Color(0.118, 0.435, 0.851)} # #19C2F0 -> #1E6FD9
 const TILE_QUIZ := {"top": Color(1.0, 0.717, 0.012), "bottom": Color(1.0, 0.482, 0.329)} # #FFB703 -> #FF7B54
 const TILE_BALLOON := {"top": Color(1.0, 0.419, 0.419), "bottom": Color(1.0, 0.180, 0.619)} # #FF6B6B -> #FF2E9E
-const TILE_BLUE := {"top": Color(0.219, 0.713, 1.0), "bottom": Color(0.118, 0.435, 0.851), "lip": Color(0.082, 0.345, 0.674)} # #38B6FF -> #1E6FD9, lip #1558AC
-const TILE_GOLD := {"top": Color(1.0, 0.851, 0.408), "bottom": Color(0.914, 0.663, 0.110)} # Carrom gold #FFD968 -> #E9A91C
+const TILE_BLUE := {"top": Color(0.07, 0.40, 0.93), "bottom": Color(0.03, 0.22, 0.70), "lip": Color(0.082, 0.345, 0.674)} # deep blue #1266ED -> #0838B3, lip #1558AC
+const TILE_GOLD := {"top": Color(1.0, 0.75, 0.13), "bottom": Color(0.85, 0.53, 0.03), "lip": Color(0.55, 0.33, 0.01)} # rich gold #FFBF21 -> #D98708
 ## Premium-redesign tiles (reference home / welcome screens).
+## v4 (2026-11-30, user: the home buttons look too light/white):
+## every home tile is deepened and saturated to the Carrom Gold
+## reference — deep green, rich gold, deep blue, deep teal,
+## orange-red — so no button reads pale or washed out. The BLUE lip
+## stays Nana's exact #1558AC (pinned by test_runner).
 const TILE_RED := {"top": Color(0.91, 0.27, 0.18), "bottom": Color(0.72, 0.12, 0.07), "lip": Color(0.49, 0.07, 0.04)} # #E8452E -> #B81E12
-const TILE_GREEN := {"top": Color(0.21, 0.78, 0.35), "bottom": Color(0.12, 0.62, 0.27), "lip": Color(0.07, 0.42, 0.16)} # #36C759 -> #1F9E45
+const TILE_GREEN := {"top": Color(0.09, 0.58, 0.20), "bottom": Color(0.04, 0.38, 0.12), "lip": Color(0.02, 0.25, 0.07)} # deep green #179433 -> #0A611F
 const TILE_CREAM := {"top": Color(1.0, 0.96, 0.86), "bottom": Color(0.94, 0.85, 0.63), "lip": Color(0.79, 0.66, 0.42)} # #FFF5DB -> #F0D9A1
 const TILE_PURPLE := {"top": Color(0.55, 0.36, 0.96), "bottom": Color(0.43, 0.16, 0.85), "lip": Color(0.29, 0.09, 0.60)} # #8C5CF5 -> #6E29D9
 ## Home-redesign tiles (2026-11-30, Carrom Gold home look — five big
 ## mode buttons need five distinct colours): teal for 2v2 doubles,
-## orange for the Arena / World Tour.
-const TILE_TEAL := {"top": Color(0.13, 0.78, 0.76), "bottom": Color(0.05, 0.55, 0.58)} # #21C7C2 -> #0D8C94
-const TILE_ORANGE := {"top": Color(1.0, 0.62, 0.18), "bottom": Color(0.93, 0.38, 0.07)} # #FF9E2E -> #ED6112
+## orange for the Arena / World Tour. v4 deepens all of them, and the
+## second row (SAME 2 PLAYER + NEARBY) moves off cream onto deep
+## wood — no cream/white button fills left on the home screen.
+const TILE_TEAL := {"top": Color(0.03, 0.64, 0.62), "bottom": Color(0.01, 0.40, 0.44), "lip": Color(0.01, 0.26, 0.30)} # deep teal #08A39E -> #036670
+const TILE_ORANGE := {"top": Color(1.0, 0.40, 0.08), "bottom": Color(0.82, 0.15, 0.03), "lip": Color(0.53, 0.07, 0.01)} # orange-red #FF6614 -> #D12608
+const TILE_WOOD := {"top": Color(0.50, 0.29, 0.10), "bottom": Color(0.32, 0.16, 0.05), "lip": Color(0.19, 0.09, 0.02)} # deep wood #804A1A -> #52290D
 
 static func panel_style(bg: Color = PANEL, border: Color = PANEL_BORDER, radius: int = 16, border_w: int = 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()

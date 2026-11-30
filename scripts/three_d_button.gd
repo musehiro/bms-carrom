@@ -130,10 +130,12 @@ func _build_styleboxes() -> void:
 	_lip_sb.draw_center = true
 	_lip_sb.set_border_width_all(0)
 	# Border only: transparent centre, 2 px white edge, native arcs.
+	# v4: the edge is 18% white, not 30% — the old edge washed the
+	# deep home tiles out (user 2026-11-30: too much white).
 	_border_sb = StyleBoxFlat.new()
 	_border_sb.draw_center = false
 	_border_sb.bg_color = Color(0, 0, 0, 0)
-	_border_sb.border_color = Color(1, 1, 1, 0.30)
+	_border_sb.border_color = Color(1, 1, 1, 0.18)
 	_border_sb.set_border_width_all(2)
 	var grad := Gradient.new()
 	grad.set_color(0, top_color)
@@ -255,12 +257,14 @@ func _draw() -> void:
 	# StyleBoxFlat arcs instead of a coarse polyline.
 	_border_sb.set_corner_radius_all(int(radius))
 	draw_style_box(_border_sb, body)
-	# (4b) white highlight along the top inside edge.
+	# (4b) white highlight along the top inside edge (v4: 25%, not
+	# 40% — less milk over the deep tile colours).
 	var hx0 := radius * 0.8
 	var hx1 := rect.size.x - radius * 0.8
 	if hx1 > hx0:
-		draw_line(Vector2(hx0, sink_px + 3.0), Vector2(hx1, sink_px + 3.0), Color(1, 1, 1, 0.40), 2.0)
-	# (4c) diagonal white sheen, fading down-right (the gloss::after).
+		draw_line(Vector2(hx0, sink_px + 3.0), Vector2(hx1, sink_px + 3.0), Color(1, 1, 1, 0.25), 2.0)
+	# (4c) diagonal white sheen, fading down-right (the gloss::after;
+	# v4: 16% peak, not 28%).
 	var sheen := PackedVector2Array([
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.06, body.size.y * 0.04), body, radius),
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.58, body.size.y * 0.02), body, radius),
@@ -268,7 +272,7 @@ func _draw() -> void:
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.02, body.size.y * 0.55), body, radius),
 	])
 	draw_polygon(sheen, PackedColorArray([
-		Color(1, 1, 1, 0.28), Color(1, 1, 1, 0.28),
+		Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.16),
 		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)]))
 	# (5) the label, drawn ONCE in Baloo 2 Bold with a real outline
 	# (draw_string_outline) — the v10 triple-draw (shadow + label +

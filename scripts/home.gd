@@ -335,13 +335,14 @@ func _ready() -> void:
 	arena.custom_minimum_size = Vector2(380, 96)
 	arena.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mode_row3.add_child(arena)
-	# ---- Second row: same-level + nearby (cream, like the old
-	# secondary rows — dark text + dark icons on the pale tile) ----
+	# ---- Second row: same-level + nearby (deep wood, not cream —
+	# user 2026-11-30: the cream pills were too light; white text
+	# + gold star on the dark wood now) ----
 	var mode_row4 := HBoxContainer.new()
 	mode_row4.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row4)
-	mode_row4.add_child(_mode_tile("same2p", "SAME 2 PLAYER\nSame level only", UiKit.TILE_CREAM, "", "star", 22, true, UiKit.DARK_TEXT))
-	mode_row4.add_child(_mode_tile("nearby", "NEARBY\nPlay nearby", UiKit.TILE_CREAM, "wifi", "", 22, true, UiKit.DARK_TEXT))
+	mode_row4.add_child(_mode_tile("same2p", "SAME 2 PLAYER\nSame level only", UiKit.TILE_WOOD, "", "star", 22, false, Color.WHITE))
+	mode_row4.add_child(_mode_tile("nearby", "NEARBY\nPlay nearby", UiKit.TILE_WOOD, "wifi", "", 22, false, Color.WHITE))
 	# ---- Ad-ladder strip (visible tiers, current one highlighted) ----
 	# The daily bonus + free coins used to share a row here; they now
 	# live as icon tiles flanking the logo (hero row above).
@@ -900,8 +901,10 @@ func _side_label() -> Label:
 	return l
 
 ## One big mode tile: chunky 3D tile + edge icons + a map-driven
-## press (MODE_BUTTONS). `dark_text` uses the cream tile (dark label
-## + dark icons) for the pale second row.
+## press (MODE_BUTTONS). `dark_text` builds the pale cream tile
+## (dark label + dark icons) — retained for pale tiles elsewhere;
+## the home screen no longer uses it: every home tile is a rich
+## colour with a white label now (v4, user 2026-11-30).
 func _mode_tile(button_id: String, title: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE) -> Button:
 	var b: Button
 	if dark_text:
@@ -914,7 +917,7 @@ func _mode_tile(button_id: String, title: String, pair: Dictionary, icon_left: S
 	if icon_left != "":
 		_attach_icon(b, icon_left, -1, 52.0, icon_col)
 	if icon_right != "":
-		# The same-level star stays gold even on the pale tile.
+		# The same-level star stays gold even on the dark wood tile.
 		var rc := Color(1.0, 0.85, 0.40) if icon_right == "star" else icon_col
 		_attach_icon(b, icon_right, 1, 52.0, rc)
 	b.pressed.connect(_on_mode_pressed.bind(button_id))
