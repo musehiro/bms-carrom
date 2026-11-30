@@ -107,6 +107,9 @@ var entry_paid := false
 var _striker = null
 var _dragging := false
 var _drag_mode := ""
+# Retained for tests that seed a drag directly (striker_slider_test);
+# the drag resolver that used to read it is gone — the press branch
+# now decides the mode and _handle_drag just follows it.
 var _press_pos := Vector2.ZERO
 var _aim_dir := Vector2.UP
 var _aim_power := 0.0
@@ -358,16 +361,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		pos = event.position
 		dragged = true
 	if pressed:
-		if _striker["active"] and pos.distance_to(_striker["pos"]) < 70.0:
-			_dragging = true
-			_drag_mode = ""
-			_press_pos = pos
-		elif _striker["active"] and _near_baseline(pos):
-			# Forgiving grab (v2): touching the baseline anywhere starts a
-			# slide, so the striker is easy to move on a phone.
-			_dragging = true
-			_drag_mode = "slide"
-			_press_pos = pos
+		if _striker["active"]:
+			# The press point decides the gesture, not the drag
+			# direction: on/near the striker -> aim (any direction); on
+			# the baseline away from the striker -> slide. Deciding at
+			# the press means a sideways aim pull is never mistaken
+			# for a slide.
+			var mode := drag_mode_for_press(_striker["pos"], pos, local_seat)
+			if mode != "":
+				_dragging = true
+				_drag_mode = mode
 	elif dragged and _dragging:
 		_handle_drag(pos)
 	elif released and _dragging:
@@ -380,29 +383,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		_power_bar.value = 0.0
 		_power_target = 0.0
 
-func _near_baseline(pos: Vector2) -> bool:
-	# Is this touch on (or near) the local seat's baseline band? Bottom
-	# and top seats slide along x; left and right seats slide along y.
-	var base := CarromPhysics.baseline_pos(local_seat)
-	if CarromPhysics.baseline_axis(local_seat) == "x":
-		return absf(pos.y - base.y) < 55.0 and absf(pos.x - CarromPhysics.BOARD_CENTER.x) <= CarromPhysics.BASELINE_HALF_LEN + 40.0
-	return absf(pos.x - base.x) < 55.0 and absf(pos.y - CarromPhysics.BOARD_CENTER.y) <= CarromPhysics.BASELINE_HALF_LEN + 40.0
+static func drag_mode_for_press(striker_pos: Vector2, press: Vector2, seat: int) -> String:
+	# Which gesture does this press start? Pressing on (or near) the
+	# striker aims the shot; pressing on the baseline band away from the
+	# striker slides it along the baseline (the forgiving v2 grab, so
+	# the striker stays easy to move on a phone). Anything else is not
+	# a drag. Bottom/top seats slide along x; left/right seats along y.
+	if press.distance_to(striker_pos) < 70.0:
+		return "aim"
+	var base := CarromPhysics.baseline_pos(seat)
+	if CarromPhysics.baseline_axis(seat) == "x":
+		if absf(press.y - base.y) < 55.0 and absf(press.x - CarromPhysics.BOARD_CENTER.x) <= CarromPhysics.BASELINE_HALF_LEN + 40.0:
+			return "slide"
+	else:
+		if absf(press.x - base.x) < 55.0 and absf(press.y - CarromPhysics.BOARD_CENTER.y) <= CarromPhysics.BASELINE_HALF_LEN + 40.0:
+			return "slide"
+	return ""
 
 func _handle_drag(pos: Vector2) -> void:
-	var delta := pos - _press_pos
-	if _drag_mode == "":
-		# Bottom/top seats slide horizontally and aim vertically; left/
-		# right seats slide vertically and aim horizontally.
-		if CarromPhysics.baseline_axis(local_seat) == "x":
-			if absf(delta.x) > 10.0 and absf(delta.x) > absf(delta.y):
-				_drag_mode = "slide"
-			elif absf(delta.y) > 10.0:
-				_drag_mode = "aim"
-		else:
-			if absf(delta.y) > 10.0 and absf(delta.y) > absf(delta.x):
-				_drag_mode = "slide"
-			elif absf(delta.x) > 10.0:
-				_drag_mode = "aim"
 	if _drag_mode == "slide":
 		var base := CarromPhysics.baseline_pos(local_seat)
 		if CarromPhysics.baseline_axis(local_seat) == "x":
@@ -419,11 +417,9 @@ func _handle_drag(pos: Vector2) -> void:
 			_power_target = 0.0
 			return
 		var dir := pull.normalized()
-		# Aim must point into the board from your seat (up from the
-		# bottom, down from the top, right from the left, left from
-		# the right) — never away from it.
-		if dir.dot(CarromPhysics.aim_into_board(local_seat)) <= 0.05:
-			return
+		# Any aim direction is allowed — sideways, back, rebound off a
+		# cushion. The striker physically shoots any way; a pocketed
+		# striker is a foul the rules already handle.
 		_aim_dir = dir
 		_aim_power = clampf(pull.length() / 280.0, 0.0, 1.0)
 		board_view.aim_visible = true
@@ -1597,7 +1593,7 @@ func _build_hud() -> void:
 	_points_label.name = "PointsLine"
 	_points_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	my_box.add_child(_points_label)
-	var hint := UiKit.muted_label("Drag the striker sideways to slide • Pull back to aim • Release to shoot", 16)
+	var hint := UiKit.muted_label("Drag the baseline to slide • Pull the striker any way to aim • Release to shoot", 16)
 	my_box.add_child(hint)
 
 ## Aim-line switch handler (user 2026-11-30): visibility ONLY.

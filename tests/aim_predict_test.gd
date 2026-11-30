@@ -19,6 +19,9 @@ func _initialize() -> void:
 	_test_inactive_ignored()
 	_test_striker_ignored()
 	_test_angle_moves_prediction()
+	_test_side_aim()
+	_test_back_aim_wall()
+	_test_back_diagonal()
 	print("=== %d passed, %d failed ===" % [_passed, _failed])
 	for f in _failures:
 		print("FAIL: ", f)
@@ -115,3 +118,39 @@ func _test_angle_moves_prediction() -> void:
 	var d1: Vector2 = p1["coin_dir"]
 	var d2: Vector2 = p2["coin_dir"]
 	_check("angle: coin dir moves with aim angle", absf(d1.angle_to(d2)) > 0.02, "angle=%f" % d1.angle_to(d2))
+
+func _test_side_aim() -> void:
+	# Aim rotation (2026-11-30): a side shot — striker on the bottom
+	# baseline, coin level with it to the left. The guide must predict
+	# the hit exactly as it does for an up-field shot.
+	var coin_pos := Vector2(150, 799)
+	var from := Vector2(360, 799)
+	var pieces: Array = [CarromPhysics.make_piece("white", coin_pos)]
+	var pred := BoardView.predict_hit(from, Vector2(-1, 0), pieces, 900.0)
+	_check("side: coin hit", pred["hit_coin"] != null)
+	_check("side: coin dir is straight left", _approx_vec(pred["coin_dir"], Vector2(-1, 0)), str(pred["coin_dir"]))
+	_check("side: striker stops dead (head-on)", (pred["striker_dir"] as Vector2).length() < 0.05, str(pred["striker_dir"]))
+	var hit_pos: Vector2 = pred["hit_pos"]
+	_check("side: impact point short of coin", hit_pos.x > 150.0 and hit_pos.x < 190.0, str(hit_pos))
+
+func _test_back_aim_wall() -> void:
+	# Aim rotation (2026-11-30): a back shot — straight down at your
+	# own cushion. No coin on the ray; the first hit is the bottom wall.
+	var from := Vector2(360, 799)
+	var pred := BoardView.predict_hit(from, Vector2(0, 1), [], 900.0)
+	_check("back: no coin hit", pred["hit_coin"] == null)
+	_check("back: wall_t positive", float(pred["wall_t"]) > 0.0, str(pred["wall_t"]))
+	var hit_pos: Vector2 = pred["hit_pos"]
+	# Bottom wall: centre y 590 + half 306 - striker r 17 = 879.
+	_check("back: line ends at the bottom wall", absf(hit_pos.y - 879.0) < 1.0 and absf(hit_pos.x - 360.0) < 1.0, str(hit_pos))
+
+func _test_back_diagonal() -> void:
+	# Aim rotation (2026-11-30): a diagonal back shot (down-left) —
+	# the first hit is a cushion, not a coin, and the wall distance is
+	# positive and shorter than the guide's max length.
+	var from := Vector2(360, 799)
+	var pred := BoardView.predict_hit(from, Vector2(-0.7, 0.7).normalized(), [], 900.0)
+	_check("back-diag: no coin hit", pred["hit_coin"] == null)
+	_check("back-diag: wall_t positive", float(pred["wall_t"]) > 0.0, str(pred["wall_t"]))
+	var hit_pos: Vector2 = pred["hit_pos"]
+	_check("back-diag: line ends on a cushion inside max_len", float(pred["wall_t"]) < 900.0 and hit_pos.x >= 71.0 and hit_pos.y <= 879.0, str(hit_pos))

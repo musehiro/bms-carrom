@@ -17,8 +17,8 @@ SETUP
 9 white coins, 9 black coins and the red queen start in the middle. The breaker plays WHITE.
 
 AIM & SHOOT
-• Drag the striker sideways along your baseline to slide it.
-• Pull back from the striker to aim — the line shows where it will go.
+• Drag along your baseline to slide the striker.
+• Pull the striker any way to aim — sideways, back, off a cushion. The line shows where it will go.
 • Pull further for more power. Release to shoot.
 • Pocket one of your own coins and you shoot again. Pocket nothing and the turn passes.
 
