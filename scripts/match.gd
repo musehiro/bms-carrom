@@ -142,6 +142,8 @@ var _power_target := 0.0
 var _assist_chip: Label
 var _opp_panel: PanelContainer
 var _my_panel: PanelContainer
+var _aim_toggle: Button # aim-line switch (2026-11-30): bottom panel,
+	# right side, next to pause — toggles the guide line on/off.
 
 var _breaker_override := -1
 var _ready_done := false # F2 layer 2: true once _ready() has run — if
@@ -275,7 +277,7 @@ func _ready() -> void:
 	board_view = BoardView.new()
 	board_view.board_id = Save.equipped_board
 	board_view.striker_id = Save.equipped_striker
-	board_view.aim_mode = Save.aim_guide
+	board_view.aim_mode = Save.aim_guide_effective()
 	# Premium wood-table backdrop behind the board (reference look).
 	board_view.backdrop_texture = preload("res://art/bg_home_wood.jpg")
 	add_child(board_view)
@@ -1564,6 +1566,20 @@ func _build_hud() -> void:
 	my_lv.add_theme_font_size_override("font_size", 20)
 	my_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	my_top.add_child(my_lv)
+	# Aim-line switch (user 2026-11-30): bottom panel, right side,
+	# next to pause. A toggle button — ON shows the guide line the
+	# player is entitled to, OFF hides it. It sits inside the panel,
+	# so it never overlaps the board/striker area, the power bar
+	# above the panel, or the pot display at the top.
+	_aim_toggle = Button.new()
+	_aim_toggle.name = "AimToggle"
+	_aim_toggle.toggle_mode = true
+	_aim_toggle.button_pressed = Save.aim_line_on
+	_aim_toggle.custom_minimum_size = Vector2(118, 44)
+	_aim_toggle.add_theme_font_size_override("font_size", 20)
+	_aim_toggle.toggled.connect(_on_aim_toggle)
+	my_top.add_child(_aim_toggle)
+	_refresh_aim_toggle()
 	var pause := UiKit.dark_button("II", 22)
 	pause.custom_minimum_size = Vector2(56, 44)
 	pause.pressed.connect(_on_pause_pressed)
@@ -1583,6 +1599,33 @@ func _build_hud() -> void:
 	my_box.add_child(_points_label)
 	var hint := UiKit.muted_label("Drag the striker sideways to slide • Pull back to aim • Release to shoot", 16)
 	my_box.add_child(hint)
+
+## Aim-line switch handler (user 2026-11-30): visibility ONLY.
+## It flips the saved choice and the board's effective guide mode,
+## and never touches aim_guide or Aim-Assist — the paid extended
+## guide stays gated by Save.aim_assist_active(), so the switch can
+## hide the extended line but never grant it for free.
+func _on_aim_toggle(pressed: bool) -> void:
+	Save.aim_line_on = pressed
+	Save.save()
+	if board_view != null:
+		board_view.aim_mode = Save.aim_guide_effective()
+	_refresh_aim_toggle()
+
+## Aim-line switch look: ON = gold pill reading "AIM ON", OFF = dark
+## grey pill reading "AIM OFF". Rebuilt from Save.aim_line_on so the
+## button always matches the saved state (including at build time).
+func _refresh_aim_toggle() -> void:
+	if _aim_toggle == null:
+		return
+	_aim_toggle.text = "AIM ON" if Save.aim_line_on else "AIM OFF"
+	var bg := Color(0.85, 0.65, 0.15) if Save.aim_line_on else Color(0.25, 0.22, 0.18)
+	var border := UiKit.GOLD if Save.aim_line_on else Color(0.40, 0.36, 0.30)
+	_aim_toggle.add_theme_stylebox_override("normal", UiKit.panel_style(bg, border, 22, 2))
+	_aim_toggle.add_theme_stylebox_override("hover", UiKit.panel_style(bg.lightened(0.10), border, 22, 2))
+	_aim_toggle.add_theme_stylebox_override("pressed", UiKit.panel_style(bg.darkened(0.15), border, 22, 2))
+	_aim_toggle.add_theme_color_override("font_color", UiKit.DARK_TEXT if Save.aim_line_on else Color(0.85, 0.82, 0.75))
+	_aim_toggle.add_theme_color_override("font_pressed_color", UiKit.DARK_TEXT if Save.aim_line_on else Color(0.85, 0.82, 0.75))
 
 func _on_pause_pressed() -> void:
 	if phase == "over":

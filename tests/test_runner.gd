@@ -70,6 +70,7 @@ func _initialize() -> void:
 	_test_coin_colours_literal()
 	_test_ad_ladder_multi_ad()
 	_test_perf_fixes()
+	_test_aim_toggle()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
 	# home.gd's first compile runs before the autoloads register, so the
@@ -1734,3 +1735,28 @@ func _test_perf_fixes() -> void:
 	var icon := Image.new()
 	_check("perf: icon.png loads as a real PNG", icon.load("res://icon.png") == OK and icon.get_width() == 512)
 	_check("perf: icon.png is binary, not base64 text", not _read_text_file("res://icon.png").begins_with("iVBORw0K"))
+
+# ------------------------------------------------------------------ aim toggle
+func _test_aim_toggle() -> void:
+	# Aim-line switch (2026-11-30, user request): the effective guide
+	# mode is the saved richness ("full" | "basic") while the line
+	# switch is ON, and "off" when the player switched it off. The
+	# switch never changes aim_guide or Aim-Assist — visibility only.
+	var SaveScript: GDScript = load("res://scripts/save_data.gd")
+	var s = SaveScript.new()
+	_check("aim toggle: helper exists", s.has_method("aim_guide_effective"))
+	if not s.has_method("aim_guide_effective"):
+		return
+	s.aim_guide = "full"
+	s.aim_line_on = true
+	_check("aim toggle: full + ON -> full", s.aim_guide_effective() == "full")
+	s.aim_line_on = false
+	_check("aim toggle: full + OFF -> off", s.aim_guide_effective() == "off")
+	s.aim_guide = "basic"
+	s.aim_line_on = true
+	_check("aim toggle: basic + ON -> basic", s.aim_guide_effective() == "basic")
+	s.aim_line_on = false
+	_check("aim toggle: basic + OFF -> off", s.aim_guide_effective() == "off")
+	s.aim_guide = "off"
+	s.aim_line_on = true
+	_check("aim toggle: off + ON stays off", s.aim_guide_effective() == "off")

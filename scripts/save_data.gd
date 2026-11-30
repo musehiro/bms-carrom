@@ -53,6 +53,10 @@ var owned_strikers: Array = ["classic"]
 var equipped_board: String = "classic"
 var equipped_striker: String = "classic"
 var aim_guide: String = "full" # full | basic | off
+var aim_line_on: bool = true # aim-line switch (2026-11-30): the player
+## can hide the aim guide line from the play screen. ON = the guide
+## shows as the player is entitled to it; OFF = no guide line at all.
+## Visibility only — it never changes aim_guide or Aim-Assist.
 var sound_on: bool = true
 var player_name: String = "Player"
 var daily_streak: int = 0
@@ -144,6 +148,7 @@ func load_save() -> void:
 	equipped_board = String(_cfg.get_value("shop", "equipped_board", "classic"))
 	equipped_striker = String(_cfg.get_value("shop", "equipped_striker", "classic"))
 	aim_guide = String(_cfg.get_value("settings", "aim_guide", "full"))
+	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))
 	sound_on = bool(_cfg.get_value("settings", "sound_on", true))
 	player_name = String(_cfg.get_value("settings", "player_name", "Player"))
 	daily_streak = int(_cfg.get_value("daily", "streak", 0))
@@ -195,6 +200,7 @@ func save() -> void:
 	_cfg.set_value("shop", "equipped_board", equipped_board)
 	_cfg.set_value("shop", "equipped_striker", equipped_striker)
 	_cfg.set_value("settings", "aim_guide", aim_guide)
+	_cfg.set_value("settings", "aim_line_on", aim_line_on)
 	_cfg.set_value("settings", "sound_on", sound_on)
 	_cfg.set_value("settings", "player_name", player_name)
 	_cfg.set_value("daily", "streak", daily_streak)
@@ -274,6 +280,14 @@ func add_xp(n: int) -> int:
 
 func aim_assist_active() -> bool:
 	return Time.get_unix_time_from_system() < aim_assist_until
+
+## Effective aim-guide mode for the board (2026-11-30): the saved
+## richness ("full" | "basic") while the aim-line switch is ON, and
+## "off" when the player switched the line off. The switch only
+## controls visibility — it never changes aim_guide or Aim-Assist,
+## so it can never grant the extended guide for free.
+func aim_guide_effective() -> String:
+	return aim_guide if aim_line_on else "off"
 
 func aim_assist_remaining_sec() -> int:
 	var left := aim_assist_until - int(Time.get_unix_time_from_system())
