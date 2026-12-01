@@ -140,6 +140,9 @@ func start_listening() -> void:
 	if Supabase.configured and Save.account_id != "":
 		Supabase.connect_realtime(Save.account_id)
 		refresh()
+		# Scale v7 (2026-12-01, Patch B): session-start cleanup trigger —
+		# fire-and-forget, 5-min throttle + best-effort handling in Net.
+		Net._maybe_cleanup_stale_matchmaking()
 
 func stop_listening() -> void:
 	_listening = false

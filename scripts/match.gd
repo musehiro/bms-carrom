@@ -101,6 +101,14 @@ var local_covered_queen := false
 var _my_coins_pocketed := 0
 var _my_queen_pending := false
 var _points_label: Label = null
+# Gold-check round 3 (F2/F1/F5): intro banner + point legend + mode-hint
+# swap + non-turn name dimming. Nodes are created in _build_hud.
+var _turn_banner: GoldCheckTurnBanner = null
+var _point_legend: GoldCheckPointLegend = null
+var _mode_hint_label: Label = null
+var _opp_name_label: Label = null
+var _my_name_label: Label = null
+var _hint_timer := 0.0 # seconds left showing the mode hint (5 s at match start)
 var result_shown := false
 var entry_paid := false
 
@@ -267,6 +275,29 @@ func _show_breaker_message(breaker: int) -> void:
 	else:
 		_show_message("Breaker plays WHITE" if breaker == 0 else "Opponent breaks — plays WHITE", 2.5)
 
+## Gold-check round 3 (F2): full-width "Your Turn" intro banner at match
+## start (measured arc: fade-in 0.3 s, hold 1.3 s, fade-out 0.5 s). Their
+## video shows it only for the turn holder; "Opponent's Turn" is our
+## symmetric extension (unobserved — the recorded player broke first).
+func _show_turn_banner(breaker: int) -> void:
+	if _turn_banner == null:
+		return
+	if breaker == local_seat:
+		_turn_banner.show_banner("Your Turn", "Clear your coins — cover the queen")
+	else:
+		_turn_banner.show_banner("Opponent's Turn", "Clear your coins — cover the queen")
+
+## Gold-check round 3 (F2): mode hint -> live points swap, 5 s after match
+## start (their tooltip -> own score, hard swap). Called by _update_hud
+## and once by the _hint_timer in _process when it expires.
+func _update_hint_swap() -> void:
+	if _mode_hint_label == null:
+		return
+	var show_hint := _hint_timer > 0.0
+	_mode_hint_label.visible = show_hint
+	if _points_label != null and mode == "online":
+		_points_label.visible = not show_hint
+
 ## Lock (deduct) the entry stake now that mode + stakes are known.
 ## Called from setup()/setup_4p() — NOT from _ready(): _ready runs at
 ## add_child, which main.gd calls BEFORE setup(), so in _ready the mode
@@ -322,8 +353,10 @@ func _ready() -> void:
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
+	_hint_timer = 5.0
 	_update_hud()
 	_show_breaker_message(breaker)
+	_show_turn_banner(breaker)
 	_connect_net_signals()
 	_ready_done = true
 	# F11: a fresh match starts with no missed breaks.
@@ -851,6 +884,10 @@ func _process(delta: float) -> void:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
 			_msg_pill.visible = false
+	if _hint_timer > 0.0:
+		_hint_timer -= delta
+		if _hint_timer <= 0.0:
+			_update_hint_swap()
 	# Power bar eases toward its target instead of snapping (smooth
 	# feel; the drag still sets the target directly, so aiming stays 1:1).
 	if _power_bar != null and _power_bar.visible:
@@ -1501,6 +1538,7 @@ func _build_hud() -> void:
 	opp_name.add_theme_font_size_override("font_size", 24)
 	opp_name.add_theme_color_override("font_color", UiKit.TEXT)
 	opp_top.add_child(opp_name)
+	_opp_name_label = opp_name
 	var opp_lv := Label.new()
 	opp_lv.text = "Lv 1"
 	opp_lv.name = "OppLevel"
@@ -1608,6 +1646,28 @@ func _build_hud() -> void:
 	_assist_chip.offset_left = -200
 	_assist_chip.offset_right = 200
 	root.add_child(_assist_chip)
+	# Gold-check round 3 (F1): point legend row in the free band between
+	# the timer bar and the board top (y 196-244, 2p only — the 4p HUD is
+	# taller and has no free band there). Online only; _update_hud hides
+	# it while the aim-assist chip occupies the same band.
+	if player_count == 2:
+		_point_legend = GoldCheckPointLegend.new()
+		_point_legend.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_point_legend.offset_top = 196
+		_point_legend.offset_bottom = 244
+		_point_legend.offset_left = -180
+		_point_legend.offset_right = 180
+		_point_legend.visible = false
+		root.add_child(_point_legend)
+	# Gold-check round 3 (F2): full-width "Your Turn" intro banner across
+	# the board middle (board centre y 590, height 150).
+	_turn_banner = GoldCheckTurnBanner.new()
+	_turn_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_turn_banner.offset_top = 515
+	_turn_banner.offset_bottom = 665
+	_turn_banner.offset_left = -360
+	_turn_banner.offset_right = 360
+	root.add_child(_turn_banner)
 	# Message banner (centre of board): dark pill with a gold border
 	# + the gold crown at the left (reference queen banner). The pill
 	# is the positioned node and the visibility toggle; the label
@@ -1707,10 +1767,12 @@ func _build_hud() -> void:
 	my_avatar.add_child(_my_avatar_label)
 	my_top.add_child(my_avatar)
 	var my_name := Label.new()
+	my_name.name = "MyName"
 	my_name.text = Save.player_name + " (YOU)"
 	my_name.add_theme_font_size_override("font_size", 24)
 	my_name.add_theme_color_override("font_color", UiKit.TEXT)
 	my_top.add_child(my_name)
+	_my_name_label = my_name
 	var my_lv := Label.new()
 	my_lv.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
 	my_lv.add_theme_font_size_override("font_size", 20)
@@ -1747,6 +1809,14 @@ func _build_hud() -> void:
 	_points_label.name = "PointsLine"
 	_points_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	my_box.add_child(_points_label)
+	# Gold-check round 3 (F2): mode hint shown under the own name for the
+	# first 5 s of the match, then swapped for the live points line (their
+	# cream tooltip -> own score, hard swap at 17.2 s).
+	_mode_hint_label = UiKit.muted_label("Clear your coins — cover the queen to win", 16)
+	_mode_hint_label.name = "ModeHint"
+	_mode_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mode_hint_label.visible = false
+	my_box.add_child(_mode_hint_label)
 	var hint := UiKit.muted_label("Drag the striker to slide • Hold it, then pull any way to aim • Release to shoot", 16)
 	my_box.add_child(hint)
 
@@ -1947,9 +2017,10 @@ func _update_hud() -> void:
 	if _points_label != null:
 		if mode == "online":
 			_points_label.text = MatchPoints.live_line(_my_coins_pocketed, local_covered_queen, _my_queen_pending)
-			_points_label.visible = true
+			_points_label.visible = _hint_timer <= 0.0
 		else:
 			_points_label.visible = false
+	_update_hint_swap()
 	var turn_seat: int = rules_state["turn"]
 	if player_count == 4:
 		var turn_name := String(players4[turn_seat].get("name", "Player")) if turn_seat < players4.size() else "Player"
@@ -1971,3 +2042,14 @@ func _update_hud() -> void:
 		_assist_chip.visible = true
 	else:
 		_assist_chip.visible = false
+	# Gold-check round 3 (F1): legend shows in 2p online matches only, and
+	# hides while the aim-assist chip occupies the same band.
+	if _point_legend != null:
+		_point_legend.visible = player_count == 2 and mode == "online" and not _assist_chip.visible
+	# Gold-check round 3 (F5): dim the NON-turn player's name, like their
+	# greyed name on the board (2p only — 4p has three opponent rows).
+	if player_count == 2:
+		if _opp_name_label != null:
+			_opp_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat != local_seat else Color(0.55, 0.55, 0.55))
+		if _my_name_label != null:
+			_my_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))

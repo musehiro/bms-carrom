@@ -74,6 +74,7 @@ func _initialize() -> void:
 	_test_aim_toggle()
 	_test_home_redesign()
 	_test_home_logo_board()
+	_test_scale_v7_patch_gated()
 	_test_striker_slider()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
@@ -1521,6 +1522,11 @@ func _test_google_signin_deep_link() -> void:
 ## profile claim) lives in the mock scene test.
 func _test_google_signin_native() -> void:
 	_run_suite("google signin native", "tests/google_signin_native_test.gd")
+
+## Scale v7 (2026-12-01, Patch A): pick_match_row staleness guard —
+## wired in by the merge worker after applying Patch A.
+func _test_scale_v7_patch_gated() -> void:
+	_run_suite("scale v7 patch gated", "tests/scale_v7_patch_gated_test.gd")
 
 func _write_text_file(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)

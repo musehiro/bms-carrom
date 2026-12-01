@@ -89,6 +89,16 @@ func tap() -> void:
 func coin_drop() -> void:
 	_play(_coin_sting(), -5.0, 1.0)
 
+## Gold-check round 3 (D4): the coin-drop AUDIO ARC — opening sting when
+## the VS search starts, and a 2.4 s burst->rain arc (loudest at the pile
+## landing) played at burst start. Replaces coin_drop() at pile time (see
+## vs_pairing P3-a); coin_drop() stays for back-compat.
+func coin_arc() -> void:
+	_play(GoldCheckCoinArc.burst_rain_arc(), -5.0, 1.0)
+
+func vs_opening_sting() -> void:
+	_play(GoldCheckCoinArc.opening_sting(), -8.0, 1.0)
+
 func _coin_sting() -> AudioStreamWAV:
 	var sample_rate := 22050
 	var duration := 0.55

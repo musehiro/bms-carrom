@@ -41,7 +41,9 @@ signal back_pressed
 
 enum State { SEARCHING, FOUND, BURST, RAIN, PILE }
 
-const SEARCH_CYCLE_S := 1.2 # placeholder cycles ~every 1.2 s
+const SLOT_SCROLL_S := 0.7 # one slot face scrolls past every ~0.7 s (measured, round 3)
+const SPARKLE_PERIOD_S := 2.1 # VS sparkle flash every ~2.1 s (measured, round 3)
+const SPARKLE_FLASH_S := 0.3 # flash length within the period
 const FOUND_HOLD_S := 0.3 # both cards hold still after the reveal
 const BURST_S := 1.4 # Phase A: coins erupt from both cards
 const RAIN_S := 1.0 # Phase B: coins rain into the pile
@@ -64,7 +66,7 @@ var my_level := 1
 var my_seat := 0
 var table_name := TABLE_NAMES[1]
 
-var _cycle_t := 0.0
+var _slot_phase := 0.0 # 0..1 scroll phase of the opponent slot (round 3)
 var _built := false
 var _left_cards: Array = [] # AvatarView, seat-ordered (my team)
 var _right_cards: Array = [] # AvatarView, seat-ordered (their team)
@@ -87,6 +89,7 @@ class AvatarView:
 	var seat := -1
 	var is_placeholder := true
 	var placeholder_idx := 0
+	var slot_phase := 0.0 # 0..1 continuous scroll phase, set per frame (round 3)
 	var _initial: Label = null
 
 	func _init() -> void:
@@ -145,11 +148,13 @@ class AvatarView:
 		frame.set_corner_radius_all(18)
 		draw_style_box(frame, r)
 		if is_placeholder:
-			# Grey silhouette, tint cycling with the slot-machine
-			# scroll so the slot visibly changes ~every 1.2 s.
+			# Grey silhouette, sliding down continuously with the
+			# slot-machine scroll (slot_phase 0..1 per face, ~0.7 s)
+			# and snapping back as the next face arrives; tint cycles
+			# with the face index. (Round 3: the slot never sits still.)
 			var tint := 0.42 + 0.10 * float(placeholder_idx % 3)
 			var grey := Color(tint, tint, tint + 0.04)
-			var c := size * 0.5
+			var c := size * 0.5 + Vector2(0, (slot_phase - 0.5) * size.y * 0.45)
 			draw_circle(c + Vector2(0, -size.y * 0.10), size.x * 0.17, grey)
 			# Shoulders: a wide arc under the head.
 			draw_arc(c + Vector2(0, size.y * 0.42), size.x * 0.30,
@@ -382,9 +387,13 @@ func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_tab
 		_opp_team_seats = [1, 3]
 	state = State.SEARCHING
 	state_t = 0.0
-	_cycle_t = 0.0
+	_slot_phase = 0.0
 	placeholder_index = 0
 	pot_total = 0
+	# Gold-check round 3 (D4): opening sting when the search starts.
+	var sfx0 := get_node_or_null("/root/Sfx")
+	if sfx0 != null and sfx0.has_method("vs_opening_sting"):
+		sfx0.vs_opening_sting()
 	if _built:
 		_refresh_cards()
 		_layout()
@@ -512,14 +521,23 @@ func _process(delta: float) -> void:
 	state_t += delta
 	match state:
 		State.SEARCHING:
-			# Slot-machine cycle + twinkling VS sparkles.
-			_cycle_t += delta
-			if _cycle_t >= SEARCH_CYCLE_S:
-				_cycle_t = 0.0
+			# Slot-machine scroll (round 3): the opponent slot scrolls
+			# CONTINUOUSLY — a face passes every ~0.7 s (measured) —
+			# not a discrete swap every 1.2 s. The VS sparkle is a sharp
+			# flash every ~2.1 s, not a 1.57 s sine pulse.
+			_slot_phase += delta / SLOT_SCROLL_S
+			if _slot_phase >= 1.0:
+				_slot_phase -= 1.0
 				placeholder_index += 1
 				_refresh_cards()
+			for card in _left_cards + _right_cards:
+				var av: AvatarView = card["view"]
+				if av.is_placeholder:
+					av.slot_phase = _slot_phase
+					av.queue_redraw()
 			if _sparkle_label != null:
-				_sparkle_label.modulate.a = 0.55 + 0.45 * sin(state_t * 4.0)
+				var ph := fmod(state_t, SPARKLE_PERIOD_S)
+				_sparkle_label.modulate.a = 1.0 if ph < SPARKLE_FLASH_S else 0.25
 		State.FOUND:
 			if state_t >= FOUND_HOLD_S:
 				_start_burst()
@@ -548,6 +566,11 @@ func _avatar_centre(av: AvatarView) -> Vector2:
 func _start_burst() -> void:
 	state = State.BURST
 	state_t = 0.0
+	# Gold-check round 3 (D4): the 2.4 s burst->rain audio arc starts here
+	# (loudest at the landing); it replaces the pile-time sting.
+	var sfx := get_node_or_null("/root/Sfx")
+	if sfx != null and sfx.has_method("coin_arc"):
+		sfx.coin_arc()
 	if _coin_layer == null:
 		return
 	_coin_layer.coins.clear()
@@ -633,10 +656,8 @@ func _form_pile() -> void:
 	if _pot_label != null:
 		_pot_label.modulate.a = 1.0
 	_coin_layer.queue_redraw()
-	# Coin-drop sting: our own synthesised sound (no copied audio).
-	var sfx := get_node_or_null("/root/Sfx")
-	if sfx != null and sfx.has_method("coin_drop"):
-		sfx.coin_drop()
+	# (Gold-check round 3: no sting here any more — the burst->rain arc
+	# started in _start_burst covers burst, rain and landing.)
 
 ## Screenshot helper: jump straight to a named state with canned
 ## content (shot mode only — never used by the game itself).

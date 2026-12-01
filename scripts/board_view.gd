@@ -373,6 +373,14 @@ func _draw_static() -> void:
 	draw_arc(c, 70.0, 0, TAU, 64, accent, 3.0, true)
 	draw_arc(c, 62.0, 0, TAU, 64, Color(accent, 0.45), 14.0, true)
 	draw_arc(c, 54.0, 0, TAU, 64, accent, 3.0, true)
+	# Centre sunburst (Carrom Gold look-study round 2/3): 12 pale
+	# triangles radiating inside the centre circle, our own wood-tone
+	# shading at low alpha — no asset, no second colour. Drawn before
+	# the red centre spot so the spot covers the triangle tips.
+	for ti in range(12):
+		var a0 := float(ti) * TAU / 12.0
+		var a1 := a0 + TAU / 24.0
+		draw_colored_polygon(PackedVector2Array([c, c + Vector2(cos(a0), sin(a0)) * 52.0, c + Vector2(cos(a1), sin(a1)) * 52.0]), Color(1.0, 0.95, 0.80, 0.10))
 	draw_circle(c, 13.0, accent, true, -1.0, true)
 	draw_arc(c, 13.0, 0, TAU, 32, Color(0.95, 0.93, 0.88, 0.9), 2.0, true)
 	if board_id == "signature":

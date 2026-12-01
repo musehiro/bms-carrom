@@ -17,6 +17,9 @@ extends Node
 
 ## Statuses a matches row may be joined in (waiting -> ready -> playing).
 const JOINABLE_STATUSES := ["waiting", "ready", "playing"]
+## Scale v7 (2026-12-01, Patch A): rows older than this are stale and
+## must never be picked — a waiting row from 10+ min ago is a ghost.
+const STALE_MATCH_SECONDS := 600
 
 var match_id := ""
 var group_id := "" # the invites group_id for invite matches; "" for random
@@ -102,6 +105,8 @@ static func pick_match_row(rows: Array, my_id: String, group_id: String = "", mo
 	var valid: Array = []
 	for r in rows:
 		if r is Dictionary and bool(validate_match_row(r, my_id).get("ok", false)):
+			if SupabaseClient.iso_age_seconds(str(r.get("created_at", ""))) > STALE_MATCH_SECONDS:
+				continue
 			valid.append(r)
 	if valid.is_empty():
 		return {}
