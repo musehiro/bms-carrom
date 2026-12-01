@@ -21,7 +21,14 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
              ±2 / ±4 window, stake validated against profiles.coins;
              the whole read+insert holds the state lock, mirroring the
              SQL FOR UPDATE + FOR UPDATE SKIP LOCKED in
-             supabase/migrations/2026-11-28-find-match-lock.sql)
+             supabase/migrations/2026-11-28-find-match-lock.sql, as
+             corrected by ...-find-match-composite-fix.sql; v7
+             (2026-12-01): the level window is a BETWEEN range and
+             opponents older than 10 min are never paired, mirroring
+             supabase/migrations/2026-12-01-find-match-level-range.sql.
+             The mock has no auth: the caller is the oldest queue row,
+             unless the body carries p_caller_id (MOCK-ONLY seam, never
+             sent by the client) naming a queued row — that row is `me`.)
            POST /rest/v1/rpc/create_match_from_invites {p_group_id}
              (idempotent under concurrency — the whole check+insert
              holds the state lock, mirroring the live advisory lock +
@@ -30,12 +37,17 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
              (waiting/ready/playing), mirroring
              supabase/migrations/2026-11-28-invite-match-status-filter.sql)
            POST /rest/v1/rpc/cleanup_stale_matchmaking {} (no args;
-             deletes queue rows older than 10 min, expires 'waiting'
-             matches older than 10 min and 'pending' invites older
-             than 24 h; returns {ok, expired_matches,
-             deleted_queue_rows, expired_invites} — mirror of
-             supabase/migrations/2026-11-28-matchmaking-cleanup.sql)
-           GET/POST/DELETE /rest/v1/presence (upsert by id)
+             v2 mirror of supabase/migrations/2026-12-01-cleanup-v2.sql:
+             v1 (queue rows > 10 min deleted, 'waiting' matches > 10 min
+             expired, 'pending' invites > 24 h expired) PLUS presence
+             rows > 10 min deleted, 'playing' matches > 2 h expired,
+             'finished'/'expired' matches > 90 days deleted; returns
+             {ok, expired_matches, expired_playing_matches,
+             deleted_queue_rows, expired_invites, deleted_presence_rows,
+             deleted_old_matches})
+           GET/POST/DELETE /rest/v1/presence (upsert by id; GET honours
+             the client's bounded-list query: updated_at=gt.<iso>,
+             level=gte./lte., limit=N — mirror of PostgREST)
            Fake Broadcast: a "broadcast" event on a realtime:carrom-match-*
              topic is stored + re-emitted to every WS client as a
              broadcast signal; GET /broadcast/<channel> lists stored
@@ -49,9 +61,10 @@ Health: GET /health -> {"ok": true}
 Test seams: POST /__test__/otp_redirect_fail {"enabled": bool} — reject
 OTP requests that carry redirect_to (fresh-project behaviour).
 POST /__test__/set_created_at {"table": "matches" | "matchmaking_queue"
-| "invites", "id": <row id>, "created_at": <ISO timestamp>} — backdate
-one row so the cleanup RPC can be exercised without waiting 10 min /
-24 h (scale round, 2026-11-28).
+| "invites" | "presence", "id": <row id>, "created_at": <ISO timestamp>}
+— backdate one row so the cleanup RPC can be exercised without waiting
+10 min / 24 h (scale round, 2026-11-28). For "presence" the timestamp
+is written to updated_at (presence has no created_at) — v7, 2026-12-01.
 """
 
 import argparse
@@ -189,25 +202,47 @@ def _parse_ts(value):
         return None
 
 
-def find_match_impl(mode, widen):
+def _fresh_queue_row(row, now):
+    """True when a queue row may be paired (v7, 2026-12-01 — mirror of
+    `q.created_at > now() - interval '10 minutes'` in
+    2026-12-01-find-match-level-range.sql). A row with an unparseable
+    timestamp is never treated as stale (same rule as the cleanup)."""
+    ts = _parse_ts(row.get("created_at"))
+    return ts is None or now - ts <= timedelta(minutes=10)
+
+
+def find_match_impl(mode, widen, caller_id=None):
     """Mirror of the FIXED find_match
-    (supabase/migrations/2026-11-28-find-match-lock.sql): the whole
-    read+insert runs under one lock, mirroring the SQL FOR UPDATE on
-    the caller's row + FOR UPDATE SKIP LOCKED on the opponents — two
-    concurrent calls can never pair the same players. The mock has no
-    auth, so the caller is identified by the most recent queue row
-    when only one caller exists; the tests call it per-player via the
-    queue rows directly). Returns the RPC dict."""
+    (supabase/migrations/2026-11-28-find-match-lock.sql as corrected
+    by ...-find-match-composite-fix.sql, plus the v7 changes in
+    supabase/migrations/2026-12-01-find-match-level-range.sql): the
+    whole read+insert runs under one lock, mirroring the SQL FOR UPDATE
+    on the caller's row + FOR UPDATE SKIP LOCKED on the opponents — two
+    concurrent calls can never pair the same players. The level window
+    is written as a BETWEEN range (identical to abs() for integer
+    levels) and opponents older than 10 minutes are never paired
+    (ghost rows — the caller's own row is never age-filtered). The
+    mock has no auth, so the caller is the oldest queue row unless
+    caller_id names a queued row (MOCK-ONLY seam p_caller_id, never
+    sent by the client); the tests call it per-player via the queue
+    rows directly. Returns the RPC dict."""
     with STATE.lock:
         rows = sorted(STATE.queue.values(), key=lambda r: r["created_at"])
         if not rows:
             return {"matched": False, "error": "You are not in the queue."}
-        me = rows[0]
+        if caller_id and caller_id in STATE.queue:
+            me = STATE.queue[caller_id]
+        else:
+            me = rows[0]
         window = 4 if widen else 2
         need = 3 if mode == "4p" else 1
-        others = [r for r in rows[1:]
-                  if r["mode"] == mode and r["table"] == me["table"]
-                  and abs(r["level"] - me["level"]) <= window]
+        now = datetime.now(timezone.utc)
+        others = [r for r in rows
+                  if r["id"] != me["id"]
+                  and r["mode"] == mode and r["table"] == me["table"]
+                  and me["level"] - window <= r["level"] <= me["level"] + window
+                  and _fresh_queue_row(r, now)]
+        others.sort(key=lambda r: r["created_at"])
         if len(others) < need:
             return {"matched": False}
         group = [me] + others[:need]
@@ -231,10 +266,13 @@ def find_match_impl(mode, widen):
 
 
 def cleanup_stale_matchmaking_impl():
-    """Mirror of supabase/migrations/2026-11-28-matchmaking-cleanup.sql:
+    """Mirror of supabase/migrations/2026-12-01-cleanup-v2.sql (v2):
     delete queue rows older than 10 min; expire 'waiting' matches
     older than 10 min (never delete match rows — history); expire
-    'pending' invites older than 24 h. Returns the RPC dict."""
+    'pending' invites older than 24 h; PLUS v2: delete presence rows
+    older than 10 min (updated_at), expire 'playing' matches older
+    than 2 h, delete 'finished'/'expired' matches older than 90 days.
+    Returns the RPC dict."""
     now = datetime.now(timezone.utc)
     with STATE.lock:
         stale_queue = [pid for pid, r in STATE.queue.items()
@@ -256,9 +294,38 @@ def cleanup_stale_matchmaking_impl():
                     and now - ts > timedelta(hours=24)):
                 inv["status"] = "expired"
                 expired_invites += 1
+        # v2: dead presence rows (crashed clients never delete theirs).
+        stale_presence = [pid for pid, r in STATE.presence.items()
+                          if (ts := _parse_ts(r.get("updated_at"))) is not None
+                          and now - ts > timedelta(minutes=10)]
+        for pid in stale_presence:
+            STATE.presence.pop(pid, None)
+        # v2: wedged 'playing' matches (nothing sets 'playing' today).
+        expired_playing = 0
+        for m in STATE.matches:
+            ts = _parse_ts(m.get("created_at"))
+            if (m.get("status") == "playing" and ts is not None
+                    and now - ts > timedelta(hours=2)):
+                m["status"] = "expired"
+                expired_playing += 1
+        # v2: history retention — terminal matches older than 90 days.
+        deleted_old = 0
+        kept = []
+        for m in STATE.matches:
+            ts = _parse_ts(m.get("created_at"))
+            if (m.get("status") in ("finished", "expired")
+                    and ts is not None
+                    and now - ts > timedelta(days=90)):
+                deleted_old += 1
+            else:
+                kept.append(m)
+        STATE.matches[:] = kept
     return {"ok": True, "expired_matches": expired_matches,
+            "expired_playing_matches": expired_playing,
             "deleted_queue_rows": len(stale_queue),
-            "expired_invites": expired_invites}
+            "expired_invites": expired_invites,
+            "deleted_presence_rows": len(stale_presence),
+            "deleted_old_matches": deleted_old}
 
 
 def create_match_from_invites_impl(group_id):
@@ -431,8 +498,38 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, rows)
             return
         if path == "/rest/v1/presence":
+            # v7 (2026-12-01): honour the bounded-list query the client
+            # sends (mirror of PostgREST): updated_at=gt.<iso>,
+            # level=gte./lte., limit=N. No params -> all rows, newest
+            # first (old behaviour, kept for callers without a query).
+            query = parse_qs(parsed.query)
             rows = sorted(STATE.presence.values(),
                           key=lambda r: r.get("updated_at", ""), reverse=True)
+            since = query.get("updated_at", [""])[0]
+            if since.startswith("gt."):
+                cutoff = _parse_ts(since[3:])
+                if cutoff is not None:
+                    rows = [r for r in rows
+                            if (ts := _parse_ts(r.get("updated_at"))) is not None
+                            and ts > cutoff]
+            lo_vals = query.get("level", [])
+            # level carries gte. and lte. as two values of one key.
+            for val in lo_vals:
+                if val.startswith("gte."):
+                    try:
+                        bound = int(val[4:])
+                    except ValueError:
+                        continue
+                    rows = [r for r in rows if int(r.get("level", 0)) >= bound]
+                elif val.startswith("lte."):
+                    try:
+                        bound = int(val[4:])
+                    except ValueError:
+                        continue
+                    rows = [r for r in rows if int(r.get("level", 0)) <= bound]
+            limit = query.get("limit", [""])[0]
+            if limit.isdigit():
+                rows = rows[:int(limit)]
             self._json(200, rows)
             return
         if path.startswith("/broadcast/"):
@@ -505,6 +602,11 @@ class Handler(BaseHTTPRequestHandler):
                         if row["id"] == row_id:
                             row["created_at"] = ts
                             updated = True
+                elif table == "presence":
+                    # v7: presence has updated_at, not created_at.
+                    if row_id in STATE.presence:
+                        STATE.presence[row_id]["updated_at"] = ts
+                        updated = True
             if not updated:
                 self._json(404, {"msg": "row not found"})
                 return
@@ -601,12 +703,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(201, [row])
             return
         if path == "/rest/v1/rpc/find_match":
-            # The mock has no auth: the caller is the oldest queue row
-            # (tests queue one player, then the other, then call).
+            # The mock has no auth: the caller is the oldest queue row,
+            # unless the body carries p_caller_id (MOCK-ONLY seam —
+            # the real client never sends it; the SQL uses auth.uid()).
+            # Tests queue one player, then the other, then call.
             with STATE.lock:
                 STATE.rpc_counts["find_match"] = STATE.rpc_counts.get("find_match", 0) + 1
+            caller = body.get("p_caller_id") or None
             self._json(200, find_match_impl(str(body.get("p_mode", "2p")),
-                                            bool(body.get("p_widen", False))))
+                                            bool(body.get("p_widen", False)),
+                                            str(caller) if caller else None))
             return
         if path == "/rest/v1/rpc/create_match_from_invites":
             with STATE.lock:
@@ -614,8 +720,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, create_match_from_invites_impl(str(body.get("p_group_id", ""))))
             return
         if path == "/rest/v1/rpc/cleanup_stale_matchmaking":
-            # No args; returns {ok, expired_matches, deleted_queue_rows,
-            # expired_invites} (mirror of 2026-11-28-matchmaking-cleanup.sql).
+            # No args; returns the v2 dict (mirror of
+            # 2026-12-01-cleanup-v2.sql).
             with STATE.lock:
                 STATE.rpc_counts["cleanup_stale_matchmaking"] = STATE.rpc_counts.get("cleanup_stale_matchmaking", 0) + 1
             self._json(200, cleanup_stale_matchmaking_impl())

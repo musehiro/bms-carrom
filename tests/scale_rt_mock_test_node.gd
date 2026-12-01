@@ -173,20 +173,25 @@ func _test_realtime_first_invites() -> void:
 
 # ------------------------------------------ (b) bounded presence list
 func _test_bounded_presence() -> void:
-	# Seed 60 presence rows (levels 1..20, all fresh — the mock stamps
-	# updated_at=now on POST). The mock ignores the query's limit=50 /
-	# level band, so what is proved here is the CLIENT clamp: the list
-	# the lobby sees is at most 50 rows even when the server hands back
-	# more. The server-side query shape is proved by the pure test.
+	# Seed 60 presence rows, ALL level 1 (inside the level-1 viewer's
+	# +-4 band — the test Save sits at level 1, xp 0), all fresh —
+	# the mock stamps updated_at=now on POST. v7 (2026-12-01): the
+	# mock now honours the bounded-list query (freshness + level band
+	# + limit=50), so what is proved here is the SERVER-SIDE bound,
+	# not just the client clamp: the list the lobby sees is at most
+	# 50 rows because the server returns at most 50. The query shape
+	# is still proved by the pure test; the level band is proved by
+	# the mock SQL-verify driver (tests/scale_sql_verify.py scenario
+	# (g)).
 	for i in range(60):
 		var row := {"id": "seed-%02d" % i, "display_name": "Seed %d" % i,
-			"level": 1 + (i % 20), "status": "online"}
+			"level": 1, "status": "online"}
 		var r: Dictionary = await Supabase._http(HTTPClient.METHOD_POST, "/rest/v1/presence?on_conflict=id",
 			row, true, PackedStringArray(["Prefer: return=representation,resolution=merge-duplicates"]))
 		if not bool(r.get("ok", false)):
 			_fail("mock-rt: could not seed presence row %d (%s)" % [i, String(r.get("error", "?"))])
 			return
-	var lp := await Supabase.list_presence(10)
+	var lp := await Supabase.list_presence(1)
 	_check("mock-rt: presence list call succeeds", bool(lp.get("ok", false)))
 	_check("mock-rt: presence list is bounded to 50 rows (60 seeded)",
 		(lp.get("data", []) as Array).size() == 50, "got %d" % (lp.get("data", []) as Array).size())
@@ -213,6 +218,11 @@ func _test_cleanup_rpc() -> void:
 	var cdata: Dictionary = c.get("data", {}) if c.get("data") is Dictionary else {}
 	_check("mock-rt: cleanup RPC returns the specified shape {ok, expired_matches, deleted_queue_rows, expired_invites}",
 		bool(cdata.get("ok", false)) and cdata.has("expired_matches") and cdata.has("deleted_queue_rows") and cdata.has("expired_invites"),
+		JSON.stringify(cdata))
+	# v7 (2026-12-01): cleanup v2 adds three keys (presence, wedged
+	# 'playing' matches, history retention) — the shape the SQL ships.
+	_check("mock-rt: cleanup RPC returns the v2 keys",
+		cdata.has("expired_playing_matches") and cdata.has("deleted_presence_rows") and cdata.has("deleted_old_matches"),
 		JSON.stringify(cdata))
 	# Throttle: the first search-start call reaches the server…
 	Net._cleanup_last_call_unix = 0

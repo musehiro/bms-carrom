@@ -17,6 +17,21 @@ mock when done.
       match after the old one expired (and stays idempotent).
   (+) invite burst: 20 groups x 4 concurrent calls -> exactly 1
       match per group, all calls returning the same match id.
+  (e) v7 ghost queue row (2026-12-01): a queue row older than 10 min
+      is NEVER paired (mirror of
+      2026-12-01-find-match-level-range.sql) — the caller pairs with
+      the next-oldest FRESH opponent, and the ghost row stays queued
+      (deleting it is the cleanup's job). Uses the mock-only
+      p_caller_id seam to name the caller (the mock has no auth; the
+      real SQL uses auth.uid()).
+  (f) v7 cleanup v2 (2026-12-01): stale presence rows are deleted, a
+      'playing' match older than 2 h expires, 'finished'/'expired'
+      matches older than 90 days are deleted — with the v1 counts
+      still exact.
+  (g) v7 bounded presence list (2026-12-01): the mock now honours the
+      client's bounded-list query (updated_at freshness, level band,
+      limit) — the server-side bound the Nov 28 round could only prove
+      by the pure test, because the mock ignored the query.
 
 Stale rows are produced with client-supplied created_at (the mock's
 POST setdefault honours it) and the /__test__/set_created_at seam
@@ -327,6 +342,169 @@ def scenario_invite_after_expiry():
     }
 
 
+def fetch_presence(query=""):
+    path = "/rest/v1/presence" + ("?%s" % query if query else "")
+    _, data = Conn().call("GET", path)
+    return data or []
+
+
+def seed_presence(pid, level=5, updated_at=None):
+    conn = Conn()
+    conn.call("POST", "/rest/v1/presence",
+              {"id": pid, "display_name": "P-%s" % pid[:8],
+               "level": level, "status": "online"})
+    if updated_at:
+        conn.call("POST", "/__test__/set_created_at",
+                  {"table": "presence", "id": pid, "created_at": updated_at})
+
+
+def make_match_with_status(status, **age):
+    """One invite-group match, PATCHed to `status` and backdated by
+    `age` (e.g. hours=3, days=100). Returns the match id."""
+    conn = Conn()
+    gid, _ = make_group()
+    _, d = conn.call("POST", "/rest/v1/rpc/create_match_from_invites",
+                     {"p_group_id": gid})
+    mid = d["match_id"]
+    conn.call("PATCH", "/rest/v1/matches?id=eq.%s" % mid, {"status": status})
+    conn.call("POST", "/__test__/set_created_at",
+              {"table": "matches", "id": mid, "created_at": iso_ago(**age)})
+    return mid
+
+
+# ------------------------------------------------------------------ (e)
+
+def scenario_ghost_queue_row():
+    print("== (e) v7 ghost queue row: never paired ==", flush=True)
+    conn = Conn()
+    # Table 2 isolates this trio from the table-0 rows scenario (b)
+    # left behind (its 2 fresh rows would otherwise be opponents).
+    ghost = str(uuid.uuid4())
+    a = str(uuid.uuid4())
+    b = str(uuid.uuid4())
+    # Seed the trio directly on table 2 (seed_player hardcodes table
+    # 0, and (b) left fresh table-0 rows behind that would otherwise
+    # be opponents here).
+    for pid, created in ((ghost, iso_ago(minutes=11)), (a, None), (b, None)):
+        row = {"id": pid, "user_id": pid, "display_name": "V-%s" % pid[:8],
+               "level": 5, "table": 2, "stake": 100, "mode": "2p"}
+        if created:
+            row["created_at"] = created
+        conn.call("POST", "/rest/v1/matchmaking_queue", row)
+        conn.call("POST", "/rest/v1/profiles",
+                  {"id": pid, "display_name": "V-%s" % pid[:8],
+                   "coins": 100000, "xp": 2000})
+    st, data = conn.call("POST", "/rest/v1/rpc/find_match",
+                         {"p_mode": "2p", "p_widen": False, "p_caller_id": a})
+    matched_ids = {p.get("id") for p in (data or {}).get("players", [])}
+    queue_ids = {r["id"] for r in fetch_queue()}
+    # The ghost as caller: its own row is `me` (never age-filtered)
+    # but no fresh opponent remains on table 2 — matched:false.
+    _, data_ghost = conn.call("POST", "/rest/v1/rpc/find_match",
+                              {"p_mode": "2p", "p_widen": False,
+                               "p_caller_id": ghost})
+    return {
+        "find_match_http_status": st,
+        "caller_a_matched": bool((data or {}).get("matched")),
+        "matched_player_ids": sorted(matched_ids),
+        "expected_player_ids": sorted([a, b]),
+        "ghost_paired": ghost in matched_ids,
+        "ghost_still_queued": ghost in queue_ids,
+        "ghost_as_caller_matched": bool((data_ghost or {}).get("matched")),
+    }
+
+
+# ------------------------------------------------------------------ (f)
+
+def scenario_cleanup_v2():
+    print("== (f) v7 cleanup v2: presence + playing + retention ==", flush=True)
+    conn = Conn()
+    # Presence: 2 stale (11 min), 1 fresh.
+    stale_p = [str(uuid.uuid4()) for _ in range(2)]
+    fresh_p = str(uuid.uuid4())
+    for pid in stale_p:
+        seed_presence(pid, updated_at=iso_ago(minutes=11))
+    seed_presence(fresh_p)
+    # Matches: playing 3 h old (expires), finished 100 d old
+    # (deleted), expired 100 d old (deleted), finished 10 d old (kept).
+    m_playing_old = make_match_with_status("playing", hours=3)
+    m_finished_old = make_match_with_status("finished", days=100)
+    m_expired_old = make_match_with_status("expired", days=100)
+    m_finished_recent = make_match_with_status("finished", days=10)
+    st, res = conn.call("POST", "/rest/v1/rpc/cleanup_stale_matchmaking", {})
+    by_id = {m["id"]: m for m in fetch_matches()}
+    presence_ids = {r["id"] for r in fetch_presence()}
+    _, res2 = conn.call("POST", "/rest/v1/rpc/cleanup_stale_matchmaking", {})
+    return {
+        "cleanup_http_status": st,
+        "cleanup_result": res,
+        "cleanup_second_call": res2,
+        # Expected exact counts. The shared mock still holds the
+        # earlier scenarios' rows, all fresh: (a)/(+)/ (b)/(c)/(e)
+        # left only fresh 'waiting' matches, fresh queue rows and
+        # fresh invites — so expired_matches / expired_invites are 0,
+        # and the only stale queue row is (e)'s ghost.
+        "expected_result": {"ok": True, "expired_matches": 0,
+                            "expired_playing_matches": 1,
+                            "deleted_queue_rows": 1, "expired_invites": 0,
+                            "deleted_presence_rows": 2,
+                            "deleted_old_matches": 2},
+        "stale_presence_rows_deleted": all(pid not in presence_ids for pid in stale_p),
+        "fresh_presence_row_kept": fresh_p in presence_ids,
+        "old_playing_match_expired": by_id.get(m_playing_old, {}).get("status") == "expired",
+        "old_finished_match_deleted": m_finished_old not in by_id,
+        "old_expired_match_deleted": m_expired_old not in by_id,
+        "recent_finished_match_kept": by_id.get(m_finished_recent, {}).get("status") == "finished",
+    }
+
+
+# ------------------------------------------------------------------ (g)
+
+def presence_query(viewer_level):
+    """The exact bounded-list query SupabaseClient.presence_list_path
+    builds (GDScript): freshness cutoff now-90s, limit 50, level band
+    viewer +-4. Returns the URL-encoded query string."""
+    import urllib.parse
+    since = (datetime.now(timezone.utc) - timedelta(seconds=90)).isoformat()
+    q = ("select=id,display_name,level,status,updated_at"
+         "&updated_at=gt.%s&order=updated_at.desc&limit=50"
+         % urllib.parse.quote(since, safe=""))
+    if viewer_level > 0:
+        q += "&level=gte.%d&level=lte.%d" % (max(1, viewer_level - 4), viewer_level + 4)
+    return q
+
+
+def scenario_bounded_presence():
+    print("== (g) v7 bounded presence list (server-side) ==", flush=True)
+    conn = Conn()
+    # 60 fresh rows, all level 10. (f)'s one leftover fresh row is
+    # level 5 — outside the level-10 viewer's band, so it never
+    # affects these counts.
+    seeded = [str(uuid.uuid4()) for _ in range(60)]
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        list(pool.map(lambda pid: seed_presence(pid, level=10), seeded))
+    rows_band = fetch_presence(presence_query(10))
+    rows_other_band = fetch_presence(presence_query(20))
+    # Backdate 15 of the level-10 rows past the 90 s freshness cutoff
+    # (60 - 15 = 45 fresh rows left, under the limit of 50, so the
+    # count proves the freshness filter rather than the limit).
+    for pid in seeded[:15]:
+        conn.call("POST", "/__test__/set_created_at",
+                  {"table": "presence", "id": pid, "created_at": iso_ago(seconds=100)})
+    rows_after_stale = fetch_presence(presence_query(10))
+    return {
+        "seeded_rows": len(seeded),
+        "viewer_10_rows": len(rows_band),
+        "viewer_10_all_level_10": all(r.get("level") == 10 for r in rows_band),
+        "viewer_20_rows": len(rows_other_band),
+        "viewer_10_after_backdate": len(rows_after_stale),
+        "viewer_10_all_fresh": all(
+            (datetime.now(timezone.utc) - datetime.fromisoformat(
+                str(r.get("updated_at", "")).replace("Z", "+00:00"))).total_seconds() < 90
+            for r in rows_after_stale),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--players", type=int, default=600)
@@ -352,9 +530,12 @@ def main():
         results["cleanup"] = scenario_cleanup()
         r = results["cleanup"]
         check("(b) cleanup HTTP 200 + ok", r["cleanup_http_status"] == 200 and (r["cleanup_result"] or {}).get("ok") is True, r["cleanup_result"])
-        check("(b) counts exact {expired_matches 1, deleted_queue 3, expired_invites 2}",
+        check("(b) counts exact {expired_matches 1, deleted_queue 3, expired_invites 2} + v2 zeros",
               (r["cleanup_result"] or {}) == {"ok": True, "expired_matches": 1,
-                                              "deleted_queue_rows": 3, "expired_invites": 2},
+                                              "expired_playing_matches": 0,
+                                              "deleted_queue_rows": 3, "expired_invites": 2,
+                                              "deleted_presence_rows": 0,
+                                              "deleted_old_matches": 0},
               r["cleanup_result"])
         check("(b) stale queue rows deleted", r["stale_queue_rows_deleted"])
         check("(b) fresh queue rows kept", r["fresh_queue_rows_kept"])
@@ -367,7 +548,10 @@ def main():
         check("(b) expired match row NOT deleted", r["stale_match_row_still_exists"])
         check("(b) second cleanup call all zeros",
               r["cleanup_second_call"] == {"ok": True, "expired_matches": 0,
-                                           "deleted_queue_rows": 0, "expired_invites": 0},
+                                           "expired_playing_matches": 0,
+                                           "deleted_queue_rows": 0, "expired_invites": 0,
+                                           "deleted_presence_rows": 0,
+                                           "deleted_old_matches": 0},
               r["cleanup_second_call"])
 
         results["invite_after_expiry"] = scenario_invite_after_expiry()
@@ -379,6 +563,40 @@ def main():
         check("(c) group has exactly 2 rows (expired + fresh)", r["rows_for_group"] == 2, r["rows_for_group"])
         check("(c) old match stays expired", r["old_match_status"] == "expired", r["old_match_status"])
         check("(c) new match waiting", r["new_match_status"] == "waiting", r["new_match_status"])
+
+        results["ghost_queue_row"] = scenario_ghost_queue_row()
+        r = results["ghost_queue_row"]
+        check("(e) caller A matched (HTTP 200)", r["find_match_http_status"] == 200 and r["caller_a_matched"], r)
+        check("(e) A paired with fresh B, never the ghost",
+              r["matched_player_ids"] == r["expected_player_ids"] and not r["ghost_paired"], r)
+        check("(e) ghost row stays queued (cleanup's job, not pairing's)", r["ghost_still_queued"])
+        check("(e) ghost as caller finds no fresh opponent", not r["ghost_as_caller_matched"], r)
+
+        results["cleanup_v2"] = scenario_cleanup_v2()
+        r = results["cleanup_v2"]
+        check("(f) cleanup v2 HTTP 200 + ok", r["cleanup_http_status"] == 200 and (r["cleanup_result"] or {}).get("ok") is True, r["cleanup_result"])
+        check("(f) cleanup v2 counts exact", (r["cleanup_result"] or {}) == r["expected_result"], r["cleanup_result"])
+        check("(f) stale presence rows deleted", r["stale_presence_rows_deleted"])
+        check("(f) fresh presence row kept", r["fresh_presence_row_kept"])
+        check("(f) old playing match expired", r["old_playing_match_expired"])
+        check("(f) 100-day finished match deleted", r["old_finished_match_deleted"])
+        check("(f) 100-day expired match deleted", r["old_expired_match_deleted"])
+        check("(f) 10-day finished match kept", r["recent_finished_match_kept"])
+        check("(f) second cleanup v2 call all zeros",
+              r["cleanup_second_call"] == {"ok": True, "expired_matches": 0,
+                                           "expired_playing_matches": 0,
+                                           "deleted_queue_rows": 0, "expired_invites": 0,
+                                           "deleted_presence_rows": 0,
+                                           "deleted_old_matches": 0},
+              r["cleanup_second_call"])
+
+        results["bounded_presence"] = scenario_bounded_presence()
+        r = results["bounded_presence"]
+        check("(g) 60 fresh rows in band -> server limit 50", r["viewer_10_rows"] == 50, r["viewer_10_rows"])
+        check("(g) all returned rows are level 10 (in band)", r["viewer_10_all_level_10"])
+        check("(g) other band (viewer 20) -> 0 rows", r["viewer_20_rows"] == 0, r["viewer_20_rows"])
+        check("(g) 15 rows past 90 s -> 45 fresh rows left", r["viewer_10_after_backdate"] == 45, r["viewer_10_after_backdate"])
+        check("(g) all returned rows are fresh (<90 s)", r["viewer_10_all_fresh"])
     finally:
         stop_mock(proc)
     print(json.dumps(results, indent=2), flush=True)
