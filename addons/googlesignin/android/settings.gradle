@@ -5,6 +5,15 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
+// AGP version pin (2026-12-01, v7 merge): the module build.gradle
+// declares `id 'com.android.library'` with no version, and without
+// this block Gradle cannot resolve the plugin at all ("Plugin
+// [id: 'com.android.library'] was not found", CI run 46585576290).
+// 8.2.2 pairs with the Gradle 8.5 that build_aar.sh downloads and
+// needs JDK 17 (the CI container's JDK).
+plugins {
+    id 'com.android.library' version '8.2.2' apply false
+}
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
