@@ -66,6 +66,7 @@ func _initialize() -> void:
 	_test_id_token_grant()
 	await _test_wrapper()
 	_test_packaging()
+	await _test_fresh_install_shipped_config()
 	_restore_save()
 	print("=== %d passed, %d failed ===" % [_passed, _failed])
 	for f in _failures:
@@ -190,3 +191,43 @@ func _test_packaging() -> void:
 	_check("native: manifest has the v2 plugin meta-data", manifest.contains("org.godotengine.plugin.v2.GodotGoogleSignIn") and manifest.contains("org.musehiro.carrom.googlesignin.GodotGoogleSignIn"))
 	_check("native: Accounts wires the native path", FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("begin_native_google_sign_in") and FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("sign_in_with_id_token"))
 	_check("native: auth screen tries native first", FileAccess.get_file_as_string("res://scripts/auth_screen.gd").contains("begin_native_google_sign_in()"))
+
+# ------------------------------------------------------- 4. fresh install + shipped config (v8, issue 3a)
+func _test_fresh_install_shipped_config() -> void:
+	# The user reported (Dec 1 ~11:50) that Google login STILL goes
+	# through the browser. The v7 APK shipped backend_config.json with
+	# google_client_id EMPTY, so the native path refused on its
+	# `google_client_id == ""` gate and every Google tap fell back to
+	# the browser — by design then, and the exact report filed. v7.1
+	# filled the id; these checks prove the SHIPPED config reaches
+	# the plugin on a fresh install (no saved session, no cached
+	# token) — and pin the labelled fallback for the cases where the
+	# native path genuinely cannot run.
+	var cfg_text := FileAccess.get_file_as_string("res://backend_config.json")
+	var cfg: Variant = JSON.parse_string(cfg_text)
+	_check("fresh: shipped backend_config.json parses", cfg is Dictionary)
+	var shipped_id := String((cfg as Dictionary).get("google_client_id", "")) if cfg is Dictionary else ""
+	_check("fresh: shipped config carries a Web client id", shipped_id != "" and shipped_id.ends_with(".apps.googleusercontent.com"), shipped_id)
+	# Supabase loads it (direct instance — -s scripts have no autoload
+	# globals, same as the wrapper tests above).
+	var client = _supabase_script().new()
+	client.load_config()
+	_check("fresh: Supabase loads the shipped client id", client.google_client_id == shipped_id and shipped_id != "")
+	_check("fresh: Supabase is configured from the shipped config", client.configured)
+	client.queue_free()
+	# The wrapper hands exactly that id to the plugin — fresh install,
+	# no saved session, no cached token.
+	var wrapper = _google_signin_script().new()
+	root.add_child(wrapper)
+	var mock := MockGooglePlugin.new()
+	wrapper.set_test_plugin(mock)
+	var res: Dictionary = await wrapper.sign_in(shipped_id)
+	_check("fresh: chooser succeeds with the shipped client id", bool(res.get("ok", false)))
+	_check("fresh: plugin received the exact shipped client id", mock.last_client_id == shipped_id and mock.calls == 1)
+	wrapper.queue_free()
+	# The labelled browser fallback: the reason helper names the gate
+	# that failed, and the fallback log marker is in the code (the
+	# mock scene test proves the live fallback behaviour).
+	var accounts_text := FileAccess.get_file_as_string("res://scripts/accounts.gd")
+	_check("fresh: Accounts names the native-unavailable reason", accounts_text.contains("native_google_unavailable_reason"))
+	_check("fresh: browser fallback is labelled in logs", accounts_text.contains("[GOOGLE] browser fallback"))
