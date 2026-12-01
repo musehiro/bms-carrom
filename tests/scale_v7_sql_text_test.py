@@ -52,6 +52,10 @@ def read(rel):
         return fh.read()
 
 
+def exists(rel):
+    return os.path.isfile(os.path.join(ROOT, rel))
+
+
 def func_body(sql, fname):
     """The find_match CREATE OR REPLACE body, from the CREATE line to
     the closing $$; — header comments excluded."""
@@ -61,6 +65,15 @@ def func_body(sql, fname):
 
 
 def main():
+    # Missing files are FAILs, not crashes (fail-before runs against
+    # a tree without the v7 files must report, not traceback).
+    for rel in ("supabase/migrations/2026-12-01-find-match-level-range.sql",
+                "supabase/migrations/2026-12-01-cleanup-v2.sql"):
+        check("v7 migration file exists: %s" % rel, exists(rel))
+    if not exists("supabase/migrations/2026-12-01-find-match-level-range.sql") \
+            or not exists("supabase/migrations/2026-12-01-cleanup-v2.sql"):
+        print("FAILURES: %d — %s" % (len(FAILURES), FAILURES))
+        sys.exit(1)
     lock = read("supabase/migrations/2026-11-28-find-match-lock.sql")
     composite = read("supabase/migrations/2026-11-28-find-match-composite-fix.sql")
     v7 = read("supabase/migrations/2026-12-01-find-match-level-range.sql")
