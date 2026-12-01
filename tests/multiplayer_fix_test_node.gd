@@ -79,13 +79,22 @@ func _run() -> void:
 
 	# --- L7: remote shot without "sy" uses the message seat's baseline.
 	# m1: local seat 1, phase "place". Seat 2 shoots (left baseline).
+	# (v8 motion: the striker GLIDES to the shot spot over 0.12 s, so
+	# the position is asserted after driving _process through the
+	# glide — with physics held off so the shot, once started, does
+	# not move the striker off its start spot before the assert.)
+	m1.set_physics_process(false)
 	m1.rules_state["turn"] = 2
 	m1._on_remote_shot({"sx": 200.0, "seat": 2, "dx": 0.0, "dy": 1.0, "power": 0.5})
+	for i in range(12):
+		m1._process(1.0 / 60.0)
 	_check("l7: seat-2 remote shot lands on the left baseline", m1._striker["pos"] == CarromPhysics.baseline_pos(2), "pos=%s expected=%s" % [str(m1._striker["pos"]), str(CarromPhysics.baseline_pos(2))])
 	# No seat in the message: falls back to the other 2p seat (0 here).
 	m1.phase = "place"
 	m1.rules_state["turn"] = 0
 	m1._on_remote_shot({"sx": 200.0, "dx": 0.0, "dy": 1.0, "power": 0.5})
+	for i in range(12):
+		m1._process(1.0 / 60.0)
 	_check("l7: missing seat falls back to baseline_pos(1 - local_seat)", m1._striker["pos"] == CarromPhysics.baseline_pos(0), "pos=%s" % str(m1._striker["pos"]))
 
 	# --- L11: expired / cancelled rows fail a group (like declined).

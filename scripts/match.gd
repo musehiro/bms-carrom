@@ -144,6 +144,25 @@ var _ai_stage := 0
 var _accum := 0.0
 # F8: max physics catch-up steps per _physics_process frame.
 const MAX_PHYSICS_STEPS := 3
+# v8 motion smoothing (remote render, 2026-12-01): the receiver gets one
+# "shot" + one end-of-shot "state" per stroke and replays the shot
+# locally. Four defects made that replay choppy on the other phone —
+# wrong replay speed (receiver's striker, not the shooter's), a 418 px
+# waiting-striker teleport (top baseline vs the shot's bottom coords),
+# silently dropped shots that arrived mid-settle, and an instant-snap
+# state resync. The state below is the remote-render path only: local
+# physics, rules and scoring are untouched.
+const REMOTE_SYNC_DURATION := 0.2 # seconds for a state snapshot to ease in
+const STRIKER_GLIDE_DURATION := 0.12 # seconds for the striker to slide to (sx, sy)
+const STRIKER_GLIDE_MIN_DIST := 8.0 # px: closer than this, place it directly
+var _pending_remote_shot: Dictionary = {} # remote shot that arrived mid-settle
+var _remote_sync_from: Array = [] # per-piece positions the snapshot eases from
+var _remote_sync_targets: Array = [] # per-piece snapshot positions ([] = no sync)
+var _remote_sync_t := 0.0
+var _striker_glide_from := Vector2.ZERO
+var _striker_glide_to := Vector2.ZERO
+var _striker_glide_t := 0.0
+var _striker_glide_shot: Dictionary = {} # remote shot waiting for its glide
 var _prev_striker_vel := Vector2.ZERO
 var _msg_timer := 0.0
 
@@ -390,6 +409,17 @@ func _place_striker_for_turn() -> void:
 	_striker["vel"] = Vector2.ZERO
 	# baseline_pos works for every seat (bottom/top/left/right); for
 	# singles it is identical to the old baseline_y behaviour.
+	# v8 motion (online 2p): the shot protocol is absolute-space — the
+	# shooter always sends THEIR bottom-baseline coords (each phone
+	# normalises its local player to seat 0), so the opponent's shot
+	# also starts on the bottom baseline here. Placing the waiting
+	# striker on the top baseline (baseline_pos(turn)) made it
+	# teleport 418 px top->bottom the moment the remote shot arrived.
+	# In online 2p the waiting striker therefore always sits on the
+	# local (bottom) baseline. Solo/tour keep the top (the AI aims
+	# from baseline_y(1)) and 4p keeps the real seats.
+	if mode == "online" and player_count == 2:
+		seat = local_seat
 	_striker["pos"] = CarromPhysics.baseline_pos(seat)
 	board_view.aim_visible = false
 	_sync_slider_to_striker()
@@ -615,12 +645,29 @@ func _lined_up_pocket(dir: Vector2) -> int:
 
 # ---------------------------------------------------------------- shooting
 
-func _shoot(dir: Vector2, power: float, by_local: bool) -> void:
+func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = -1.0) -> void:
 	if phase != "place":
 		return
+	# v8 motion: a shot never starts from mid-correction positions —
+	# finish any remote-state ease first (it snaps to its targets),
+	# and cancel a striker glide in progress (a glide only runs on
+	# the remote turn, so this is belt-and-braces).
+	_finish_remote_sync()
+	_cancel_striker_glide()
 	phase = "shooting"
 	_refresh_slider_state()
-	_striker["vel"] = dir * power * ShopData.max_speed(Save.equipped_striker)
+	# v8 motion: the replay speed is the SHOOTER's striker speed. The
+	# shot message carries it ("spd", below), so both phones replay
+	# the same velocity even with different strikers equipped (force
+	# 100-115 = up to 15% speed difference — the old code replayed
+	# every remote shot at the RECEIVER's striker speed, so the
+	# trajectories, pockets and settle times all disagreed and the end
+	# snapshot had to teleport the board to catch up). A missing "spd"
+	# (old sender) falls back to the local striker.
+	var spd := speed_override
+	if spd <= 0.0:
+		spd = power * ShopData.max_speed(Save.equipped_striker)
+	_striker["vel"] = dir * spd
 	_shot_pocketed.clear()
 	_shot_striker_pocketed = false
 	_shot_start_pos.clear()
@@ -631,7 +678,10 @@ func _shoot(dir: Vector2, power: float, by_local: bool) -> void:
 	if by_local and net:
 		# The shot carries the striker's position + seat so every client
 		# (2p or 4p, any seat) replays it from exactly the same spot.
-		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power})
+		# v8 motion: it also carries the striker's true speed ("spd") —
+		# the receiver must replay the SHOOTER's velocity, not its own
+		# equipped striker's (see _shoot).
+		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd})
 
 func _physics_process(delta: float) -> void:
 	if phase != "shooting":
@@ -760,6 +810,9 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 			remote_timeouts = 0
 	if net:
 		net.send_state(_serialize_state())
+	# v8 motion: play a remote shot that arrived while this stroke was
+	# still settling (see _on_remote_shot) — the board is free now.
+	_play_pending_remote_shot()
 
 func _apply_events(events: Array, shooter: int) -> void:
 	var own := CarromRules.own_color(rules_state, shooter)
@@ -825,35 +878,173 @@ func _serialize_state() -> Dictionary:
 	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break}
 
 func _on_remote_shot(data: Dictionary) -> void:
-	if phase != "place" or int(rules_state["turn"]) == local_seat:
+	if phase == "over":
 		return
-	# The sender's striker position travels with the shot (v6) — place
-	# it exactly there. Old 2p messages only carry sx: fall back to the
-	# opponent's baseline, as before.
+	if int(rules_state["turn"]) == local_seat:
+		return
+	# v8 motion: a shot that arrives while the board is still settling
+	# the previous stroke is QUEUED, not dropped — the old early return
+	# froze the pieces until the end-of-shot snapshot teleported them.
+	# It plays from _resolve_shot once the board is free (and only if
+	# it is still the remote player's turn then). A newer shot
+	# supersedes a queued one (it belongs to a later turn state).
+	if phase != "place":
+		_pending_remote_shot = data.duplicate()
+		return
+	# The sender's striker position travels with the shot (v6). Old 2p
+	# messages only carry sx: fall back to the shooter's baseline.
+	var target := Vector2.ZERO
 	if data.has("sy"):
-		_striker["pos"] = Vector2(float(data["sx"]), float(data["sy"]))
+		target = Vector2(float(data["sx"]), float(data["sy"]))
 	else:
 		# L7: the shooter's seat travels in the message — use its
 		# full baseline (left/right seats vary in x, not y). The old
 		# fallback only knew top/bottom, so a seat-2/3 shot landed
 		# on the wrong side of the board.
 		var shooter_seat := int(data.get("seat", 1 - local_seat))
-		_striker["pos"] = CarromPhysics.baseline_pos(clampi(shooter_seat, 0, 3))
-	_shoot(Vector2(float(data["dx"]), float(data["dy"])), float(data["power"]), false)
+		target = CarromPhysics.baseline_pos(clampi(shooter_seat, 0, 3))
+	# v8 motion: the striker GLIDES to the shooter's slide position
+	# instead of teleporting there — it waits at the baseline centre
+	# and the shooter may have slid it up to a full baseline away.
+	# The shot itself starts only once the striker is on its spot, so
+	# the replay still starts from exactly the sent position.
+	if _striker["pos"].distance_to(target) > STRIKER_GLIDE_MIN_DIST:
+		_striker_glide_from = _striker["pos"]
+		_striker_glide_to = target
+		_striker_glide_t = 0.0
+		_striker_glide_shot = data.duplicate()
+		return
+	_start_remote_shot(data, target)
+
+## Play one remote shot now that the striker is on its start spot.
+## (Split out of _on_remote_shot so the striker glide and the settle
+## queue share the one play path.)
+func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
+	if phase != "place" or int(rules_state["turn"]) == local_seat:
+		return
+	_striker["pos"] = target
+	_shoot(Vector2(float(data["dx"]), float(data["dy"])), float(data["power"]), false, float(data.get("spd", -1.0)))
+
+## Play a remote shot that arrived while the board was settling (see
+## _on_remote_shot). Called at the end of _resolve_shot, once the
+## board is back in "place".
+func _play_pending_remote_shot() -> void:
+	if _pending_remote_shot.is_empty():
+		return
+	var pending := _pending_remote_shot
+	_pending_remote_shot = {}
+	# Only still valid if it is still the remote player's turn — a
+	# timeout may have passed the turn to us while it waited.
+	if int(rules_state["turn"]) == local_seat:
+		return
+	if phase != "place":
+		return
+	_on_remote_shot(pending)
+
+func _cancel_striker_glide() -> void:
+	_striker_glide_shot = {}
+	_striker_glide_t = 0.0
+
+func _tick_striker_glide(delta: float) -> void:
+	if _striker_glide_shot.is_empty():
+		return
+	if phase != "place":
+		# The board left "place" without us (game over) — the glide
+		# is void.
+		_cancel_striker_glide()
+		return
+	_striker_glide_t += delta / STRIKER_GLIDE_DURATION
+	var t := minf(1.0, _striker_glide_t)
+	_striker["pos"] = _striker_glide_from.lerp(_striker_glide_to, t)
+	if t >= 1.0:
+		var shot := _striker_glide_shot
+		var target := _striker_glide_to
+		_cancel_striker_glide()
+		_start_remote_shot(shot, target)
 
 func _on_remote_state(data: Dictionary) -> void:
 	if phase == "shooting":
 		return
-	for i in range(mini(data["pieces"].size(), pieces.size())):
-		var sp: Dictionary = data["pieces"][i]
-		pieces[i]["pos"] = Vector2(float(sp["x"]), float(sp["y"]))
-		pieces[i]["active"] = bool(sp["active"])
+	# A state resync moves the striker (placement below). A striker
+	# glide in progress is NOT dropped outright: the shot is still
+	# valid unless the resync moved the turn to us — it restarts from
+	# the new placement instead (a stale state arriving mid-glide is
+	# near-impossible — the channel is ordered and the current shot's
+	# own state only comes at settle, seconds later — but if one does
+	# arrive, the shot must survive it).
+	var gliding := not _striker_glide_shot.is_empty()
+	# v8 motion: apply the snapshot's positions as an EASE, not a snap
+	# (see _start_remote_sync). Activity flips immediately — a pocketed
+	# piece must vanish at once, a returned one must reappear — but
+	# positions glide to their targets over 0.2 s, so any residual
+	# replay divergence resolves as a smooth slide, not a teleport.
 	rules_state = data["rules"]
 	is_break = bool(data["is_break"])
+	for i in range(mini(data["pieces"].size(), pieces.size())):
+		var sp: Dictionary = data["pieces"][i]
+		(pieces[i] as Dictionary)["active"] = bool(sp["active"])
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
 	_update_hud()
+	if gliding:
+		if int(rules_state["turn"]) == local_seat:
+			_cancel_striker_glide() # the turn moved on — the shot is stale
+		else:
+			_striker_glide_from = _striker["pos"]
+			_striker_glide_t = 0.0
+	# The targets are built AFTER placement on purpose: the striker is
+	# excluded (its target is its placed position, so the ease never
+	# drags it back to where it rested before this resync — that would
+	# put it on the wrong baseline in 4p, or mid-glide anywhere).
+	var targets: Array = []
+	for i in range(mini(data["pieces"].size(), pieces.size())):
+		var sp2: Dictionary = data["pieces"][i]
+		if String((pieces[i] as Dictionary)["kind"]) == "striker":
+			targets.append((pieces[i] as Dictionary)["pos"])
+		else:
+			targets.append(Vector2(float(sp2["x"]), float(sp2["y"])))
+	_start_remote_sync(targets)
+
+## v8 motion: a remote state snapshot eases in over
+## REMOTE_SYNC_DURATION instead of teleporting the pieces to the
+## shooter's positions in one frame. Runs in _process while phase ==
+## "place" (never fights the physics sim); any shot start snaps it to
+## its targets first (see _shoot).
+func _start_remote_sync(targets: Array) -> void:
+	_remote_sync_from.clear()
+	_remote_sync_targets.clear()
+	var need := false
+	for i in range(mini(targets.size(), pieces.size())):
+		var target: Vector2 = targets[i]
+		_remote_sync_from.append((pieces[i] as Dictionary)["pos"])
+		_remote_sync_targets.append(target)
+		if ((pieces[i] as Dictionary)["pos"] as Vector2).distance_to(target) > 0.5:
+			need = true
+	_remote_sync_t = 0.0
+	if not need:
+		_remote_sync_from.clear()
+		_remote_sync_targets.clear()
+
+func _finish_remote_sync() -> void:
+	if _remote_sync_targets.is_empty():
+		return
+	for i in range(mini(_remote_sync_targets.size(), pieces.size())):
+		(pieces[i] as Dictionary)["pos"] = _remote_sync_targets[i]
+	_remote_sync_from.clear()
+	_remote_sync_targets.clear()
+	_remote_sync_t = 0.0
+
+func _tick_remote_sync(delta: float) -> void:
+	if _remote_sync_targets.is_empty() or phase != "place":
+		return
+	_remote_sync_t += delta / REMOTE_SYNC_DURATION
+	var t := minf(1.0, _remote_sync_t)
+	for i in range(mini(_remote_sync_targets.size(), pieces.size())):
+		(pieces[i] as Dictionary)["pos"] = (_remote_sync_from[i] as Vector2).lerp(_remote_sync_targets[i], t)
+	if t >= 1.0:
+		_remote_sync_from.clear()
+		_remote_sync_targets.clear()
 
 func _on_opponent_left() -> void:
 	if result_shown:
@@ -873,6 +1064,10 @@ func _on_opponent_left() -> void:
 # ---------------------------------------------------------------------- AI
 
 func _process(delta: float) -> void:
+	# v8 motion: the remote-state ease and the striker glide run on
+	# the render clock, never on the physics sim.
+	_tick_remote_sync(delta)
+	_tick_striker_glide(delta)
 	# Held press on the striker arms aim (gesture reconciliation):
 	# once armed, any drag — even a purely sideways one — is an aim
 	# pull in any direction. A drag started before the hold resolves
