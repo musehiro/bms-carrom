@@ -58,6 +58,40 @@ func _force_local_turn(m) -> void:
 	m._place_striker_for_turn()
 	m._refresh_slider_state()
 
+## Real input events, as the OS/engine delivers them. Positions fed to
+## the slider's _gui_input are LOCAL to the strip (the engine
+## transforms viewport coords into the control's local space before
+## calling _gui_input): local x == screen x (the strip is full-width
+## at x 0), local y = screen y - 994. Positions fed to the match
+## screen's _unhandled_input are VIEWPORT (global) coords — the Node2D
+## handler receives them untransformed, exactly as a real touch does.
+func _touch(pos: Vector2, pressed: bool) -> InputEventScreenTouch:
+	var e := InputEventScreenTouch.new()
+	e.index = 0
+	e.position = pos
+	e.pressed = pressed
+	return e
+
+func _sdrag(pos: Vector2) -> InputEventScreenDrag:
+	var e := InputEventScreenDrag.new()
+	e.index = 0
+	e.position = pos
+	e.relative = Vector2.ZERO
+	return e
+
+func _mbtn(pos: Vector2, pressed: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.position = pos
+	e.pressed = pressed
+	return e
+
+func _mmotion(pos: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return e
+
 func _run() -> void:
 	# ---- T0: pure mapping (no screen needed) ----
 	_check("t0: fraction 0 -> coord -194", StrikerSlider.fraction_to_coord(0.0) == -194.0, str(StrikerSlider.fraction_to_coord(0.0)))
@@ -176,6 +210,95 @@ func _run() -> void:
 		_check("t7: side seat value 1 -> striker at the bottom end (y 784)", _approx(float(m4._striker["pos"].y), 784.0) and _approx(float(m4._striker["pos"].x), 151.0), str(m4._striker["pos"]))
 		m4._sync_slider_to_striker()
 		_check("t7: side seat handle follows the striker (1.0)", _approx(slider4.value, 1.0), str(slider4.value))
+	# ---- T8: slider stays live across REAL shot resolves (v6 root
+	# cause, user 2026-12-01: the track showed but never responded).
+	# _resolve_shot refreshes the slider (via _update_hud) while the
+	# phase is still "settling" — _is_local_turn() is false then, so
+	# the refresh DISABLES the slider — and nothing refreshed it
+	# again once the phase came back to "place". In a solo/bot match
+	# nothing ever re-enabled it: after the first shot resolved the
+	# slider was dead for the rest of the match (and dead from the
+	# start when the bot broke). The natural flow below must leave
+	# it enabled on the local player's fresh turn.
+	var m8 := MatchScreen.new()
+	m8.setup("solo", 0, 0, "Bot", 1, null)
+	add_child(m8)
+	await _frames(2)
+	var slider8 = m8.get("_striker_slider")
+	_check("t8: slider exists on the fresh match screen", slider8 != null)
+	if slider8 != null:
+		_force_local_turn(m8)
+		_check("t8: local turn at match start -> slider enabled", slider8.slider_disabled == false)
+		# Local shot resolves with nothing pocketed (the path
+		# _physics_process takes when the pieces stop: phase
+		# "settling", then _resolve_shot). Turn passes to the bot.
+		m8.phase = "settling"
+		m8._resolve_shot()
+		_check("t8: after local shot resolves, turn passed to opponent", int(m8.rules_state["turn"]) == 1, str(m8.rules_state["turn"]))
+		_check("t8: phase back to place after resolve", m8.phase == "place")
+		_check("t8: opponent turn -> slider disabled", slider8.slider_disabled == true)
+		# Bot shot resolves with nothing pocketed: turn comes back.
+		m8.phase = "settling"
+		m8._resolve_shot()
+		_check("t8: after bot shot resolves, turn back to local", int(m8.rules_state["turn"]) == m8.local_seat, str(m8.rules_state["turn"]))
+		_check("t8: phase back to place after resolve", m8.phase == "place")
+		_check("t8: LOCAL TURN AGAIN -> slider enabled (v5: stuck disabled)", slider8.slider_disabled == false, "disabled=%s" % str(slider8.slider_disabled))
+		# And it really moves the striker now (the user's complaint).
+		slider8._gui_input(_touch(Vector2(500, 26), true))
+		slider8._gui_input(_touch(Vector2(500, 26), false))
+		_check("t8: tap the track on the fresh turn moves the striker (~478)", _approx(float(m8._striker["pos"].x), 478.0), str(m8._striker["pos"]))
+	m8.queue_free()
+	# ---- T9: REAL input handlers on the live nodes (no internal
+	# setters). Real InputEventScreenTouch / InputEventScreenDrag /
+	# mouse events are fed into the slider's actual _gui_input and
+	# the match screen's actual _unhandled_input, and BOTH sync
+	# directions are asserted end to end.
+	_force_local_turn(m)
+	m._slide_striker_to(0.5)
+	m._sync_slider_to_striker()
+	var cy := 26.0 # local y of the track centre inside the strip
+	# Touch tap on the track at screen x 500 -> value ~0.804, x ~478.
+	slider._gui_input(_touch(Vector2(500, cy), true))
+	slider._gui_input(_touch(Vector2(500, cy), false))
+	_check("t9: touch tap on track -> striker to x ~478", _approx(float(m._striker["pos"].x), 478.0) and _approx(slider.value, 0.804, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
+	# Touch drag on the handle: press on it, drag to screen x 200.
+	var hx: float = StrikerSlider.TRACK_LEFT + float(slider.value) * (StrikerSlider.TRACK_RIGHT - StrikerSlider.TRACK_LEFT)
+	slider._gui_input(_touch(Vector2(hx, cy), true))
+	slider._gui_input(_sdrag(Vector2(200, cy)))
+	slider._gui_input(_touch(Vector2(200, cy), false))
+	_check("t9: touch drag on handle -> striker to x ~225", _approx(float(m._striker["pos"].x), 225.0) and _approx(slider.value, 0.152, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
+	# Mouse equivalents: press at 550, motion to 250, release.
+	slider._gui_input(_mbtn(Vector2(550, cy), true))
+	slider._gui_input(_mmotion(Vector2(250, cy)))
+	slider._gui_input(_mbtn(Vector2(250, cy), false))
+	_check("t9: mouse drag on track -> striker to x ~267", _approx(float(m._striker["pos"].x), 267.0) and _approx(slider.value, 0.261, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
+	# Disabled slider ignores a real touch press outright.
+	m.rules_state["turn"] = 1
+	m._refresh_slider_state()
+	var x_before_t9 := float(m._striker["pos"].x)
+	slider._gui_input(_touch(Vector2(500, cy), true))
+	slider._gui_input(_touch(Vector2(500, cy), false))
+	_check("t9: disabled slider ignores the touch (striker unmoved)", _approx(float(m._striker["pos"].x), x_before_t9), str(m._striker["pos"]))
+	# Two-way sync, board -> slider, through the REAL _unhandled_input
+	# handler: press on the striker, drag along the baseline to 300.
+	_force_local_turn(m)
+	m._slide_striker_to(0.5)
+	m._sync_slider_to_striker()
+	var spos: Vector2 = m._striker["pos"]
+	m._unhandled_input(_touch(spos, true))
+	m._unhandled_input(_sdrag(Vector2(300, spos.y)))
+	m._unhandled_input(_touch(Vector2(300, spos.y), false))
+	_check("t9: board drag via _unhandled_input moves the striker to 300", _approx(float(m._striker["pos"].x), 300.0), str(m._striker["pos"]))
+	_check("t9: board drag moves the handle too (~0.345)", _approx(slider.value, 0.345, 0.01), str(slider.value))
+	# 4p side seat through the real handler as well: tap the track.
+	if slider4 != null:
+		m4.rules_state["turn"] = 2
+		m4.phase = "place"
+		m4._place_striker_for_turn()
+		m4._refresh_slider_state()
+		slider4._gui_input(_touch(Vector2(500, cy), true))
+		slider4._gui_input(_touch(Vector2(500, cy), false))
+		_check("t9: 4p side seat tap -> striker at y ~708, x 151", _approx(float(m4._striker["pos"].y), 708.0) and _approx(float(m4._striker["pos"].x), 151.0), str(m4._striker["pos"]))
 	m.queue_free()
 	m4.queue_free()
 	_finish()
