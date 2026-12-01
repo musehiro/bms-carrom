@@ -73,6 +73,7 @@ func _initialize() -> void:
 	_test_perf_fixes()
 	_test_aim_toggle()
 	_test_home_redesign()
+	_test_home_logo_board()
 	_test_striker_slider()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
@@ -1797,6 +1798,46 @@ func _test_home_redesign() -> void:
 		flows.append(home.mode_flow(button_id))
 	for flow in ["2p", "bot", "friends", "4p", "tour", "same2p", "nearby"]:
 		_check("home redesign: flow %s reachable" % flow, flow in flows)
+
+func _test_home_logo_board() -> void:
+	# Home logo board (v7, user request): the small code-drawn carrom
+	# board behind the BMS CARROM logo. Pure geometry — the scene test
+	# covers the live home layout; this pins the board's own math so it
+	# can never drift from the match board's ICF layout.
+	var rect := HomeLogoBoard.board_rect_for(Vector2(506, 300))
+	_check("home logo board: board is the 300px square in a 506x300 wrap", rect == Rect2(Vector2(103, 0), Vector2(300, 300)))
+	_check("home logo board: board is square", is_equal_approx(rect.size.x, rect.size.y))
+	_check("home logo board: board smaller than the 680px match board", rect.size.x < 680.0)
+	var pockets: Array = HomeLogoBoard.pocket_centers_for(Vector2(506, 300))
+	_check("home logo board: 4 pockets", pockets.size() == 4)
+	var pockets_in := true
+	for p in pockets:
+		if not rect.has_point(p):
+			pockets_in = false
+	_check("home logo board: pockets inside the board", pockets_in)
+	_check("home logo board: pockets symmetric about the centre", (pockets[0] as Vector2).distance_to(rect.get_center()) == (pockets[3] as Vector2).distance_to(rect.get_center()))
+	var circles: Array = HomeLogoBoard.base_circle_centers_for(Vector2(506, 300))
+	_check("home logo board: 8 base circles", circles.size() == 8)
+	var circles_in := true
+	var min_gap := 1e9
+	for i in range(circles.size()):
+		if not rect.has_point(circles[i]):
+			circles_in = false
+		for j in range(i + 1, circles.size()):
+			min_gap = minf(min_gap, (circles[i] as Vector2).distance_to(circles[j] as Vector2))
+	_check("home logo board: base circles inside the board", circles_in)
+	_check("home logo board: base circles never touch (gap > 8px)", min_gap > 8.0)
+	_check("home logo board: same 8 circles as the match board's layout", circles.size() == BoardView.base_circle_centers().size())
+	var pal: Dictionary = HomeLogoBoard.palette()
+	var classic: Dictionary = ShopData.board_by_id("classic")
+	_check("home logo board: palette is the classic match board", (pal["surface"] as Color).is_equal_approx(classic["surface"]) and (pal["frame"] as Color).is_equal_approx(classic["frame"]) and (pal["accent"] as Color).is_equal_approx(classic["accent"]))
+	# Readability pins: the name's dark outlines are named constants
+	# on PlayLogo (gold BMS on light wood, cream CARROM on red ribbon).
+	var logo_consts := (load("res://scripts/play_logo.gd") as GDScript).get_script_constant_map()
+	_check("home logo board: PlayLogo names its BMS outline", logo_consts.has("BMS_OUTLINE"))
+	if logo_consts.has("BMS_OUTLINE"):
+		_check("home logo board: BMS outline is dark", (logo_consts["BMS_OUTLINE"] as Color).get_luminance() < 0.15)
+	_check("home logo board: PlayLogo names its CARROM outline", logo_consts.has("CARROM_OUTLINE"))
 
 func _test_striker_slider() -> void:
 	# Striker slider (2026-11-30, user request): the fraction <->

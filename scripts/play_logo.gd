@@ -18,6 +18,11 @@ const CREAM := Color(1.0, 0.96, 0.86)
 const RIBBON_TOP := Color(0.85, 0.13, 0.18)
 const RIBBON_BOTTOM := Color(0.64, 0.05, 0.12)
 const RIBBON_TAIL := Color(0.55, 0.05, 0.09)
+## Dark outlines around the name: what keeps gold BMS readable on
+## the light board behind it (v7 home logo board) and cream CARROM
+## readable on the red ribbon. Named so tests can pin them.
+const BMS_OUTLINE := Color(0.23, 0.11, 0.02)
+const CARROM_OUTLINE := Color(0.43, 0.04, 0.07)
 
 var _ribbon_sb: StyleBoxFlat = null
 var _ribbon_top_sb: StyleBoxFlat = null
@@ -90,7 +95,7 @@ func _draw() -> void:
 	var bms_w := DISPLAY_FONT.get_string_size("BMS", HORIZONTAL_ALIGNMENT_LEFT, -1, bms_size).x
 	var bms_y := 118.0
 	var bms_x := cx - bms_w * 0.5
-	draw_string_outline(DISPLAY_FONT, Vector2(bms_x, bms_y), "BMS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, bms_size, 6, Color(0.23, 0.11, 0.02))
+	draw_string_outline(DISPLAY_FONT, Vector2(bms_x, bms_y), "BMS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, bms_size, 6, BMS_OUTLINE)
 	draw_string(DISPLAY_FONT, Vector2(bms_x, bms_y), "BMS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, bms_size, GOLD_TEXT)
 	# Gold laurels flanking BMS.
 	_laurel(Vector2(bms_x - 18.0, bms_y - 6.0), -1.0)
@@ -118,5 +123,5 @@ func _draw() -> void:
 	var car_w := DISPLAY_FONT.get_string_size("CARROM", HORIZONTAL_ALIGNMENT_LEFT, -1, car_size).x
 	var car_x := cx - car_w * 0.5
 	var car_y := ry0 + 30.0
-	draw_string_outline(DISPLAY_FONT, Vector2(car_x, car_y), "CARROM", HORIZONTAL_ALIGNMENT_LEFT, -1.0, car_size, 5, Color(0.43, 0.04, 0.07))
+	draw_string_outline(DISPLAY_FONT, Vector2(car_x, car_y), "CARROM", HORIZONTAL_ALIGNMENT_LEFT, -1.0, car_size, 5, CARROM_OUTLINE)
 	draw_string(DISPLAY_FONT, Vector2(car_x, car_y), "CARROM", HORIZONTAL_ALIGNMENT_LEFT, -1.0, car_size, CREAM)
