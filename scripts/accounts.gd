@@ -770,15 +770,27 @@ static func _local_has_progress() -> bool:
 # (_complete_sign_in), so an existing account restores exactly the
 # same way on either path — and neither path ever signs out.
 
+## v8: WHY the native chooser cannot run — "" when it can. The browser
+## fallback is ONLY for these genuine plugin-unavailable cases, and the
+## reason is logged with the fallback (see begin_native_google_sign_in)
+## so a phone log says exactly which gate failed instead of silently
+## opening a browser.
+func native_google_unavailable_reason() -> String:
+	if not Supabase.configured:
+		return "backend not configured"
+	if not Supabase.google_enabled:
+		return "Google provider off"
+	if Supabase.google_client_id == "":
+		return "no Web client id (backend_config.json google_client_id is empty)"
+	if _google_signin == null or not _google_signin.is_available():
+		return "GodotGoogleSignIn plugin unavailable"
+	return ""
+
 ## True when the native in-app chooser can run: backend configured,
 ## Google provider on, a Web client id present, and the plugin
 ## available (Android + singleton, or a test plugin injected).
 func native_google_available() -> bool:
-	if not Supabase.configured or not Supabase.google_enabled:
-		return false
-	if Supabase.google_client_id == "":
-		return false
-	return _google_signin != null and _google_signin.is_available()
+	return native_google_unavailable_reason() == ""
 
 ## Test seam: inject a mock native plugin (same signIn + signals as
 ## the real GodotGoogleSignIn plugin) so the native path runs
@@ -794,6 +806,13 @@ func set_google_signin_test_plugin(plugin: Object) -> void:
 ## (success, cancel, failure, timeout). Never fails silently.
 func begin_native_google_sign_in() -> bool:
 	if not native_google_available():
+		# v8: the browser fallback is ONLY for a genuinely unavailable
+		# native chooser — and it must be VISIBLE in the log as a
+		# fallback, never a silent browser trip. (v7 shipped an empty
+		# google_client_id, so every Google tap fell back to the
+		# browser by design — this line is how that is caught next
+		# time, instead of a "still goes through the browser" report.)
+		print("[GOOGLE] browser fallback — native chooser unavailable (%s)" % native_google_unavailable_reason())
 		return false
 	if _google_pending:
 		if _return_kind == "google_native":
@@ -816,6 +835,7 @@ func begin_native_google_sign_in() -> bool:
 	_google_started_at = Time.get_unix_time_from_system()
 	if FileAccess.file_exists(Supabase.AUTH_CALLBACK_FILE):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Supabase.AUTH_CALLBACK_FILE))
+	print("[GOOGLE] native chooser opening (in-app, no browser)")
 	_run_native_google_sign_in()
 	return true
 

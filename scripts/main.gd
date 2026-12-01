@@ -10,6 +10,7 @@ var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
 var _match: MatchScreen = null
 var _auth: AuthScreen = null
+var _first_launch_prompt: FirstLaunchPrompt = null # v8: the first-launch register window — null when not showing
 var _searching: Control = null
 var _search_table := 0 # matchmaking band for the current search (Stakes.band_for_stake)
 var _search_stake := 0 # chosen stake for the current search
@@ -137,6 +138,13 @@ func _ready() -> void:
 	else:
 		# First screen: register / sign in (mandatory — no guest mode).
 		_show_auth()
+		# v8: first launch — the small in-app register window, right
+		# away, before anything else asks. Only when there is no
+		# account yet AND the player has never dismissed it: once an
+		# account exists, or once they tapped Maybe later, it never
+		# shows again (Save.register_prompt_dismissed persists).
+		if not Save.register_prompt_dismissed:
+			_show_first_launch_prompt()
 
 func _process(delta: float) -> void:
 	# Round 4 watchdog (runs FIRST, even while a lobby is open):
@@ -230,6 +238,7 @@ func _clear() -> void:
 	_nearby = null
 	_match = null
 	_auth = null
+	_first_launch_prompt = null # freed with the children above, like _auth
 	_searching = null
 	# VS pairing screen is a child too — never leave a dangling ref.
 	_vs = null
@@ -271,7 +280,51 @@ func _show_auth() -> void:
 	_auth.registered.connect(_on_auth_done)
 	_auth.signed_in.connect(_on_auth_done)
 
+## v8 first-launch register prompt (issue 3b): the small in-app window
+## asking to register, right at the very start — Google prominent (the
+## in-app chooser), Gmail second, Maybe later dismisses for good.
+func _show_first_launch_prompt() -> void:
+	if _first_launch_prompt != null or _auth == null:
+		return
+	_first_launch_prompt = FirstLaunchPrompt.new()
+	add_child(_first_launch_prompt)
+	_first_launch_prompt.google_chosen.connect(_on_first_launch_google)
+	_first_launch_prompt.gmail_chosen.connect(_on_first_launch_gmail)
+	_first_launch_prompt.dismissed.connect(_on_first_launch_dismissed)
+
+func _hide_first_launch_prompt() -> void:
+	if _first_launch_prompt != null:
+		_first_launch_prompt.queue_free()
+		_first_launch_prompt = null
+
+## Google from the prompt: the SAME handler as the auth screen's own
+## Google button — native chooser first, labelled browser fallback
+## only when the plugin genuinely cannot run. The prompt is hidden
+## first so the auth screen's pending state is what the player sees.
+func _on_first_launch_google() -> void:
+	_hide_first_launch_prompt()
+	if _auth != null:
+		_auth._on_google_pressed()
+
+## Gmail from the prompt: the auth screen is already behind the
+## window — just hide the window and let the player register there.
+func _on_first_launch_gmail() -> void:
+	_hide_first_launch_prompt()
+
+## Maybe later: dismissed FOR GOOD (persisted — never nag again) and
+## the player goes straight to home to play locally. Local play is
+## always reachable; the prompt never traps the player. Registering
+## stays one tap away (home SIGN OUT / the auth screen) for whenever
+## they do want an account.
+func _on_first_launch_dismissed() -> void:
+	Save.register_prompt_dismissed = true
+	Save.save()
+	_hide_first_launch_prompt()
+	Friends.start_listening()
+	_show_home()
+
 func _on_auth_done() -> void:
+	_hide_first_launch_prompt()
 	Friends.start_listening()
 	_show_home()
 

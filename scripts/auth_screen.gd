@@ -586,7 +586,10 @@ func _on_google_pressed() -> void:
 		return
 	# v7: native first — the in-app account chooser (no browser). It
 	# refuses fast while the plugin or the Web client id is missing,
-	# and the browser path below runs then.
+	# and the browser path below runs then. v8: that fallback is ONLY
+	# for a genuinely unavailable native chooser, and Accounts logs it
+	# as "[GOOGLE] browser fallback — ..." with the reason — never a
+	# silent browser trip.
 	if Accounts.begin_native_google_sign_in():
 		_set_google_pending(true, true)
 		_set_message(_info_label, "Signing in with Google — pick your account, then you're in.")
