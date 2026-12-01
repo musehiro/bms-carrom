@@ -34,6 +34,13 @@ extends Node
 ##       resets _ws_match_joined, so the re-opened socket never
 ##       re-joins the match channel while send_broadcast keeps
 ##       returning true — all signalling silently lost.
+##   (f) CANCEL (2026-12-01, Issue 2): cancelling the VS screen must
+##       delete the queue row, tell the peer (bye) + expire the match
+##       row when a match was already found (VS path only — a plain
+##       cancel leaves the row so invite flows can re-join it), and
+##       never let a join in flight at the cancel / a late mesh
+##       connect open the board afterwards; a fresh search after a
+##       cancel must work immediately (t13/t14/t15).
 ## Run: godot --headless --path . res://tests/match_start_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -46,6 +53,10 @@ var _stub: FakeSupabase = null
 var _live_row := {}
 var _found_payloads := {}
 var _fail_msgs: Array = [] # queue_failed messages captured by _on_fail_capture (t12d)
+var _matched_count := 0 # `matched` emissions captured by _on_matched_capture (t14)
+
+func _on_matched_capture(_payload: Dictionary) -> void:
+	_matched_count += 1
 
 func _on_fail_capture(msg: String) -> void:
 	_fail_msgs.append(msg)
@@ -65,6 +76,7 @@ class FakeSupabase:
 	var poll_rows: Array = []
 	var find_match_res: Dictionary = {"ok": true, "status": 200, "data": {"matched": false}}
 	var expire_calls: Array = []
+	var match_by_id_row: Dictionary = {}
 
 	func join_match_channel(match_id: String) -> void:
 		channels_joined.append(match_id)
@@ -97,7 +109,17 @@ class FakeSupabase:
 		return {"ok": true, "status": 200, "data": row, "error": ""}
 
 	func get_match_by_id(match_id: String) -> Dictionary:
+		# One-frame fetch, like the real client's HTTP round-trip:
+		# this is what lets a test cancel WHILE the fetch is in
+		# flight (t14's race check). Returns the configured row when
+		# it matches, {} otherwise (same as before).
+		await Engine.get_main_loop().process_frame
+		if not match_by_id_row.is_empty() and String(match_by_id_row.get("id", "")) == match_id:
+			return match_by_id_row.duplicate(true)
 		return {}
+
+	func call_cleanup_stale_matchmaking() -> Dictionary:
+		return {"ok": true, "status": 200, "data": {}, "error": ""}
 
 	func expire_match(match_id: String) -> Dictionary:
 		expire_calls.append(match_id)
@@ -794,6 +816,140 @@ func _run() -> void:
 		fail_text.contains("relay 1"),
 		"toast=%s" % fail_text)
 	fail_net.queue_free()
+	await _frames(2)
+
+	# ---- (t13) Cancel-during-search: queue row deleted, state clean ----
+	var c1: Node = NetClient.new()
+	c1.name = "NetCancelSearch"
+	add_child(c1)
+	c1._p2p_my_id = "id-me"
+	c1._p2p_searching = true
+	_stub.queue_delete_calls.clear()
+	var epoch_before: Variant = c1.get("_p2p_epoch")
+	c1.cancel_p2p_search()
+	_check("ms t13: cancel-during-search deletes the queue row",
+		_stub.queue_delete_calls == ["id-me"],
+		"deletes=%s" % str(_stub.queue_delete_calls))
+	_check("ms t13: cancel-during-search stops the search",
+		not bool(c1._p2p_searching) and not c1.is_p2p_searching())
+	_check("ms t13: cancel-during-search leaves no match behind",
+		String(c1._p2p_match_id) == "")
+	_check("ms t13: cancel bumps the epoch (stale joins abort)",
+		epoch_before != null and int(c1.get("_p2p_epoch")) == int(epoch_before) + 1,
+		"epoch=%s" % str(c1.get("_p2p_epoch")))
+	c1.queue_free()
+	await _frames(2)
+
+	# ---- (t14) Cancel-after-match-found: peer told, row expired
+	# (VS path), a join in flight at cancel + a late connect must NOT
+	# open the board ----
+	_stub.sent.clear()
+	_stub.expire_calls.clear()
+	_stub.queue_delete_calls.clear()
+	_matched_count = 0
+	var c2: Node = NetClient.new()
+	c2.name = "NetCancelFound"
+	add_child(c2)
+	c2._p2p_my_id = "id-me"
+	if c2.has_signal("match_found"):
+		c2.match_found.connect(_on_match_found.bind(c2))
+	if c2.has_signal("matched"):
+		c2.matched.connect(_on_matched_capture)
+	c2.join_match(String(_live_row["id"]), _live_row)
+	await _frames(30)
+	_check("ms t14: cancel-after-found setup joined the match",
+		String(c2._p2p_match_id) == String(_live_row["id"]),
+		"match_id=%s" % String(c2._p2p_match_id))
+	_matched_count = 0
+	# The VS cancel path (expire_match_row=true): the matches row is
+	# expired, exactly like Main._cancel_vs_search does it.
+	c2.cancel_p2p_search(true)
+	_check("ms t14: cancel-after-found sends a bye to the peer",
+		_count_sent("bye", "id-me") >= 1,
+		"byes=%d" % _count_sent("bye", "id-me"))
+	_check("ms t14: cancel-after-found expires the match row",
+		_stub.expire_calls.has(String(_live_row["id"])),
+		"expires=%s" % str(_stub.expire_calls))
+	_check("ms t14: cancel-after-found deletes the queue row",
+		_stub.queue_delete_calls.has("id-me"),
+		"deletes=%s" % str(_stub.queue_delete_calls))
+	_check("ms t14: cancel-after-found tears the mesh down",
+		String(c2._p2p_match_id) == "" and c2._mesh == null,
+		"match_id=%s mesh=%s" % [String(c2._p2p_match_id), str(c2._mesh)])
+	# The race that must lose: a join that STARTED before the cancel
+	# (its row fetch in flight) must abort when the fetch returns.
+	# A brand-new explicit join after a cancel is a new attempt and
+	# is allowed (epoch model) — the mock test's cancel -> direct
+	# join_match of a formed invite match relies on that.
+	var c4: Node = NetClient.new()
+	c4.name = "NetCancelRace"
+	add_child(c4)
+	c4._p2p_my_id = "id-me"
+	_stub.match_by_id_row = _live_row
+	# Start the join, then cancel while its row fetch is in flight.
+	# A direct call without await is a script error in GDScript 4.3,
+	# so both go through call_deferred: deferred calls run in queue
+	# order in the same idle phase — the join starts and suspends at
+	# its one-frame fetch, then the cancel lands in the same frame,
+	# before the fetch returns.
+	c4.call_deferred("join_match", String(_live_row["id"]))
+	c4.call_deferred("cancel_p2p_search", true)
+	await _frames(10)
+	_check("ms t14: join in flight at cancel aborts — no mesh",
+		String(c4._p2p_match_id) == "" and c4._mesh == null,
+		"match_id=%s mesh=%s" % [String(c4._p2p_match_id), str(c4._mesh)])
+	_stub.match_by_id_row = {}
+	c4.queue_free()
+	await _frames(2)
+	c2._p2p_maybe_connected()
+	_check("ms t14: late mesh connect after cancel emits no matched",
+		_matched_count == 0, "matched=%d" % _matched_count)
+	c2.queue_free()
+	await _frames(2)
+
+	# ---- (t15) Search-again-after-cancel: a fresh search works ----
+	_stub.find_match_res = {"ok": true, "status": 200, "data": {"matched": false}}
+	_stub.poll_rows = []
+	_stub.user_id = "id-me"
+	_stub.queue_insert_calls.clear()
+	_stub.queue_delete_calls.clear()
+	var c3: Node = NetClient.new()
+	c3.name = "NetCancelResearch"
+	add_child(c3)
+	c3._p2p_my_id = "id-me"
+	c3.start_p2p_search("Bm", 2, 0, 100, "2p")
+	await _frames(10)
+	_check("ms t15: fresh search after cancel starts searching",
+		bool(c3._p2p_searching), "searching=%s" % str(c3._p2p_searching))
+	_check("ms t15: fresh search re-inserts the queue row",
+		not _stub.queue_insert_calls.is_empty(),
+		"inserts=%d" % _stub.queue_insert_calls.size())
+	var epoch_after_start: Variant = c3.get("_p2p_epoch")
+	_check("ms t15: fresh search starts a new epoch",
+		epoch_after_start != null and int(epoch_after_start) >= 1,
+		"epoch=%s" % str(epoch_after_start))
+	c3.cancel_p2p_search()
+	var epoch_cancelled: Variant = c3.get("_p2p_epoch")
+	_check("ms t15: second cancel deletes the queue row again",
+		_stub.queue_delete_calls.has("id-me"),
+		"deletes=%s" % str(_stub.queue_delete_calls))
+	_stub.queue_insert_calls.clear()
+	c3.start_p2p_search("Bm", 2, 0, 100, "2p")
+	await _frames(10)
+	_check("ms t15: second fresh search after cancel works too",
+		bool(c3._p2p_searching) and not _stub.queue_insert_calls.is_empty(),
+		"searching=%s inserts=%d" % [str(c3._p2p_searching), _stub.queue_insert_calls.size()])
+	# A join carrying the cancelled search's epoch is refused, even
+	# though the match row itself is still joinable.
+	var stale_refused := false
+	if epoch_cancelled != null:
+		var joined_stale: bool = await c3.join_match(String(_live_row["id"]), _live_row, int(epoch_cancelled))
+		stale_refused = not joined_stale and String(c3._p2p_match_id) == ""
+	_check("ms t15: join with the cancelled search's epoch is refused",
+		stale_refused,
+		"match_id=%s" % String(c3._p2p_match_id))
+	c3.cancel_p2p_search()
+	c3.queue_free()
 	await _frames(2)
 	_finish()
 

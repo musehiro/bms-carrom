@@ -33,6 +33,14 @@ var _lobby_active := false
 var _vs: VsPairingScreen = null
 var _vs_active := false
 var _vs_pot := 0 # pooled pot from the match_found payload (both/all stakes)
+## Match id the player cancelled out of on the VS screen (2026-12-01):
+## a `matched` that arrives LATE for exactly this match (mesh connected
+## after the cancel) is ignored — the cancel wins, no board, no lobby.
+## Scoped to the id on purpose: a plain bool would also swallow a
+## LATER, legitimate match (a new search, an invite discovery). Cleared
+## by every new match entry (_start_matchmaking, _show_vs_search,
+## _join_invite_room, _show_home, invite send). "" = no cancel pending.
+var _vs_cancelled_match_id := ""
 var _lobby_data := {} # the server `matched` payload the lobby was opened from
 var _lobby_elapsed := 0.0
 var _lobby_panel: Control = null
@@ -277,6 +285,7 @@ func _on_sign_out_requested() -> void:
 	_show_auth()
 
 func _show_home() -> void:
+	_vs_cancelled_match_id = ""
 	_clear()
 	_home = HomeScreen.new()
 	add_child(_home)
@@ -372,6 +381,7 @@ func _on_invite_accept_chosen(invite: Dictionary) -> void:
 			_toast("Stake not chosen — the invite stays accepted; tap it again in the invite box to join."))
 
 func _on_invite_send_chosen(player: Dictionary) -> void:
+	_vs_cancelled_match_id = "" # a new invite flow supersedes an old VS cancel
 	print("[MATCH] STAKE_PICKER_OPEN_REQUEST flow=invite_send to=%s" % String(player.get("display_name", "?")))
 	_show_stake_picker(func(stake: int) -> void:
 		print("[MATCH] STAKE_PICKER_CONFIRMED flow=invite_send to=%s stake=%s" % [String(player.get("display_name", "?")), str(stake)])
@@ -389,6 +399,7 @@ func _on_invite_send_chosen(player: Dictionary) -> void:
 			print("[MATCH] STAKE_PICKER_CANCELLED flow=invite_send to=%s" % String(player.get("display_name", "?"))))
 
 func _on_group_invite_send_chosen(players: Array) -> void:
+	_vs_cancelled_match_id = "" # a new invite flow supersedes an old VS cancel
 	# 3-player guard (v11): exactly 2 picks can never be a match.
 	# The home UI disables the send button at 2 picks; this is the
 	# last check before the stake picker, so a stale signal can never
@@ -485,6 +496,7 @@ func _on_group_failed(group_id: String, reason: String) -> void:
 	_toast(reason)
 
 func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: bool) -> void:
+	_vs_cancelled_match_id = "" # joining an invite supersedes an old VS cancel
 	# JOIN_INVITE_ENTER (2026-11-28): log every entry with the guard
 	# state — the single most useful line for the next phone test is
 	# the acceptor's last [MATCH] line, and this is where the invite
@@ -1175,6 +1187,7 @@ func _open_aim_assist() -> void:
 # -------------------------------------------------------------- matchmaking
 
 func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false) -> void:
+	_vs_cancelled_match_id = "" # a fresh search supersedes an old VS cancel
 	# The stake was validated in the picker; re-check defensively (the
 	# balance can only have changed via a shop purchase meanwhile).
 	if not Stakes.valid_stake(stake, Save.coins):
@@ -1312,6 +1325,7 @@ func _on_match_found(payload: Dictionary) -> void:
 ## Main (not to home/mode), so it covers whatever screen launched the
 ## search and closing it reveals that screen again.
 func _show_vs_search() -> void:
+	_vs_cancelled_match_id = ""
 	_close_vs()
 	_vs = VsPairingScreen.new()
 	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table)
@@ -1336,17 +1350,27 @@ func _return_after_vs() -> void:
 		return
 	_open_mode_choice()
 
-## Cancel a random search from the VS back arrow: drop the queue row
+## Cancel a random search from the VS BACK button: drop the queue row
 ## (a cancelled search is never matched), drop the connection, close
 ## the VS screen, return to mode select. Cancelling costs nothing —
 ## the stake is only locked when a match starts.
+## 2026-12-01: Net.cancel_p2p_search() runs UNCONDITIONALLY here — the
+## old `if Net.is_p2p_searching()` gate skipped the cancel entirely
+## once a match was found (match_found clears _p2p_searching), so the
+## mesh and the matches row survived the cancel and the board/lobby
+## could still open afterwards. The cancel also records the match id,
+## so a late `matched` for THIS match is ignored in _on_matched.
+## expire_match_row=true: this is a RANDOM VS cancel, so the matches
+## row is expired too — the next random search's poll must not re-pick
+## a match the player escaped from. A plain cancel (invite/discovery
+## callers) leaves the row alone so it can still be re-joined.
 func _cancel_vs_search() -> void:
 	if not _vs_active:
 		return
+	_vs_cancelled_match_id = Net.p2p_match_id()
 	_searching_active = false
 	_search_mode = ""
-	if Net.is_p2p_searching():
-		Net.cancel_p2p_search()
+	Net.cancel_p2p_search(true)
 	Net.disconnect_client()
 	_close_vs()
 	_return_after_vs()
@@ -1363,6 +1387,13 @@ func _start_match_from_vs(data: Dictionary) -> void:
 	_build_match_screen(data, pot)
 
 func _on_matched(data: Dictionary) -> void:
+	# A match that arrived AFTER the player cancelled the VS screen
+	# for exactly this match id: the cancel wins — never open the
+	# board or the lobby for a match the player escaped. Other match
+	# ids (a new search, an invite) are unaffected.
+	if _vs_cancelled_match_id != "" and String(data.get("match_id", "")) == _vs_cancelled_match_id:
+		print("[MATCH] _on_matched ignored: match %s was cancelled from the VS screen" % _vs_cancelled_match_id)
+		return
 	# Random search + VS screen: skip the lobby, straight to the board.
 	if _vs_active:
 		# Legacy-server path: `matched` can arrive without a prior

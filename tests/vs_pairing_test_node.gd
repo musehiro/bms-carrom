@@ -5,7 +5,8 @@ extends Node
 ## Part A drives the VsPairingScreen state machine directly
 ## (deterministic _process deltas — no Main, no Net):
 ##   searching -> found -> burst -> rain -> pile, with the placeholder
-##   cycling, the pot totalling, and the back arrow only in search.
+##   cycling, the pot totalling, and the labelled BACK button visible
+##   (and tappable, with a real rect) in search AND after found.
 ## Part B drives the REAL Main scene (mock Supabase backend, same as
 ## search_popup_stuck_test):
 ##   random search opens the VS screen (no popup, no bot button);
@@ -13,6 +14,11 @@ extends Node
 ##   board with the pot pill and NO lobby; back-arrow cancels to mode
 ##   select; queue_failed (mesh failure) toasts and exits the screen;
 ##   an invite/discovery match still opens the lobby.
+## Part C (2026-12-01, Issue 2 — VS BACK button):
+##   cancel-during-search deletes the queue row (mock-verified) and
+##   leaves clean state; cancel-after-match-found still escapes and a
+##   late `matched` for the cancelled match opens neither board nor
+##   lobby; a fresh search after a cancel works immediately.
 ## Run: godot --headless --path . res://tests/vs_pairing_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -25,6 +31,10 @@ var _main = null
 var _done := false
 var _wait := 0.0
 var _mock_pid := 0
+var _back_presses := 0 # back_pressed emissions captured by _on_back_capture
+
+func _on_back_capture() -> void:
+	_back_presses += 1
 
 func _ready() -> void:
 	_run()
@@ -51,6 +61,17 @@ func _check(test_name: String, cond: bool, detail: String = "") -> void:
 	else:
 		_failed += 1
 		print("FAIL: ", test_name, (" — " + detail if detail != "" else ""))
+
+## GET a JSON body from the mock Supabase server (queue-row checks).
+func _mock_get_json(path: String) -> Variant:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request(MOCK_URL + path)
+	var res: Array = await http.request_completed
+	http.queue_free()
+	if int(res[1]) != 200:
+		return null
+	return JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
 
 func _fail(test_name: String) -> void:
 	_failed += 1
@@ -97,8 +118,11 @@ func _run() -> void:
 	_check("vs A1: own card shows my name", vs.my_team_names() == ["Bm"], str(vs.my_team_names()))
 	_check("vs A1: opponent slot says Searching", vs.opponent_names() == ["Searching"], str(vs.opponent_names()))
 	_check("vs A1: no FINDING OPPONENT label anywhere", _count_labels(vs, "FINDING OPPONENT") == 0)
-	_check("vs A1: back arrow visible while searching",
+	_check("vs A1: back button visible while searching",
 		vs._back_button != null and vs._back_button.visible)
+	_check("vs A1: back button is a labelled BACK button, not a bare arrow",
+		vs._back_button != null and String(vs._back_button.text) == "← BACK",
+		vs._back_button.text if vs._back_button != null else "null")
 	_check("vs A1: pot label hidden while searching",
 		vs._pot_label != null and vs._pot_label.modulate.a == 0.0)
 	_check("vs A1: arena banner is our table name",
@@ -114,8 +138,43 @@ func _run() -> void:
 	_check("vs A3: opponent slot snaps to the real name", vs.opponent_names() == ["vishan"], str(vs.opponent_names()))
 	_check("vs A3: pot is both stakes pooled", vs.pot_total == 200, str(vs.pot_total))
 	_check("vs A3: pot label shows ◉ 200", vs._pot_label != null and vs._pot_label.text == "◉ 200", vs._pot_label.text if vs._pot_label else "null")
-	_check("vs A3: back arrow hidden once found",
-		vs._back_button == null or not vs._back_button.visible)
+	# 2026-12-01 (Issue 2): the BACK button used to HIDE once the
+	# match was found, leaving no escape — it must STAY visible (and
+	# tappable) in the found state, through the coin-drop, until the
+	# board opens. Fails on the old code (visible == false).
+	_check("vs A3: back button STAYS visible once found",
+		vs._back_button != null and vs._back_button.visible)
+	_check("vs A3: back button still says BACK once found",
+		vs._back_button != null and String(vs._back_button.text) == "← BACK")
+	_back_presses = 0
+	vs.back_pressed.connect(_on_back_capture)
+	vs._back_button.pressed.emit()
+	_check("vs A3: pressing BACK in the found state emits back_pressed",
+		_back_presses == 1, str(_back_presses))
+	# Geometry (2026-12-01): the old arrow never set a size, so its
+	# rect came out as whatever the Button minimum worked out to
+	# ((72,118) headless — 22 px past the bottom edge on a 1280
+	# screen) instead of the intended 72x72. The button must have a
+	# real 220-wide, >=72-tall rect at the bottom-left, below the pot
+	# label (pot: vp.y-150..vp.y-96) and clear of the VS row (ends
+	# well above it). Fails on the old code (size == (72,118)).
+	vs.size = Vector2(720, 1280)
+	vs._layout()
+	_check("vs A3: back button has a real tappable rect (220 wide, >=72 tall)",
+		vs._back_button != null and vs._back_button.size.x == 220.0 and vs._back_button.size.y >= 72.0
+			and vs._back_button.position.y + vs._back_button.size.y <= 1280.0,
+		str(vs._back_button.size) if vs._back_button != null else "null")
+	_check("vs A3: back button sits bottom-left below the pot label",
+		vs._back_button != null and vs._back_button.position == Vector2(24, 1184),
+		str(vs._back_button.position) if vs._back_button != null else "null")
+	_check("vs A3: back button does not overlap the pot label",
+		vs._pot_label != null and vs._back_button != null
+			and vs._back_button.position.y >= 1280.0 + float(vs._pot_label.offset_bottom),
+		"pot bottom=%s button top=%s" % [str(1280.0 + float(vs._pot_label.offset_bottom)) if vs._pot_label != null else "?", str(vs._back_button.position.y) if vs._back_button != null else "?"])
+	_check("vs A3: back button does not overlap the VS row",
+		vs._row != null and vs._back_button != null
+			and vs._row.position.y + 340.0 < vs._back_button.position.y,
+		"row bottom=%s button top=%s" % [str(vs._row.position.y + 340.0) if vs._row != null else "?", str(vs._back_button.position.y) if vs._back_button != null else "?"])
 	# A3b — the 2026-11-30 two-phone test: Damith (Lv 1) created the
 	# match, so Bm (Lv 2) is seat 1. The 2p payload used to omit
 	# "your_seat", so the screen kept my_seat = 0 and showed Bm's own
@@ -141,6 +200,12 @@ func _run() -> void:
 	vs2.queue_free()
 	await _frames(2)
 	# Hold ~0.3 s, then the burst: ~20 coins from both cards.
+	# (Reset the hold timer first: the engine's own _process ticks
+	# during A3b's awaits already advanced it an unpredictable
+	# amount, which made this check a timing flake — failing 3/3 at
+	# baseline and 2/3 after the fix. The hold itself is what is
+	# under test, not the frames that elapsed before it.)
+	vs.state_t = 0.0
 	vs._process(0.2)
 	_check("vs A4: still found during the 0.3 s hold", vs.state_name() == "found", vs.state_name())
 	vs._process(0.2)
@@ -312,6 +377,78 @@ func _run() -> void:
 	if _main._lobby_active:
 		_main._cancel_lobby()
 		await _frames(3)
+
+	# ---- Part C: Issue 2 — BACK cancels cleanly, in both states ----
+	# C1: cancel-during-search deletes the queue row (verified against
+	# the mock, not just a flag) and leaves clean state.
+	_main._show_home()
+	await _frames(5)
+	_main._open_mode_choice()
+	await _frames(3)
+	_main._start_matchmaking(100, "", 2)
+	await get_tree().create_timer(1.0).timeout
+	_check("vs C1: third search opens the VS screen", _main._vs_active)
+	var queue_before: Variant = await _mock_get_json("/rest/v1/matchmaking_queue?id=eq." + Supabase.user_id.uri_encode())
+	_check("vs C1: queue row exists while searching",
+		queue_before is Array and not (queue_before as Array).is_empty(),
+		"rows=%s" % str(queue_before))
+	_main._cancel_vs_search()
+	await get_tree().create_timer(1.0).timeout # let the async DELETE land
+	_check("vs C1: cancel closes the VS screen",
+		_main._vs == null and not _main._vs_active)
+	_check("vs C1: cancel stops the search", not _main._searching_active)
+	var queue_after: Variant = await _mock_get_json("/rest/v1/matchmaking_queue?id=eq." + Supabase.user_id.uri_encode())
+	_check("vs C1: queue row is gone after cancel",
+		queue_after is Array and (queue_after as Array).is_empty(),
+		"rows=%s" % str(queue_after))
+
+	# C2: cancel-AFTER-match-found still escapes, and a late `matched`
+	# for the cancelled match opens neither the board nor the lobby.
+	# Net._p2p_match_id is set by hand to model the real post-found
+	# state (in the live flow join_match set it; here match_found is
+	# driven directly, so Net never saw the join).
+	Net._p2p_match_id = "match-vs-2p"
+	Net._p2p_searching = false
+	_main._start_matchmaking(100, "", 2)
+	await get_tree().create_timer(0.5).timeout
+	_check("vs C2: fourth search opens the VS screen", _main._vs_active)
+	_main._on_match_found(_payload_2p())
+	_check("vs C2: match_found shows the opponent", _main._vs.opponent_names() == ["vishan"])
+	_check("vs C2: back button visible after match found",
+		_main._vs != null and _main._vs._back_button != null and _main._vs._back_button.visible)
+	_main._vs._back_button.pressed.emit() # the real button, not the handler
+	await _frames(3)
+	_check("vs C2: BACK after found closes the VS screen",
+		_main._vs == null and not _main._vs_active)
+	_check("vs C2: BACK after found stops the search", not _main._searching_active)
+	_check("vs C2: BACK after found opens no match", _main._match == null)
+	_check("vs C2: cancel records the cancelled match id",
+		_main.get("_vs_cancelled_match_id") == "match-vs-2p", str(_main.get("_vs_cancelled_match_id")))
+	_main._on_matched(_payload_2p()) # late mesh connect for the cancelled match
+	await _frames(3)
+	_check("vs C2: late matched for the cancelled match opens no board",
+		_main._match == null, "match=%s" % str(_main._match))
+	_check("vs C2: late matched for the cancelled match opens no lobby",
+		not _main._lobby_active, "lobby=%s" % str(_main._lobby_active))
+
+	# C3: search-again-after-cancel — a fresh search works immediately
+	# (no stale queue row, no stale epoch blocking it).
+	_main._start_matchmaking(100, "", 2)
+	await get_tree().create_timer(1.0).timeout
+	_check("vs C3: search again after cancel opens the VS screen", _main._vs_active)
+	_check("vs C3: fresh search is searching again",
+		_main._vs != null and _main._vs.state_name() == "searching",
+		_main._vs.state_name() if _main._vs != null else "no vs")
+	_check("vs C3: fresh search clears the cancelled match id",
+		_main.get("_vs_cancelled_match_id") == "", str(_main.get("_vs_cancelled_match_id")))
+	var queue_again: Variant = await _mock_get_json("/rest/v1/matchmaking_queue?id=eq." + Supabase.user_id.uri_encode())
+	_check("vs C3: fresh search re-inserts the queue row",
+		queue_again is Array and not (queue_again as Array).is_empty(),
+		"rows=%s" % str(queue_again))
+	_check("vs C3: fresh search is actually searching on Net",
+		Net.is_p2p_searching(), "searching=%s" % str(Net.is_p2p_searching()))
+	_main._cancel_vs_search()
+	await _frames(3)
 	_finish()
 
 func _finish() -> void:

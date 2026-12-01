@@ -251,6 +251,28 @@ var _p2p_players: Array = [] # seat-ordered [{id, name, level, stake, seat}]
 var _p2p_my_seat := 0
 var _p2p_my_id := ""
 var _p2p_failed := false
+## Cancel guards (2026-12-01, VS BACK button): a cancel must win
+## cleanly over a match found at the same moment, and a fresh search
+## after a cancel must work immediately.
+## _p2p_epoch is bumped on every cancel AND every new search start:
+## an operation that captured an older epoch aborts instead of
+## joining a stale match. The epoch — not a sticky bool — is the
+## guard, on purpose: a bool stays set until a new search starts, and
+## it wrongly blocked an EXPLICIT later join (supabase_mock_test:
+## cancel -> direct join_match of a formed invite match must still
+## work). An explicit new join uses the current epoch and proceeds;
+## only continuations captured before the cancel/new-search abort.
+## _p2p_match_epoch is the epoch the CURRENT match began under
+## (set in _begin_p2p_match, cleared in _clear_p2p): a mesh connect
+## for a superseded match is ignored in _p2p_maybe_connected.
+var _p2p_epoch := 0
+var _p2p_match_epoch := -1 # epoch the current match began under (-1 = none)
+
+## Current P2P match id ("" = none). Main reads this when cancelling
+## the VS screen so a late `matched` for THAT match can be ignored
+## while later matches still open normally.
+func p2p_match_id() -> String:
+	return _p2p_match_id
 
 ## Peer ids of the other players in this P2P match (seat+1, plan §1.5).
 func _p2p_opponent_peer_ids() -> Array:
@@ -645,6 +667,10 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	if sb == null or not sb.configured or sb.user_id == "":
 		queue_failed.emit("Sign in to play online — random matches need your account.")
 		return
+	# A fresh search starts a fresh epoch (see the cancel-guard
+	# comment): any join/tick captured under the cancelled search
+	# aborts, and this search can match normally.
+	_p2p_epoch += 1
 	_p2p_my_id = sb.user_id
 	_p2p_search = {"name": player_name, "level": level, "table": table, "stake": stake, "mode": mode, "strict": strict}
 	_p2p_search_elapsed = 0.0
@@ -774,9 +800,19 @@ static func is_not_in_queue_error(data: Dictionary) -> bool:
 ## mesh. Returns true once the mesh start began. Returns false when
 ## the row is missing / not mine / not joinable yet — the caller keeps
 ## polling; the next tick retries. A failed join NEVER stops the search.
-func join_match(match_id: String, known_row: Dictionary = {}) -> bool:
+## `expected_epoch` (tick/settle callers): the epoch the caller
+## captured when ITS poll started. A join whose fetch returns after a
+## cancel — or after a newer search bumped the epoch — aborts instead
+## of opening the board for a match the player already escaped from.
+## Callers without an epoch pass -1 (the current epoch at entry).
+func join_match(match_id: String, known_row: Dictionary = {}, expected_epoch: int = -1) -> bool:
 	if match_id == "":
 		return false
+	# No sticky cancelled check here on purpose: an explicit new join
+	# (e.g. an invite match formed after a random search was cancelled)
+	# uses the current epoch and proceeds. Only continuations that
+	# captured an OLD epoch abort (see the two checks below).
+	var epoch_want := expected_epoch if expected_epoch >= 0 else _p2p_epoch
 	if _p2p_joining:
 		print("[MATCH] join_match %s skipped: a join is already in progress" % match_id)
 		return false
@@ -795,6 +831,13 @@ func join_match(match_id: String, known_row: Dictionary = {}) -> bool:
 			_p2p_migrating = false
 			return false
 		row = await sb.get_match_by_id(match_id)
+		# Superseded (cancel, or a newer search) while the fetch was
+		# in flight: the board must NOT open for this match.
+		if _p2p_epoch != epoch_want:
+			print("[MATCH] join_match %s aborted: superseded while fetching the row" % match_id)
+			_p2p_joining = false
+			_p2p_migrating = false
+			return false
 	# Validate with the pure static (same check the autoload runs).
 	# load() here is the -s-safe way to reach it: no autoload
 	# identifier, no class_name on the MatchState script.
@@ -815,6 +858,16 @@ func join_match(match_id: String, known_row: Dictionary = {}) -> bool:
 			match_notice.emit("Couldn't join that match (%s). Still searching…" % reason)
 		_p2p_joining = false
 		# R3: a dead migration must not leak its flag (see above).
+		_p2p_migrating = false
+		return false
+	# Last check before the row is stored / the mesh starts: a cancel
+	# that landed after the fetch (or after a newer search bumped the
+	# epoch) must still win — and it must win BEFORE MatchState is
+	# polluted with a stale match. No await runs between here and
+	# _begin_p2p_match, so this is the final gate.
+	if _p2p_epoch != epoch_want:
+		print("[MATCH] join_match %s aborted: superseded before the mesh started" % match_id)
+		_p2p_joining = false
 		_p2p_migrating = false
 		return false
 	var players: Array = []
@@ -841,6 +894,8 @@ func start_match_discovery(group_id: String, mode: String = "2p") -> void:
 		if sb == null or sb.user_id == "":
 			return
 		_p2p_my_id = sb.user_id
+	# Fresh search, fresh epoch (see start_p2p_search).
+	_p2p_epoch += 1
 	_discovery_group_id = group_id
 	_discovery_mode = mode
 	_discovery_active = true
@@ -868,6 +923,10 @@ func _p2p_tick() -> void:
 	if not _p2p_searching and not _p2p_invite_searching and not _discovery_active:
 		return
 	_p2p_poll_busy = true
+	# The epoch this tick runs under: a join it triggers carries this
+	# epoch, so a cancel (or a newer search) mid-tick aborts the join
+	# inside join_match instead of opening a stale board.
+	var tick_epoch := _p2p_epoch
 	var sb3 := _sb()
 	if sb3 == null:
 		_p2p_poll_busy = false
@@ -883,7 +942,7 @@ func _p2p_tick() -> void:
 			var data: Dictionary = res.get("data", {})
 			if bool(data.get("matched", false)):
 				print("[MATCH] find_match matched! match_id=%s" % String(data.get("match_id", "")))
-				await join_match(String(data.get("match_id", "")))
+				await join_match(String(data.get("match_id", "")), {}, tick_epoch)
 				_p2p_poll_busy = false
 				return
 			elif is_not_in_queue_error(data):
@@ -906,7 +965,7 @@ func _p2p_tick() -> void:
 				var prowl: Dictionary = MatchStateScript0.pick_match_row(prow, _p2p_my_id, "", String(_p2p_search.get("mode", "2p")))
 				if not prowl.is_empty():
 					print("[MATCH] not-in-queue but a match already exists %s — joining it, no re-queue" % String(prowl.get("id", "")))
-					await join_match(String(prowl.get("id", "")), prowl)
+					await join_match(String(prowl.get("id", "")), prowl, tick_epoch)
 					_p2p_poll_busy = false
 					return
 				# Self-heal (2026-11-28): my queue row is gone and no
@@ -932,7 +991,7 @@ func _p2p_tick() -> void:
 		var MatchStateScript: GDScript = load("res://scripts/match_state.gd")
 		var row: Dictionary = MatchStateScript.pick_match_row(rows, _p2p_my_id, "", String(_p2p_search.get("mode", "2p")))
 		if not row.is_empty():
-			await join_match(String(row.get("id", "")), row)
+			await join_match(String(row.get("id", "")), row, tick_epoch)
 			_p2p_poll_busy = false
 			return
 	# 2. Invite resolution: create_match_from_invites (idempotent —
@@ -959,7 +1018,7 @@ func _p2p_tick() -> void:
 			pre_row = MatchStateScript2.pick_match_row(pre_mrows, _p2p_my_id, gid, gmode)
 		if not pre_row.is_empty():
 			print("[MATCH] invite pre-RPC poll found match %s — joining it, no RPC call" % String(pre_row.get("id", "")))
-			await join_match(String(pre_row.get("id", "")), pre_row)
+			await join_match(String(pre_row.get("id", "")), pre_row, tick_epoch)
 			_p2p_poll_busy = false
 			return
 		# Single-flight (round 4): if an RPC for this group is already
@@ -987,7 +1046,7 @@ func _p2p_tick() -> void:
 				var data2: Dictionary = res2.get("data", {})
 				if bool(data2.get("ok", false)):
 					print("[MATCH] create_match_from_invites ok! match_id=%s" % String(data2.get("match_id", "")))
-					await join_match(String(data2.get("match_id", "")))
+					await join_match(String(data2.get("match_id", "")), {}, tick_epoch)
 					_p2p_poll_busy = false
 					return
 				print("[MATCH] INVITE_RPC answered ok=false: %s" % JSON.stringify(data2))
@@ -1000,7 +1059,7 @@ func _p2p_tick() -> void:
 			return
 		var grow: Dictionary = MatchStateScript2.pick_match_row(grows, _p2p_my_id, gid, gmode)
 		if not grow.is_empty():
-			await join_match(String(grow.get("id", "")), grow)
+			await join_match(String(grow.get("id", "")), grow, tick_epoch)
 			_p2p_poll_busy = false
 			return
 		# The OTHER side may have formed the match (its RPC returned
@@ -1012,7 +1071,7 @@ func _p2p_tick() -> void:
 			return
 		var mrow: Dictionary = MatchStateScript2.pick_match_row(mrows, _p2p_my_id, gid, gmode)
 		if not mrow.is_empty():
-			await join_match(String(mrow.get("id", "")), mrow)
+			await join_match(String(mrow.get("id", "")), mrow, tick_epoch)
 			_p2p_poll_busy = false
 			return
 	# 3. Invite discovery (sender side): a match I am in, preferring
@@ -1025,7 +1084,7 @@ func _p2p_tick() -> void:
 		var MatchStateScript3: GDScript = load("res://scripts/match_state.gd")
 		var drow: Dictionary = MatchStateScript3.pick_match_row(drows, _p2p_my_id, _discovery_group_id, _discovery_mode)
 		if not drow.is_empty():
-			await join_match(String(drow.get("id", "")), drow)
+			await join_match(String(drow.get("id", "")), drow, tick_epoch)
 			_p2p_poll_busy = false
 			return
 	_p2p_poll_busy = false
@@ -1035,7 +1094,19 @@ func _p2p_tick() -> void:
 ## CANCEL PATH (2026-11-28): this DELETES the queue row — it never sets
 ## a status on it (matchmaking_queue has no status column at all). A
 ## status='waiting' filter in find_match is therefore harmless.
-func cancel_p2p_search() -> void:
+## CANCEL AFTER MATCH FOUND (2026-12-01, VS BACK button): cancelling
+## once a match exists must ALSO tell the peer (bye). Expiring the
+## matches row is VS-only (expire_match_row=true, passed by Main's
+## _cancel_vs_search): a random search's next poll must not re-pick a
+## match the player escaped from. A plain cancel leaves the row alone
+## — invite/discovery flows re-join that row afterwards, and expiring
+## it there broke supabase_mock_test (the formed invite match vanished
+## from every later poll). The epoch bump (see the cancel-guard
+## comment) makes a late async completion — a join_match fetch, a
+## tick, a mesh connect — abort instead of opening the board for the
+## cancelled match.
+func cancel_p2p_search(expire_match_row: bool = false) -> void:
+	_p2p_epoch += 1
 	_p2p_searching = false
 	_p2p_search_starting = false
 	_p2p_invite_searching = false
@@ -1047,6 +1118,10 @@ func cancel_p2p_search() -> void:
 		var sb4 := _sb()
 		if sb4 != null:
 			sb4.queue_delete(_p2p_my_id)
+			if _p2p_match_id != "":
+				sb4.send_broadcast(P2PSignalling.bye_message(_p2p_my_id))
+				if expire_match_row:
+					sb4.expire_match(_p2p_match_id)
 	_clear_p2p()
 	# R3: search/match cancelled — same fresh-budget reset as _fail_p2p.
 	_p2p_migrating = false
@@ -1067,6 +1142,8 @@ func start_p2p_invite(group_id: String, player_name: String, level: int, stake: 
 	if sb5 == null or not sb5.configured or sb5.user_id == "":
 		queue_failed.emit("Sign in to play online — invites need your account.")
 		return
+	# Fresh search, fresh epoch (see start_p2p_search).
+	_p2p_epoch += 1
 	_p2p_my_id = sb5.user_id
 	# Round 4: the invite supersedes any running random search.
 	# The incident (2026-11-28 05:18) was exactly this overlap: a
@@ -1139,6 +1216,8 @@ static func p2p_matched_payload(players: Array, my_seat: int, match_id: String) 
 ## their back).
 func _begin_p2p_match(match_id: String, players: Array) -> void:
 	print("[MATCH] P2P_BEGIN match=%s players=%d" % [match_id, players.size()])
+	# No cancelled guard here: join_match already gated this call on
+	# the epoch, and an explicit new join must be able to begin.
 	# Double-mesh guard (round 4): two concurrent join_match calls
 	# can both reach here. Tear any existing mesh/match down FIRST —
 	# _clear_p2p is idempotent, so a second begin always starts from
@@ -1164,6 +1243,10 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	_p2p_invite_searching = false
 	_discovery_active = false
 	_p2p_match_id = match_id
+	# The match begins under the current epoch: a mesh connect that
+	# arrives after a cancel / newer search bumped the epoch is stale
+	# and must not open the board (_p2p_maybe_connected checks this).
+	_p2p_match_epoch = _p2p_epoch
 	_p2p_players = players.duplicate(true)
 	_p2p_connect_elapsed = 0.0
 	_p2p_offer_retry_accum = 0.0
@@ -1244,6 +1327,7 @@ func _p2p_settle_tick() -> void:
 	if _p2p_match_id == "" or _p2p_all_connected or _p2p_failed or _p2p_joining:
 		return
 	_p2p_settle_busy = true
+	var settle_epoch := _p2p_epoch
 	var sb := _sb()
 	var ms := _match_state()
 	if sb == null or ms == null:
@@ -1258,6 +1342,8 @@ func _p2p_settle_tick() -> void:
 	_p2p_settle_busy = false
 	if newer.is_empty():
 		return
+	if _p2p_epoch != settle_epoch:
+		return # cancelled while polling — never migrate to a new match
 	var from_id := _p2p_match_id
 	var to_id := String(newer.get("id", ""))
 	print("[MATCH] SETTLE_MIGRATE from=%s to=%s — newer match with the same players" % [from_id, to_id])
@@ -1265,7 +1351,7 @@ func _p2p_settle_tick() -> void:
 	# 20 s budget — _begin_p2p_match only resets it for a fresh match.
 	_p2p_migrating = true
 	_clear_p2p()
-	await join_match(to_id, newer)
+	await join_match(to_id, newer, settle_epoch)
 
 ## Create one WebRTCPeerConnection for a remote peer (untyped — see
 ## the state comment above) and wire its 3 signals. Returns null when
@@ -1504,6 +1590,10 @@ func _on_p2p_peer_disconnected(peer_id: int) -> void:
 ## raw connection reports CONNECTED (backup — the sandbox never gets
 ## here, UDP blocked, so this is phone-proven only: T1/T2).
 func _p2p_maybe_connected() -> void:
+	# The match's epoch was superseded (cancel, or a newer search
+	# began) while connecting: the board must not open for it.
+	if _p2p_match_epoch >= 0 and _p2p_epoch != _p2p_match_epoch:
+		return
 	if _p2p_all_connected or _p2p_failed or _mesh == null:
 		return
 	var expected := _p2p_opponent_peer_ids()
@@ -1703,6 +1793,7 @@ func _clear_p2p() -> void:
 	# _fail_p2p, cancel_p2p_search, stop_all_net (and join_match
 	# clears a dead migration's flag on its failure returns).
 	_p2p_match_id = ""
+	_p2p_match_epoch = -1
 	_p2p_players = []
 	var sb12 := _sb()
 	if sb12 != null:
