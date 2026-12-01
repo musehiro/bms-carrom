@@ -279,6 +279,15 @@ func _lock_entry_stake() -> void:
 	if _is_staked_mode() and not entry_paid:
 		if your_stake <= 0 or Save.spend_coins(your_stake):
 			entry_paid = true
+			# V6 pairing (2026-12-01): record the unsettled stake —
+			# the deduction is saved immediately (spend_coins saves),
+			# but no result has settled it yet. If the app is killed
+			# mid-match, Save recovers it at the next launch (the Dec
+			# 1 coin loss: 8x100 locked, no match ever finished).
+			# _show_result clears it once the stake is settled.
+			if your_stake > 0:
+				Save.pending_stake = your_stake
+				Save.save()
 
 ## v8: a match against a local computer opponent (solo practice or a
 ## World Tour bot). Both run the AI locally; only the stakes differ.
@@ -917,6 +926,12 @@ func _show_result() -> void:
 		return
 	result_shown = true
 	phase = "over"
+	# V6 pairing (2026-12-01): the entry stake is settled by this
+	# result (win -> pot held, loss -> gone, draw -> refunded) — so
+	# the unfinished-match record clears here. A match that never
+	# reaches this point keeps Save.pending_stake set, and Save
+	# recovers it at the next launch.
+	Save.pending_stake = 0
 	# F5: a result must never leave the tree paused (e.g. an opponent
 	# leaving while the pause menu is open) — the result screen runs
 	# unpaused.

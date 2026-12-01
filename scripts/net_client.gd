@@ -107,6 +107,15 @@ const TRANSPORT_LEGACY_ENET := 2
 var transport := TRANSPORT_P2P
 ## P2P connection timeout (plan §1.4): 20 s from offer to CONNECTED.
 const P2P_CONNECT_TIMEOUT := 20.0
+## Random-search timeout (V6 pairing, 2026-12-01): a random search
+## that never matches must END. The Dec 1 retest sat on the VS
+## "Searching" screen for ~24 min with no toast and no way out:
+## nothing bounded the random search (the invite search has a 180 s
+## timeout; the random search had none, on either side — Net only
+## widened the level window at 30 s, Main's _process has no timeout
+## for the internet/VS mode). Two phones searching at once normally
+## pair in seconds; 120 s is a generous bound for a 4p search too.
+const P2P_SEARCH_TIMEOUT := 120.0
 ## P2P offer retry interval (2026-11-28 match-start fix): the first
 ## offer goes out before the peer joins the match channel, so it is
 ## re-issued every 2 s until the peer answers (see _p2p_retry_offers).
@@ -213,6 +222,9 @@ var _p2p_search_starting := false # insert in flight — the first tick
 	# and find_match answered "You are not in the queue.").
 var _p2p_search := {} # {name, level, table, stake, mode, strict}
 var _p2p_search_elapsed := 0.0
+var _p2p_last_find_error := "" # last find_match error already toasted
+	# (V6 pairing — dedup, like the validate-fail pair below: the
+	# tick retries every 2 s, so the same error must not toast-spam).
 var _p2p_widened := false # ±4 window after 30 s (plan §1.3)
 var _p2p_poll_accum := 0.0
 var _p2p_poll_busy := false # ONE flag for the whole tick (find_match +
@@ -324,6 +336,13 @@ func _process(delta: float) -> void:
 		_p2p_search_elapsed += delta
 		if _p2p_search_elapsed >= 30.0 and not _p2p_widened:
 			_p2p_widened = true
+		# V6 pairing (2026-12-01): bound the search — see
+		# P2P_SEARCH_TIMEOUT. _fail_p2p deletes the queue row and
+		# emits queue_failed, so Main closes the VS screen and
+		# toasts the reason instead of searching forever.
+		if search_timed_out(_p2p_search_elapsed):
+			_fail_p2p("No opponent found in 2 minutes — try searching again, or play NEARBY on the same Wi-Fi.")
+			return
 	# ONE unified tick serves the random search, the invite resolution
 	# AND the invite discovery (B2/B3): a single 2 s cadence, a single
 	# busy flag held for the whole tick, so polls can never overlap and
@@ -648,6 +667,13 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	_p2p_my_id = sb.user_id
 	_p2p_search = {"name": player_name, "level": level, "table": table, "stake": stake, "mode": mode, "strict": strict}
 	_p2p_search_elapsed = 0.0
+	# V6 pairing: a fresh search starts from a clean failure state —
+	# a previous search that timed out / failed left _p2p_failed set
+	# (only _begin_p2p_match and stop_all_net cleared it), and the
+	# last find_match error must be announceable again on the new
+	# search.
+	_p2p_failed = false
+	_p2p_last_find_error = ""
 	_p2p_widened = widen
 	_p2p_poll_accum = P2P_POLL_INTERVAL
 	# DO NOT reset _p2p_poll_busy here (round 4): a tick may be in
@@ -728,6 +754,12 @@ func _queue_insert_async(player_name: String, level: int, table: int, stake: int
 	var row := queue_row(_p2p_my_id, player_name, level, table, stake, mode)
 	var sb2 := _sb()
 	if sb2 == null:
+		# V6 pairing: no Supabase client at all — fail LOUD, never
+		# silent. The old bare `return false` left _p2p_search_starting
+		# set and the VS screen on "Searching" forever with no toast.
+		_p2p_searching = false
+		_p2p_search_starting = false
+		queue_failed.emit("Could not join the matchmaking queue (no connection to the game services). Try again.")
 		return false
 	var res = await sb2.queue_insert(row)
 	if not _p2p_search_starting:
@@ -766,6 +798,32 @@ func _queue_insert_async(player_name: String, level: int, table: int, stake: int
 ## against a row that does not exist. Pure — unit-tested.
 static func is_not_in_queue_error(data: Dictionary) -> bool:
 	return String(data.get("error", "")) == NOT_IN_QUEUE_ERROR
+
+## Pure helper for the random-search timeout (V6 pairing, 2026-12-01).
+## Pure — unit-tested.
+static func search_timed_out(elapsed: float, timeout: float = P2P_SEARCH_TIMEOUT) -> bool:
+	return elapsed >= timeout
+
+## Pure helper (V6 pairing, 2026-12-01): the find_match error worth
+## surfacing, if any. find_match answers {matched:false} with NO error
+## while no opponent is queued yet (normal — keep polling silently),
+## and with error "You are not in the queue." when my row is gone
+## (the self-heal branch handles that). Any OTHER error is a real
+## reason pairing cannot happen — e.g. "A player staked more coins
+## than they own." (the RPC deletes the bad row, so the next tick says
+## "not in queue", the self-heal re-inserts, and the cycle repeats
+## forever with no toast — the Dec 1 stall). Returns "" when there is
+## nothing to surface. Pure — unit-tested.
+static func find_match_error(data: Dictionary) -> String:
+	if bool(data.get("matched", false)):
+		return ""
+	var raw = data.get("error", "")
+	if raw == null:
+		return ""
+	var err := String(raw)
+	if err == "" or err == NOT_IN_QUEUE_ERROR:
+		return ""
+	return err
 
 ## ONE shared entry into a formed Supabase match (B1): fetch the row
 ## (unless the caller already has it from a poll), verify I am in it
@@ -918,6 +976,21 @@ func _p2p_tick() -> void:
 				var s := _p2p_search
 				var healed = await sb3.queue_insert(queue_row(_p2p_my_id, String(s.get("name", "Player")), int(s.get("level", 1)), int(s.get("table", 0)), int(s.get("stake", 0)), String(s.get("mode", "2p"))))
 				print("[MATCH] self-heal re-insert ok=%s" % str(bool(healed.get("ok", false))))
+			else:
+				# V6 pairing: a matched:false answer WITH an error is
+				# not "no opponent yet" — it is the reason pairing
+				# cannot happen (e.g. the stake check deleted a row).
+				# Toast it once per distinct error (match_notice —
+				# the search keeps polling: the bad row may be the
+				# opponent's, and the search timeout bounds the wait
+				# when it is mine). Without this the search spins on
+				# the VS screen forever with no reason shown.
+				var ferr := find_match_error(data)
+				if ferr != "":
+					print("[MATCH] find_match error (still searching): %s" % ferr)
+					if ferr != _p2p_last_find_error:
+						_p2p_last_find_error = ferr
+						match_notice.emit(ferr)
 		else:
 			# 404 / 5xx / network error: TRANSIENT — log it and keep
 			# polling. The next tick retries (2026-11-28: the one
@@ -1039,6 +1112,11 @@ func cancel_p2p_search() -> void:
 	_p2p_searching = false
 	_p2p_search_starting = false
 	_p2p_invite_searching = false
+	# V6 pairing: a cancelled search is definitively over — its
+	# failure state and last find_match error must not leak into the
+	# next search (same fresh-state rule as start_p2p_search).
+	_p2p_failed = false
+	_p2p_last_find_error = ""
 	_p2p_rpc_in_flight.clear() # a cancelled search never leaves a
 		# stale single-flight entry behind (defensive; the in-flight
 		# tick erases its own entry when its await returns).

@@ -46,9 +46,13 @@ var _stub: FakeSupabase = null
 var _live_row := {}
 var _found_payloads := {}
 var _fail_msgs: Array = [] # queue_failed messages captured by _on_fail_capture (t12d)
+var _notice_msgs: Array = [] # match_notice messages captured by _on_notice_capture (t13c)
 
 func _on_fail_capture(msg: String) -> void:
 	_fail_msgs.append(msg)
+
+func _on_notice_capture(msg: String) -> void:
+	_notice_msgs.append(msg)
 
 ## Fake Supabase: the REST surface Net touches on the match path.
 ## Synchronous stubs — Net awaits them, the values land at once.
@@ -795,7 +799,267 @@ func _run() -> void:
 		"toast=%s" % fail_text)
 	fail_net.queue_free()
 	await _frames(2)
+
+	# ---- (t13) V6 PAIRING (2026-12-01): the Dec 1 retest sat on the
+	# VS "Searching" screen for ~24 min with no toast and no way out
+	# — both phones searching, neither ever seeing the other. The
+	# v2->v5 code diff touches nothing in queue entry / find_match /
+	# Main / VS / SQL (only post-match WebRTC + board gestures), and
+	# every KNOWN failure in that path already fails loud (queue
+	# insert failure, webrtc fail-fast, 20 s mesh watchdog all emit
+	# queue_failed -> Main closes the VS screen + toast). What the
+	# path lacked was a BOUND on a search that never matches and any
+	# surfacing of find_match's own error text — so a search that
+	# cannot pair (stake check deleting a row every tick, RPC
+	# errors, level gap) spun forever, silently.
+	# (t13a) The pure helpers exist and classify correctly. Reached
+	# defensively (Callable.is_valid is false on unfixed code — no
+	# abort, the checks fail cleanly instead).
+	var NetScript: GDScript = load("res://scripts/net_client.gd")
+	var net_consts: Dictionary = NetScript.get_script_constant_map()
+	_check("ms t13a: P2P_SEARCH_TIMEOUT is 120 s",
+		float(net_consts.get("P2P_SEARCH_TIMEOUT", -1)) == 120.0,
+		"consts=%s" % JSON.stringify(net_consts))
+	var fme_call := Callable(NetClient.new(), "find_match_error")
+	_check("ms t13a: find_match_error exists",
+		fme_call.is_valid())
+	if fme_call.is_valid():
+		_check("ms t13a: matched=true has no error to surface",
+			String(fme_call.call({"matched": true, "match_id": "m1", "error": "x"})) == "")
+		_check("ms t13a: matched=false with no error is silent (no opponent yet)",
+			String(fme_call.call({"matched": false})) == "")
+		_check("ms t13a: not-in-queue error is the self-heal's job, not a notice",
+			String(fme_call.call({"matched": false, "error": "You are not in the queue."})) == "")
+		_check("ms t13a: stake error is surfaced",
+			String(fme_call.call({"matched": false, "error": "A player staked more coins than they own."})) == "A player staked more coins than they own.")
+		_check("ms t13a: null error is silent, never a String(null) abort",
+			String(fme_call.call({"matched": false, "error": null})) == "")
+	var sto_call := Callable(NetClient.new(), "search_timed_out")
+	_check("ms t13a: search_timed_out exists",
+		sto_call.is_valid())
+	if sto_call.is_valid():
+		_check("ms t13a: 119.9 s has not timed out",
+			bool(sto_call.call(119.9)) == false)
+		_check("ms t13a: 120.0 s has timed out",
+			bool(sto_call.call(120.0)) == true)
+		_check("ms t13a: custom timeout bound is honoured",
+			bool(sto_call.call(60.0, 60.0)) == true and bool(sto_call.call(59.9, 60.0)) == false)
+
+	# (t13b) A random search that never matches ENDS at 120 s: the
+	# failure is surfaced (queue_failed "No opponent found…") and
+	# the search stops — the VS screen can never trap the player
+	# forever again. Driven from 119 s so the check is fast.
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	_stub.find_match_res = {"ok": true, "status": 200, "data": {"matched": false}}
+	_stub.queue_delete_calls.clear()
+	_fail_msgs.clear()
+	var tout: Node = NetClient.new()
+	tout.name = "NetTimeout"
+	add_child(tout)
+	tout._p2p_my_id = "id-me"
+	tout._p2p_searching = true
+	tout._p2p_search_starting = false
+	tout._p2p_search = {"name": "Bm", "level": 2, "table": 0, "stake": 100, "mode": "2p", "strict": false}
+	tout._p2p_search_elapsed = 119.0
+	tout._p2p_poll_accum = 0.0
+	tout.queue_failed.connect(_on_fail_capture)
+	tout._process(0.5)
+	_check("ms t13b: no failure at 119.5 s",
+		not bool(tout._p2p_failed) and bool(tout._p2p_searching))
+	tout._process(0.5)
+	_check("ms t13b: search fails at 120 s",
+		bool(tout._p2p_failed),
+		"failed=%s searching=%s" % [str(tout._p2p_failed), str(tout._p2p_searching)])
+	_check("ms t13b: search stops polling at the timeout",
+		not bool(tout._p2p_searching))
+	var tout_text := String(_fail_msgs[0]) if not _fail_msgs.is_empty() else ""
+	_check("ms t13b: timeout toast says no opponent was found",
+		tout_text.contains("No opponent found"),
+		"toast=%s" % tout_text)
+	_check("ms t13b: timeout deletes the queue row",
+		_stub.queue_delete_calls.has("id-me"),
+		"deletes=%s" % JSON.stringify(_stub.queue_delete_calls))
+	tout.queue_free()
+	await _frames(2)
+
+	# (t13c) find_match's own error is SURFACED, not swallowed: the
+	# stake-check error toasts once (match_notice, search keeps
+	# polling — the bad row may be the opponent's), never spams, and
+	# never fails the search outright on that tick.
+	_stub.sent.clear()
+	_stub.poll_rows = []
+	_stub.queue_insert_calls.clear()
+	_stub.find_match_res = {"ok": true, "status": 200,
+		"data": {"matched": false, "error": "A player staked more coins than they own."}}
+	_fail_msgs.clear()
+	_notice_msgs.clear()
+	var serr: Node = NetClient.new()
+	serr.name = "NetStakeErr"
+	add_child(serr)
+	serr._p2p_my_id = "id-me"
+	serr._p2p_searching = true
+	serr._p2p_search = {"name": "Bm", "level": 2, "table": 0, "stake": 100, "mode": "2p", "strict": false}
+	serr._p2p_widened = false
+	serr.match_notice.connect(_on_notice_capture)
+	serr.queue_failed.connect(_on_fail_capture)
+	serr._p2p_tick()
+	await _frames(10)
+	_check("ms t13c: stake error is toasted once",
+		_notice_msgs.size() == 1 and String(_notice_msgs[0]).contains("staked more coins"),
+		"notices=%s" % JSON.stringify(_notice_msgs))
+	_check("ms t13c: stake error does NOT fail the search",
+		bool(serr._p2p_searching) and _fail_msgs.is_empty())
+	_check("ms t13c: stake error does NOT blindly re-queue on that tick",
+		_stub.queue_insert_calls.is_empty(),
+		"queue_insert calls=%d" % _stub.queue_insert_calls.size())
+	serr._p2p_tick()
+	await _frames(10)
+	_check("ms t13c: same stake error does not toast-spam on the next tick",
+		_notice_msgs.size() == 1,
+		"notices=%d" % _notice_msgs.size())
+	serr._clear_p2p()
+	serr.queue_free()
+	await _frames(2)
+
+	# (t13d) Queue insert with no Supabase client at all fails LOUD:
+	# the old bare `return false` left the search starting and the
+	# VS screen on "Searching" forever with no toast. A bare node
+	# (never added to the tree) has no _sb(), so it is the exact case.
+	_fail_msgs.clear()
+	var bare: Node = NetClient.new()
+	bare._p2p_search_starting = true
+	bare.queue_failed.connect(_on_fail_capture)
+	var bare_ok: bool = await bare._queue_insert_async("Bm", 1, 0, 100, "2p")
+	_check("ms t13d: queue insert with no client returns false",
+		bare_ok == false)
+	_check("ms t13d: queue insert with no client emits queue_failed",
+		not _fail_msgs.is_empty() and String(_fail_msgs[0]).contains("matchmaking queue"),
+		"fails=%s" % JSON.stringify(_fail_msgs))
+	_check("ms t13d: queue insert with no client clears the starting flag",
+		not bool(bare._p2p_search_starting))
+	bare.queue_free()
+	await _frames(2)
+
+	# ---- (t14) V6 PAIRING coin loss (2026-12-01): Sulaga lost 800
+	# coins (1000 -> 200) with 5 wins, 0 online wins and NO match
+	# rows today. The only coin deduction in the game is
+	# _lock_entry_stake (match.gd): setup() deducts the stake the
+	# moment a MatchScreen is built (online OR tour), and the ONLY
+	# refund/credit paths live inside _show_result — so a staked
+	# match that never reaches a result (app killed mid-match) loses
+	# the stake with no record. Online locks need a match row (none
+	# today), so the 8x100 came from tour matches abandoned mid-match
+	# (the same unexplained 100/player loss from the Nov 28 stake
+	# tests). The fix mirrors the F9 pending_pot pattern: the lock
+	# records Save.pending_stake, the result clears it, and a launch
+	# refunds any stake left over from an unfinished match.
+	# Snapshot the real Save (scene tests share the developer save —
+	# the coin_loop test does the same snapshot/restore) so t14 never
+	# changes it. pending_stake is read defensively (Object.get
+	# returns null on unfixed code — no abort, the checks fail
+	# cleanly instead).
+	var sv_coins := Save.coins
+	var sv_xp := Save.xp
+	var sv_played := Save.matches_played
+	var sv_won := Save.matches_won
+	var sv_solo := Save.solo_wins
+	var sv_online := Save.online_wins
+	var sv_tour := Save.tour_wins
+	var sv_streak := Save.win_streak
+	var sv_pocketed := Save.total_coins_pocketed
+	var sv_mp := Save.match_points
+	var sv_draws := Save.online_draws
+	var sv_inter := Save.interstitial_counter
+	var sv_pot := Save.pending_pot
+	var sv_stake := _save_pending_stake()
+	var rec_call := Callable(Save, "recover_pending_stake")
+	_check("ms t14a: recover_pending_stake exists",
+		rec_call.is_valid())
+	if rec_call.is_valid():
+		Save.pending_stake = 0
+		Save.coins = 1000
+		Save.save()
+		# (t14a) Recovery is a no-op when nothing is held.
+		_check("ms t14a: recovery refunds 0 when nothing is held",
+			int(rec_call.call()) == 0 and Save.coins == 1000 and _save_pending_stake() == 0)
+		# (t14b) A tour setup LOCKS the stake and RECORDS it: the exact
+		# Dec 1 shape — coins drop at setup, before any shot is taken.
+		# A bare screen (never added — setup runs before _ready in
+		# production, and _update_hud early-returns pre-ready).
+		var lock_screen := MatchScreen.new()
+		lock_screen.setup("tour", 3, 0, "BOT", 1, null, -1, 100, 100, false)
+		_check("ms t14b: tour setup locks the 100 stake at once",
+			Save.coins == 900,
+			"coins=%d" % Save.coins)
+		_check("ms t14b: tour setup records the unsettled stake",
+			_save_pending_stake() == 100,
+			"pending_stake=%d" % _save_pending_stake())
+		# The match is abandoned without a result (app killed): free the
+		# screen — _show_result never runs, so the stake stays held.
+		lock_screen.queue_free()
+		await _frames(2)
+		_check("ms t14b: abandoned match keeps the stake held (the bug)",
+			Save.coins == 900 and _save_pending_stake() == 100)
+		# (t14c) The next launch recovers it: the killed match's stake
+		# comes back in full, exactly once.
+		_check("ms t14c: recovery refunds the killed-match stake",
+			int(rec_call.call()) == 100 and Save.coins == 1000 and _save_pending_stake() == 0,
+			"coins=%d pending=%d" % [Save.coins, _save_pending_stake()])
+		_check("ms t14c: recovery is a no-op the second time (no double refund)",
+			int(rec_call.call()) == 0 and Save.coins == 1000)
+		# (t14d) A match that DOES finish clears the record: lock again,
+		# then drive the loss path on a real added screen — the stake is
+		# settled (lost), so no recovery may fire afterwards.
+		var fin := MatchScreen.new()
+		add_child(fin)
+		await _frames(5)
+		fin.setup("tour", 3, 0, "BOT", 1, null, -1, 100, 100, false)
+		_check("ms t14d: second tour setup locks again",
+			Save.coins == 900 and _save_pending_stake() == 100,
+			"coins=%d pending=%d" % [Save.coins, _save_pending_stake()])
+		Save.interstitial_counter = 1 # after +1: 2 % 3 != 0, no interstitial here
+		fin.rules_state["over"] = true
+		fin.rules_state["winner"] = 1 # opponent seat wins -> loss path
+		fin._show_result()
+		await _frames(3)
+		_check("ms t14d: finished match clears the unsettled stake",
+			_save_pending_stake() == 0,
+			"pending=%d" % _save_pending_stake())
+		_check("ms t14d: finished match does not refund the lost stake",
+			Save.coins == 900,
+			"coins=%d" % Save.coins)
+		_check("ms t14d: no recovery after a settled match",
+			int(rec_call.call()) == 0 and Save.coins == 900)
+		fin.queue_free()
+		await _frames(2)
+	# Restore the developer save exactly.
+	Save.coins = sv_coins
+	Save.xp = sv_xp
+	Save.matches_played = sv_played
+	Save.matches_won = sv_won
+	Save.solo_wins = sv_solo
+	Save.online_wins = sv_online
+	Save.tour_wins = sv_tour
+	Save.win_streak = sv_streak
+	Save.total_coins_pocketed = sv_pocketed
+	Save.match_points = sv_mp
+	Save.online_draws = sv_draws
+	Save.interstitial_counter = sv_inter
+	Save.pending_pot = sv_pot
+	if rec_call.is_valid():
+		Save.pending_stake = sv_stake
+	Save.save()
 	_finish()
+
+## Save.pending_stake, read defensively: -1 when the field does not
+## exist (unfixed code) — Object.get returns null for a missing
+## property instead of aborting the run.
+func _save_pending_stake() -> int:
+	var v = Save.get("pending_stake")
+	if v == null:
+		return -1
+	return int(v)
 
 func _finish() -> void:
 	if _done:
