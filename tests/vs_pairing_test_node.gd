@@ -256,6 +256,15 @@ func _run() -> void:
 	Save.account_verified = true
 	Save.player_name = "Bm"
 	Save.coins = 1000
+	# v8.1: start from a clean session — a stale refresh token left
+	# in the save file by an earlier suite would fail
+	# restore_session(), and Main now (correctly, per the brief)
+	# routes a failed restore to the auth screen instead of home.
+	# Part B is about matchmaking, not session restore, so it starts
+	# with no saved session (local-only account -> HOME).
+	Save.session_access_token = ""
+	Save.session_refresh_token = ""
+	Save.session_saved_at = 0
 	Save.save()
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_main = main_scene.instantiate()

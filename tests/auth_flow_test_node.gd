@@ -1,12 +1,16 @@
 extends Node
 
 ## Auth-flow + invite-box UI test (v9). Drives the REAL Main scene:
-##   A1: with no account, Main opens the register/login screen FIRST
-##       (registration is mandatory — no guest mode, no "Play as guest").
-##       v8: the first-launch register prompt sits on top of it (Google
-##       / Gmail / Maybe later) — the auth screen underneath is unchanged.
-##   A2: no button anywhere offers guest play — the v8 prompt's
-##       "Maybe later" is a dismissal to local play, not a GUEST button.
+##   A1: with no account, Main opens the first-launch register prompt
+##       FIRST — and v8.1 it is the ONLY screen (the auth screen is
+##       NOT mounted underneath it; the prompt's Gmail choice mounts
+##       the auth screen). Registration is sold with a benefit, not
+##       demanded — progress is only saved with an account — and
+##       "Play as Guest" is durable local play, not a trap.
+##   A2: a big "Play as Guest" path is ALWAYS offered (top-games rule
+##       1: NEVER a hard wall) — on the prompt AND on the auth screen.
+##   A14: tapping Play as Guest on the auth screen reaches home as a
+##       local player, and the dismissal persists.
 ##   A4: the Google button is Google-styled (white, "Continue with
 ##       Google") and tapping it with no backend shows an error — never
 ##       silently nothing.
@@ -40,7 +44,7 @@ func _ready() -> void:
 	Save.account_synced_at = 0
 	Save.player_name = "Player"
 	# v8: reset the first-launch prompt dismissal too — otherwise a
-	# previous run's Maybe later would hide the prompt and this test
+	# previous run's Play as Guest would hide the prompt and this test
 	# would not exercise the first-launch state it asserts.
 	Save.register_prompt_dismissed = false
 	Save.save()
@@ -117,10 +121,22 @@ func _find_texture_with(root: Node, path_part: String) -> TextureRect:
 
 func _run() -> void:
 	await _frames(5)
-	# --- A1/A2: auth first, no guest path ---
-	_check("auth: auth screen shown first with no account", _main._auth != null)
-	var guest_btn := _find_button_containing(_main, "GUEST")
-	_check("auth: no guest-play button anywhere", guest_btn == null)
+	# --- A1/A2: prompt first (single entry), guest path always offered ---
+	# v8.1: the prompt is the ONLY screen on a first launch — the auth
+	# screen mounts only when the player picks a register/sign-in
+	# action. Top-games rule 1: a big "Play as Guest" path is ALWAYS
+	# offered — on the prompt AND on the auth screen. Tap "Register
+	# with Gmail" to reach the auth screen the rest of this test drives.
+	_check("auth: prompt shown first with no account", _main._first_launch_prompt != null)
+	_check("auth: auth screen NOT mounted under the prompt (single entry)", _main._auth == null)
+	_check("auth: prompt always offers Play as Guest", _find_button(_main._first_launch_prompt, "Play as Guest") != null)
+	var prompt_gmail := _find_button(_main._first_launch_prompt, "Register with Gmail")
+	_check("auth: prompt offers Gmail registration", prompt_gmail != null)
+	if prompt_gmail != null:
+		prompt_gmail.pressed.emit()
+	await _frames(5)
+	_check("auth: Gmail choice mounts the auth screen", _main._auth != null)
+	_check("auth: auth screen always offers Play as Guest too", _find_button(_main._auth, "Play as Guest") != null)
 	# --- A4: Google button is Google-styled and never silently nothing ---
 	var google_btn := _find_button(_main._auth, "Continue with Google")
 	_check("auth: Google button says Continue with Google", google_btn != null)
@@ -185,11 +201,22 @@ func _run() -> void:
 	_main._auth._set_google_pending(false)
 	await _frames(2)
 	_check("auth: recovery hides again when Google finishes", retry != null and not retry.is_visible_in_tree())
+	# --- A13 (v8.1): the recovery message exists for the NATIVE path
+	# too — a hung chooser must say so, with no browser wording, and
+	# the paste row (a browser lifeline) stays hidden.
+	_main._auth._set_google_pending(true, true)
+	_main._auth.show_recovery_ui()
+	await _frames(2)
+	_check("auth: native recovery message mentions RETRY", _main._auth._info_label.text.contains("RETRY"))
+	_check("auth: native recovery message says nothing about a browser", not _main._auth._info_label.text.contains("browser"))
+	_check("auth: native recovery keeps the paste-code row hidden", not use_code.is_visible_in_tree())
+	_main._auth._set_google_pending(false)
+	await _frames(2)
 	# --- A10 (auth fix): CANCEL drops a pending Google return ---
 	# A real pending return (debug helper, as the screenshot mode
 	# does), then CANCEL: the pending state ends and the Google button
-	# comes back enabled — the player is never stuck on "Signing in
-	# with Google…".
+	# comes back enabled — the player is never stuck on "Connecting
+	# to Google…".
 	Accounts.debug_begin_pending_return("google")
 	_main._auth._set_google_pending(true)
 	await _frames(2)
@@ -369,6 +396,28 @@ func _run() -> void:
 	_check("loading: BMS crown logo is shown", _find_texture_with(ls, "logo_carrom_loading.png") != null)
 	_check("loading: wood background is shown", _find_texture_with(ls, "bg_home_wood.jpg") != null)
 	_check("loading: mini board has the full 20-piece setup", ls._mini != null and ls._mini.pieces.size() == 20)
+	# --- A14 (v8.1, top-games rule 1): Play as Guest on the auth
+	# screen reaches home as a local player — the guest path is
+	# ALWAYS offered, never a hard wall. Back to no-account state
+	# first (A3 registered one), then show the auth screen and tap
+	# the guest button: home opens, the auth screen is gone, and
+	# the dismissal persists so the prompt never nags again.
+	Save.account_gmail = ""
+	Save.account_id = ""
+	Save.account_verified = false
+	Save.account_created_at = ""
+	Save.account_synced_at = 0
+	Save.register_prompt_dismissed = false
+	Save.save()
+	_main._show_auth()
+	await _frames(3)
+	var auth_guest := _find_button(_main._auth, "Play as Guest")
+	_check("auth: guest path present on the auth screen (no account)", auth_guest != null)
+	if auth_guest != null:
+		auth_guest.pressed.emit()
+	await _frames(5)
+	_check("auth: Play as Guest reaches home (local play, never trapped)", _main._home != null and _main._auth == null)
+	_check("auth: Play as Guest persists the dismissal", Save.register_prompt_dismissed)
 	_done = true
 	print("=== auth flow test: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)

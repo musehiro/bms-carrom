@@ -121,6 +121,16 @@ func _ready() -> void:
 		# refresh clears the saved tokens; play still works locally
 		# and the lobby says "sign in again" instead of an empty list.
 		await Accounts.restore_session()
+		# v8.1: a FAILED restore is not a silent pass to home. A saved
+		# session existed but its refresh failed (session_needs_sign_in)
+		# — the player must sign in again, so show the auth screen
+		# with the reason instead of dropping them into home on a dead
+		# session. (No saved session at all — a local-only account —
+		# still goes to home, as before.)
+		if Accounts.session_needs_sign_in():
+			_show_auth()
+			_auth.show_notice("Your sign-in expired — sign in again to restore your coins and level.")
+			return
 		_loading.set_progress(0.6)
 		_loading.set_status("Loading your tables…")
 		Friends.start_listening()
@@ -136,14 +146,23 @@ func _ready() -> void:
 		await get_tree().create_timer(0.15).timeout
 		_show_home()
 	else:
-		# First screen: register / sign in (mandatory — no guest mode).
-		_show_auth()
-		# v8: first launch — the small in-app register window, right
-		# away, before anything else asks. Only when there is no
-		# account yet AND the player has never dismissed it: once an
-		# account exists, or once they tapped Maybe later, it never
-		# shows again (Save.register_prompt_dismissed persists).
-		if not Save.register_prompt_dismissed:
+		# v8.1 ONE entry screen: on a first launch the small register
+		# prompt is the ONLY screen — the auth screen is NOT mounted
+		# underneath it (v8 stacked the prompt over the auth screen,
+		# which is the stacking the user screenshotted). The auth
+		# screen is mounted only when the player picks a register /
+		# sign-in action in the prompt.
+		if Save.register_prompt_dismissed:
+			# Durable guest (v8.1): "Play as Guest" was chosen on an
+			# earlier launch — the player plays locally, on this
+			# phone, without an account, and that promise holds
+			# across launches: has_account()==false && dismissed
+			# routes to HOME, never back to the auth screen.
+			# Registering stays one tap away on home (REGISTER /
+			# SIGN IN). The prompt never shows again.
+			Friends.start_listening()
+			_show_home()
+		else:
 			_show_first_launch_prompt()
 
 func _process(delta: float) -> void:
@@ -270,8 +289,11 @@ func _clear() -> void:
 	_search_mode = ""
 
 # ------------------------------------------------------- auth first (v7)
-# Registration is mandatory — the game opens on the register/login
-# screen until the player has an account. There is no guest mode.
+# First launch shows the register prompt (v8.1: ONE entry screen, no
+# auth beneath it); a player who chose "Play as Guest" plays locally
+# on this phone — no account, progress kept only on the device — and
+# reaches home on every later launch too. Registering / signing in
+# stays one tap away on home.
 
 func _show_auth() -> void:
 	_clear()
@@ -279,17 +301,21 @@ func _show_auth() -> void:
 	add_child(_auth)
 	_auth.registered.connect(_on_auth_done)
 	_auth.signed_in.connect(_on_auth_done)
+	_auth.guest_chosen.connect(_on_guest_chosen)
 
-## v8 first-launch register prompt (issue 3b): the small in-app window
-## asking to register, right at the very start — Google prominent (the
-## in-app chooser), Gmail second, Maybe later dismisses for good.
+## v8 first-launch register prompt (issue 3b), v8.1 single entry: the
+## small in-app window asking to register, right at the very start —
+## and the ONLY screen on a first launch. Google prominent (the
+## in-app chooser), Gmail second, sign-in for an existing account
+## third; "Play as Guest" dismisses for good (durable local play).
 func _show_first_launch_prompt() -> void:
-	if _first_launch_prompt != null or _auth == null:
+	if _first_launch_prompt != null:
 		return
 	_first_launch_prompt = FirstLaunchPrompt.new()
 	add_child(_first_launch_prompt)
 	_first_launch_prompt.google_chosen.connect(_on_first_launch_google)
 	_first_launch_prompt.gmail_chosen.connect(_on_first_launch_gmail)
+	_first_launch_prompt.signin_chosen.connect(_on_first_launch_signin)
 	_first_launch_prompt.dismissed.connect(_on_first_launch_dismissed)
 
 func _hide_first_launch_prompt() -> void:
@@ -297,31 +323,46 @@ func _hide_first_launch_prompt() -> void:
 		_first_launch_prompt.queue_free()
 		_first_launch_prompt = null
 
-## Google from the prompt: the SAME handler as the auth screen's own
-## Google button — native chooser first, labelled browser fallback
-## only when the plugin genuinely cannot run. The prompt is hidden
-## first so the auth screen's pending state is what the player sees.
+## Google from the prompt: mount the auth screen first (the prompt is
+## the only screen until now), then run the SAME handler as the auth
+## screen's own Google button — native chooser first, labelled browser
+## fallback only when the plugin genuinely cannot run.
 func _on_first_launch_google() -> void:
 	_hide_first_launch_prompt()
-	if _auth != null:
-		_auth._on_google_pressed()
+	_show_auth()
+	_auth._on_google_pressed()
 
-## Gmail from the prompt: the auth screen is already behind the
-## window — just hide the window and let the player register there.
+## Gmail from the prompt: mount the auth screen on its REGISTER tab.
 func _on_first_launch_gmail() -> void:
 	_hide_first_launch_prompt()
+	_show_auth()
 
-## Maybe later: dismissed FOR GOOD (persisted — never nag again) and
-## the player goes straight to home to play locally. Local play is
-## always reachable; the prompt never traps the player. Registering
-## stays one tap away (home SIGN OUT / the auth screen) for whenever
-## they do want an account.
-func _on_first_launch_dismissed() -> void:
+## Sign in from the prompt: mount the auth screen on its SIGN IN tab —
+## a returning player with an account must never be steered into
+## registering a second one.
+func _on_first_launch_signin() -> void:
+	_hide_first_launch_prompt()
+	_show_auth()
+	_auth._set_mode("signin")
+
+## Play as Guest (v8.1, top-games rule 1: NEVER a hard wall — the
+## guest path is ALWAYS offered, on the prompt AND on the auth
+## screen): dismissed FOR GOOD (persisted — never nag again) and the
+## player goes straight to home to play locally. Local play is always
+## reachable, on this launch AND the next — the dismissal is the
+## durable guest flag (see _ready). Registering stays one tap away
+## (home REGISTER / SIGN IN) for whenever they do want an account.
+func _on_guest_chosen() -> void:
 	Save.register_prompt_dismissed = true
 	Save.save()
 	_hide_first_launch_prompt()
 	Friends.start_listening()
 	_show_home()
+
+## The prompt's own guest path (its "Play as Guest" button and its X):
+## same destination as the auth screen's guest path.
+func _on_first_launch_dismissed() -> void:
+	_on_guest_chosen()
 
 func _on_auth_done() -> void:
 	_hide_first_launch_prompt()
@@ -335,6 +376,12 @@ func _on_auth_done() -> void:
 ## wins. Then the auth screen shows again.
 func _on_sign_out_requested() -> void:
 	Accounts.sign_out()
+	_show_auth()
+
+## v8.1: a player with no account taps REGISTER / SIGN IN on home —
+## mount the auth screen (register tab; the prompt's sign-in choice
+## and the auth tabs themselves cover the sign-in path).
+func _on_register_requested() -> void:
 	_show_auth()
 
 func _show_home() -> void:
@@ -378,6 +425,10 @@ func _show_home() -> void:
 	# the auth screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
 	_home.sign_out_requested.connect(_on_sign_out_requested)
+	# v8.1 no-account entry: home's REGISTER / SIGN IN (banner or
+	# footer button) mounts the auth screen — today only SIGN OUT
+	# led there, and a local player has nothing to sign out of.
+	_home.register_requested.connect(_on_register_requested)
 	# v11 coin loop: the OUT OF COINS banner's free bot match.
 	_home.play_broke_bot.connect(_start_solo_direct)
 	_home.invite_accept_chosen.connect(_on_invite_accept_chosen)

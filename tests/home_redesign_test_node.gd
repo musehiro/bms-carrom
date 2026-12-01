@@ -17,14 +17,23 @@ var _wait := 0.0
 var _orig_name := ""
 var _orig_coins := 0
 var _orig_xp := 0
+var _orig_gmail := ""
+var _orig_verified := false
 
 func _ready() -> void:
 	_orig_name = Save.player_name
 	_orig_coins = Save.coins
 	_orig_xp = Save.xp
+	_orig_gmail = Save.account_gmail
+	_orig_verified = Save.account_verified
 	Save.player_name = "Test Player"
 	Save.coins = 5432
 	Save.xp = 1200
+	# v8.1: t6 runs WITH an account (the state its sign-out checks
+	# were written for) — the footer pill is account-gated now, so
+	# the account state must be explicit, not leftover save state.
+	Save.account_gmail = "test.player@gmail.com"
+	Save.account_verified = true
 	_run()
 
 func _process(delta: float) -> void:
@@ -130,6 +139,8 @@ func _restore() -> void:
 	Save.player_name = _orig_name
 	Save.coins = _orig_coins
 	Save.xp = _orig_xp
+	Save.account_gmail = _orig_gmail
+	Save.account_verified = _orig_verified
 
 func _run() -> void:
 	# ---- Build the real home ----
@@ -161,12 +172,33 @@ func _run() -> void:
 	for tab in ["Friends", "Leaderboard", "Home", "Equipment", "Store"]:
 		_check("t3: bottom nav tab %s exists" % tab, ljoined.contains(tab), ljoined)
 	# ---- T6: SIGN OUT regression guard (mock test's contract) ----
+	# With an account (set in _ready): SIGN OUT is present, visible,
+	# and pressing it emits sign_out_requested.
 	_check("t6: SIGN OUT button still present", bjoined.contains("SIGN OUT"), bjoined)
 	_check("t6: sign-out button is visible", home._sign_out_button.visible)
+	_check("t6: REGISTER hidden while signed in", not home._register_button.visible)
 	var signout_seen := {"fired": false}
 	home.sign_out_requested.connect(func() -> void: signout_seen["fired"] = true)
 	home._sign_out_button.pressed.emit()
 	_check("t6: pressing SIGN OUT emits sign_out_requested", bool(signout_seen["fired"]))
+	# ---- T6b (v8.1): with NO account the footer pill flips — the
+	# guest sees REGISTER / SIGN IN, never SIGN OUT (the brief's
+	# item 7: a real register entry point on a no-account home).
+	Save.account_gmail = ""
+	Save.account_verified = false
+	home.refresh()
+	await _frames(2)
+	_check("t6b: REGISTER / SIGN IN visible with no account", home._register_button.visible)
+	_check("t6b: SIGN OUT hidden with no account", not home._sign_out_button.visible)
+	var reg_seen := {"fired": false}
+	home.register_requested.connect(func() -> void: reg_seen["fired"] = true)
+	home._register_button.pressed.emit()
+	_check("t6b: pressing REGISTER / SIGN IN emits register_requested", bool(reg_seen["fired"]))
+	# Back to an account so the rest of the test runs as written.
+	Save.account_gmail = "test.player@gmail.com"
+	Save.account_verified = true
+	home.refresh()
+	await _frames(2)
 	# ---- T4: mode buttons emit their signals ----
 	if home.has_signal("carrom_chosen"):
 		var seen := {"carrom": false, "freestyle": false, "friends": false, "doubles": false, "arena": false, "same2p": false, "nearby": false}

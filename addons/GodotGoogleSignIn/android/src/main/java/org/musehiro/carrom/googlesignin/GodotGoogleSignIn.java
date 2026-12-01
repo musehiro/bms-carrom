@@ -2,6 +2,9 @@ package org.musehiro.carrom.googlesignin;
 
 import android.app.Activity;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.credentials.Credential;
@@ -55,8 +58,19 @@ import java.util.concurrent.Executors;
  */
 public class GodotGoogleSignIn extends GodotPlugin {
 
+    private static final String TAG = "GodotGoogleSignIn";
+    // v8.1 watchdog: Credential Manager's getCredentialAsync() can
+    // never call back (no Play Services / stalled chooser) — without
+    // this the game stares at "Signing in with Google..." until the
+    // GDScript 120 s timeout, and signInInFlight stays true so the
+    // next tap fails instantly with "already in progress". If neither
+    // callback arrives within WATCHDOG_MS, fail loudly and reset.
+    private static final long WATCHDOG_MS = 20000L;
+
     private final Executor callbackExecutor = Executors.newSingleThreadExecutor();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private boolean signInInFlight = false;
+    private int signInGeneration = 0;
 
     public GodotGoogleSignIn(Godot godot) {
         super(godot);
@@ -108,10 +122,28 @@ public class GodotGoogleSignIn extends GodotPlugin {
 
     private void signInOnUiThread(Activity activity, String serverClientId) {
         if (signInInFlight) {
+            Log.d(TAG, "signIn refused: already in progress");
             emitSignal("signInFailed", "Google sign-in is already in progress.");
             return;
         }
         signInInFlight = true;
+        final int generation = ++signInGeneration;
+        Log.d(TAG, "signIn entry generation=" + generation);
+        // v8.1 watchdog: if neither Credential Manager callback
+        // arrives in time, the chooser is dead — fail loudly AND
+        // reset signInInFlight so the next tap can try again (the
+        // browser fallback, or a fresh chooser). The generation guard
+        // makes a late watchdog a no-op once a newer sign-in started.
+        uiHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (generation == signInGeneration && signInInFlight) {
+                    signInInFlight = false;
+                    Log.d(TAG, "watchdog fired generation=" + generation + ": no callback in " + WATCHDOG_MS + "ms");
+                    emitSignal("signInFailed", "Google sign-in timed out — the account chooser did not respond. Please try again, or use Gmail + code instead.");
+                }
+            }
+        }, WATCHDOG_MS);
         GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
                 // Show ALL device accounts (plus "Add account"), not
                 // only accounts this app has used before -- the player
@@ -131,27 +163,38 @@ public class GodotGoogleSignIn extends GodotPlugin {
         // 1.3.0) -- getCredential is the Kotlin suspend function only.
         // The Activity is passed as the Context; Credential Manager
         // launches the chooser UI from it.
-        credentialManager.getCredentialAsync(activity, request, cancellationSignal, callbackExecutor,
-                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-                    @Override
-                    public void onResult(GetCredentialResponse response) {
-                        signInInFlight = false;
-                        handleCredential(response.getCredential());
-                    }
-
-                    @Override
-                    public void onError(GetCredentialException e) {
-                        signInInFlight = false;
-                        if (e instanceof GetCredentialCancellationException) {
-                            emitSignal("signInCancelled");
-                        } else if (e instanceof NoCredentialException) {
-                            emitSignal("signInFailed", "No Google account on this device. Add a Google account in Settings, then try again.");
-                        } else {
-                            String msg = e.getMessage();
-                            emitSignal("signInFailed", msg != null && !msg.isEmpty() ? msg : "Google sign-in failed.");
+        // v8.1: a synchronous throw here used to escape with no
+        // callback at all (silent hang + stuck in-flight flag) — catch
+        // it, reset, and fail loudly instead.
+        try {
+            credentialManager.getCredentialAsync(activity, request, cancellationSignal, callbackExecutor,
+                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                        @Override
+                        public void onResult(GetCredentialResponse response) {
+                            signInInFlight = false;
+                            Log.d(TAG, "onResult generation=" + generation);
+                            handleCredential(response.getCredential());
                         }
-                    }
-                });
+
+                        @Override
+                        public void onError(GetCredentialException e) {
+                            signInInFlight = false;
+                            Log.d(TAG, "onError generation=" + generation + " exception=" + e.getClass().getSimpleName() + " message=" + e.getMessage());
+                            if (e instanceof GetCredentialCancellationException) {
+                                emitSignal("signInCancelled");
+                            } else if (e instanceof NoCredentialException) {
+                                emitSignal("signInFailed", "No Google account on this device. Add a Google account in Settings, then try again.");
+                            } else {
+                                String msg = e.getMessage();
+                                emitSignal("signInFailed", msg != null && !msg.isEmpty() ? msg : "Google sign-in failed.");
+                            }
+                        }
+                    });
+        } catch (Exception e) {
+            signInInFlight = false;
+            Log.d(TAG, "getCredentialAsync threw generation=" + generation + " exception=" + e.getClass().getSimpleName() + " message=" + e.getMessage());
+            emitSignal("signInFailed", "Google sign-in could not start (" + e.getClass().getSimpleName() + "). Please try again, or use Gmail + code instead.");
+        }
     }
 
     private void handleCredential(Credential credential) {

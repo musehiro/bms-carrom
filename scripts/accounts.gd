@@ -62,6 +62,10 @@ signal sync_finished(ok: bool)
 ## screen. (On Android the listener is never started — the custom
 ## scheme is the return path — so this never fires there.)
 signal return_listener_failed(message: String)
+## v8.1: the native Google chooser has been waiting a while
+## (GoogleSignIn.still_waiting, ~20 s) — the auth screen says so
+## early instead of leaving the player staring in silence.
+signal google_still_waiting
 
 const OTP_CODE_LEN := 6
 
@@ -108,6 +112,9 @@ func _ready() -> void:
 	# GodotGoogleSignIn plugin (no-op where the plugin is absent).
 	_google_signin = GoogleSignIn.new()
 	add_child(_google_signin)
+	# v8.1: forward the wrapper's still-waiting signal so the auth
+	# screen can say early that the chooser is still working.
+	_google_signin.still_waiting.connect(func() -> void: google_still_waiting.emit())
 	# Scale hardening (2026-11-28): every successful refresh — the
 	# startup restore, the proactive mid-session check below, or the
 	# 401-retry inside Supabase._http — rotates BOTH tokens, so the
@@ -643,16 +650,13 @@ func verify_code_and_login(gmail: String, code: String, allow_create: bool = fal
 		if bool(up.get("ok", false)):
 			return {"ok": true, "error": "", "restored": false}
 		return {"ok": true, "error": "Verified — cloud sync will retry.", "restored": false}
-	# F6: last-write-wins via resolve_profile (accounts.gd:447-455) —
-	# the local row carries its real last-modified time as an ISO
-	# updated_at (see local_profile_row), so both sides compare
-	# like-for-like instead of "YYYY-MM-DD HH:MM:SS" against
-	# "YYYY-MM-DDTHH:MM:SS+00:00" (the old comparison made same-day
-	# newer local progress always lose). Equality is a safe identity
-	# test here: the cloud row always carries created_at (and the
-	# server id), so it can only equal the local row when the two are
-	# content-identical — in which case either branch is correct.
-	if resolve_profile(local_row, row) == local_row:
+	# F6: last-write-wins via _local_profile_wins (v8.1) — a local
+	# profile that was NEVER cloud-synced must never beat an existing
+	# cloud row: a guest who played locally then signs in gets their
+	# cloud progress back, not a fresh local profile uploaded over
+	# it. Once synced, normal last-write-wins applies (see
+	# local_profile_row / _local_modified_iso).
+	if _local_profile_wins(local_row, row):
 		Save.account_verified = true
 		Save.save()
 		await _cloud_upsert()
@@ -704,6 +708,22 @@ static func resolve_profile(local_row: Dictionary, cloud_row: Dictionary) -> Dic
 	if cloud_at == "":
 		return local_row
 	return cloud_row if cloud_at >= local_at else local_row
+
+## v8.1: does the local profile win over an existing cloud row?
+## Normal last-write-wins (resolve_profile) — EXCEPT a local profile
+## that was NEVER cloud-synced (account_synced_at == 0) never wins:
+## a fresh install's save file is always "new" (see
+## _local_modified_iso), and a guest who played locally then signs in
+## would otherwise upload fresh local coins over their real cloud
+## progress. An empty cloud row is not a win to contest — the local
+## profile claims the Gmail (the caller's first-sign-in path).
+## Pure except for the Save read — tested via the mock server.
+func _local_profile_wins(local_row: Dictionary, cloud_row: Dictionary) -> bool:
+	if cloud_row.is_empty():
+		return true
+	if Save.account_synced_at == 0:
+		return false
+	return resolve_profile(local_row, cloud_row) == local_row
 
 ## The local profile as a Supabase-shaped row, with updated_at = the
 ## local profile's REAL last-modified time as an ISO string (F6) — or
@@ -1074,8 +1094,13 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 ## cloud profile for the Gmail, then emit the finished signal by kind.
 ## `local_row` is the local profile captured BEFORE the return finished
 ## (any save since would fake a brand-new local profile) — the same
-## last-write-wins rule as the OTP login path (F6): a newer local
-## profile is kept and pushed, otherwise the cloud row is applied.
+## last-write-wins rule as the OTP login path (F6, v8.1
+## _local_profile_wins): a newer local profile is kept and pushed,
+## otherwise the cloud row is applied. v8.1 FAIL-SAFE: a FAILED
+## profile lookup returns an error and NEVER falls through to an
+## unconditional _cloud_upsert() of the local profile — that would
+## overwrite the player's real cloud row with a fresh local one (the
+## OTP path already returns on lookup failure; this path did not).
 func _complete_sign_in(gmail: String, provider_name: String, kind: String, local_row: Dictionary) -> void:
 	# Use the provider's display name when the player has not set one
 	# of their own yet (fresh install: the default "Player").
@@ -1083,18 +1108,20 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 		Save.player_name = provider_name.left(20)
 		Save.save()
 	var got := await Supabase.get_profile_by_gmail(gmail)
-	if bool(got.get("ok", false)):
-		var row: Dictionary = got.get("data", {})
-		if not row.is_empty():
-			if resolve_profile(local_row, row) == local_row:
-				Save.account_gmail = gmail
-				Save.account_verified = true
-				Save.save()
-				await _cloud_upsert()
-			else:
-				apply_cloud_profile(row, true)
-			_emit_return_finished(true, "", kind)
-			return
+	if not bool(got.get("ok", false)):
+		_emit_return_finished(false, "Could not load your profile — check your connection and try again.", kind)
+		return
+	var row: Dictionary = got.get("data", {})
+	if not row.is_empty():
+		if _local_profile_wins(local_row, row):
+			Save.account_gmail = gmail
+			Save.account_verified = true
+			Save.save()
+			await _cloud_upsert()
+		else:
+			apply_cloud_profile(row, true)
+		_emit_return_finished(true, "", kind)
+		return
 	# First sign-in with this Gmail: keep the local name/coins, claim it.
 	Save.account_gmail = gmail
 	Save.account_verified = true

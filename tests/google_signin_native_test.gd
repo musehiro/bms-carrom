@@ -143,6 +143,23 @@ func _test_wrapper() -> void:
 	var res_t: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
 	_check("native: silent plugin times out", not bool(res_t.get("ok", false)) and String(res_t.get("error", "")).contains("timed out"), String(res_t.get("error", "")))
 	wrapper.result_timeout_sec = 120.0
+	# v8.1: the wrapper is reusable after a timeout — the _busy flag
+	# resets, so the next tap is not wedged on "already in progress".
+	mock.mode = "success"
+	var res_r: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	_check("native: wrapper works again after a timeout (no wedge)", bool(res_r.get("ok", false)) and String(res_r.get("id_token", "")) == "IDTOKEN-native-user@gmail.com")
+	# v8.1: still_waiting fires once, well before the timeout, so the
+	# UI can say early that the chooser is still working.
+	mock.mode = "silent"
+	wrapper.result_timeout_sec = 0.6
+	wrapper.still_waiting_sec = 0.2
+	var waited := [0]
+	wrapper.still_waiting.connect(func() -> void: waited[0] += 1)
+	var res_w: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	_check("native: still_waiting fires once before the timeout", waited[0] == 1, str(waited[0]))
+	_check("native: still-waiting run still ends as a timeout", not bool(res_w.get("ok", false)) and String(res_w.get("error", "")).contains("timed out"))
+	wrapper.still_waiting_sec = 20.0
+	wrapper.result_timeout_sec = 120.0
 	# Empty client id: refuses before the plugin is even called.
 	var calls_before := mock.calls
 	var res_e: Dictionary = await wrapper.sign_in("")
@@ -187,6 +204,16 @@ func _test_packaging() -> void:
 	_check("native: Java takes the server client id", java.contains("setServerClientId(serverClientId)"))
 	_check("native: Java declares the three signals", java.contains("\"signInSucceeded\"") and java.contains("\"signInFailed\"") and java.contains("\"signInCancelled\""))
 	_check("native: Java names the plugin", java.contains("return \"GodotGoogleSignIn\""))
+	# v8.1 native hang fix: getCredentialAsync() can never call back
+	# (the exact hang the user screenshotted) — the Java side must
+	# guard it with a watchdog + a try/catch, and log each step (never
+	# the token). The watchdog fires signInFailed AND resets the
+	# in-flight flag so the next tap is not wedged.
+	_check("native: Java has a watchdog (Handler.postDelayed)", java.contains("postDelayed") and java.contains("WATCHDOG_MS"))
+	_check("native: watchdog resets the in-flight flag and fails loudly", java.contains("watchdog fired") and java.contains("timed out"))
+	_check("native: watchdog is generation-guarded (a late fire is a no-op)", java.contains("signInGeneration") and java.contains("generation == signInGeneration"))
+	_check("native: getCredentialAsync is wrapped in try/catch", java.contains("try {") and java.contains("catch (Exception e)") and java.contains("getCredentialAsync threw"))
+	_check("native: Java logs sign-in entry, result and error (no token)", java.contains("Log.d(TAG, \"signIn entry") and java.contains("Log.d(TAG, \"onResult") and java.contains("Log.d(TAG, \"onError"))
 	var manifest := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/android/src/main/AndroidManifest.xml")
 	_check("native: manifest has the v2 plugin meta-data", manifest.contains("org.godotengine.plugin.v2.GodotGoogleSignIn") and manifest.contains("org.musehiro.carrom.googlesignin.GodotGoogleSignIn"))
 	_check("native: Accounts wires the native path", FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("begin_native_google_sign_in") and FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("sign_in_with_id_token"))

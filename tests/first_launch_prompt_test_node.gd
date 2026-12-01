@@ -3,17 +3,24 @@ extends Node
 ## First-launch register prompt test (v8, issue 3b) + fresh-install
 ## native chooser test (v8, issue 3a). Drives the REAL Main scene:
 ##   F1: fresh install (no account, never dismissed) -> the small
-##       in-app register window shows RIGHT AWAY, over the auth
-##       screen, with Google prominent.
+##       in-app register window shows RIGHT AWAY as the ONLY screen
+##       (v8.1: the auth screen is NOT mounted underneath it).
 ##   F2: the prompt's Google button opens the NATIVE in-app chooser
 ##       with the exact shipped Web client id — no browser trip
 ##       (auth screen shows the native-pending state, paste row stays
 ##       hidden; the browser path would show the opposite).
-##   F3: "Maybe later" dismisses -> home opens (local play still
+##   F3: "Play as Guest" dismisses -> home opens (local play still
 ##       reachable, never trapped) and the dismissal is PERSISTED.
-##   F4: relaunch after a dismissal -> no prompt ever again.
+##       Top-games rule 1: the guest path is big and always offered —
+##       a hard wall is never acceptable.
+##   F4: relaunch after a dismissal -> no prompt ever again, and home
+##       opens straight away (v8.1 durable guest: dismissed players
+##       are NOT routed back to the auth screen on the next launch).
 ##   F5: an existing account -> no prompt at all.
-##   F6: "Register with Gmail" hides the prompt, auth screen stays.
+##   F6: "Register with Gmail" hides the prompt, auth screen shows.
+##   F7 (v8.1): "Sign in to your existing account" mounts the auth
+##       screen on its SIGN IN tab — a returning player is never
+##       steered into registering a second account.
 ## Run headless: godot --headless --path . res://tests/first_launch_prompt_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -98,6 +105,15 @@ func _find_button(root: Node, text: String) -> Button:
 			return found
 	return null
 
+func _find_label_containing(root: Node, text: String) -> Label:
+	if root is Label and (root as Label).text.contains(text):
+		return root
+	for c in root.get_children():
+		var found := _find_label_containing(c, text)
+		if found:
+			return found
+	return null
+
 ## Fresh-install state: no account, no session, dismissal flag as given.
 func _reset_no_account(dismissed: bool) -> void:
 	Save.account_gmail = ""
@@ -142,30 +158,40 @@ func _on_google_finished(ok: bool, _message: String) -> void:
 
 func _run() -> void:
 	await _frames(5)
-	# --- F1: prompt shows right away on a fresh install ---
+	# --- F1: prompt shows right away on a fresh install, ALONE ---
+	# v8.1 single entry: the prompt is the ONLY screen — the auth
+	# screen is not mounted underneath it (the v8 stacking).
 	var prompt := _prompt()
-	_check("prompt: auth screen shown first with no account", _main._auth != null)
+	_check("prompt: auth screen NOT mounted under the prompt (single entry)", _main._auth == null)
 	_check("prompt: register window shows right away on first launch", prompt != null)
 	_check("prompt: window is visible", prompt != null and prompt.is_visible_in_tree())
 	_check("prompt: Google option is prominent", prompt != null and _find_button(prompt, "Continue with Google") != null)
 	_check("prompt: Gmail register option present", prompt != null and _find_button(prompt, "Register with Gmail") != null)
-	_check("prompt: dismissible — Maybe later present", prompt != null and _find_button(prompt, "Maybe later") != null)
-	# --- F3: Maybe later -> home (local play), dismissal persisted ---
-	var later := _find_button(prompt, "Maybe later") if prompt != null else null
-	_check("prompt: Maybe later button found", later != null)
+	_check("prompt: sign-in option present for an existing account", prompt != null and _find_button(prompt, "Sign in to your existing account") != null)
+	_check("prompt: dismissible — Play as Guest present", prompt != null and _find_button(prompt, "Play as Guest") != null)
+	_check("prompt: copy is honest — progress stays on this phone only without registering", prompt != null and _find_label_containing(prompt, "stays only on this phone") != null)
+	# --- F3: Play as Guest -> home (local play), dismissal persisted ---
+	var later := _find_button(prompt, "Play as Guest") if prompt != null else null
+	_check("prompt: Play as Guest button found", later != null)
+	# v8.1 (top-games rule 1): the guest path is BIG — a gold 3D
+	# button at the same 24 px as the Google option, not a small
+	# dismiss link.
+	_check("prompt: Play as Guest is a prominent button", later != null and later.get_theme_font_size("font_size") == 24)
 	if later != null:
 		later.pressed.emit()
 	await _frames(5)
-	_check("prompt: Maybe later opens home (local play, never trapped)", _main._home != null)
-	_check("prompt: Maybe later hides the window", _prompt() == null)
+	_check("prompt: Play as Guest opens home (local play, never trapped)", _main._home != null)
+	_check("prompt: Play as Guest hides the window", _prompt() == null)
 	_check("prompt: dismissal is persisted", Save.register_prompt_dismissed)
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)
 	_check("prompt: dismissal is persisted on disk", bool(cfg.get_value("settings", "register_prompt_dismissed", false)))
-	# --- F4: relaunch after dismissal -> no prompt ever again ---
+	# --- F4: relaunch after dismissal -> no prompt ever again, and
+	# the player still reaches HOME (v8.1 durable guest) ---
 	await _relaunch_main()
 	_check("prompt: no prompt on relaunch after dismissal", _prompt() == null)
-	_check("prompt: auth screen still shows on relaunch (no account)", _main._auth != null)
+	_check("prompt: no auth screen on relaunch after dismissal (guest stays a guest)", _main._auth == null)
+	_check("prompt: home shown on relaunch after dismissal (guest play persists)", _main._home != null)
 	# --- F5: an existing account -> no prompt at all ---
 	Save.account_gmail = "test.player@gmail.com"
 	Save.account_id = "uid-1"
@@ -225,7 +251,7 @@ func _run() -> void:
 	Accounts.set_google_signin_test_plugin(null)
 	Accounts.cancel_pending_return()
 	Supabase.set_config("", "", "")
-	# --- F6: Register with Gmail hides the prompt, auth screen stays ---
+	# --- F6: Register with Gmail mounts the auth screen ---
 	_reset_no_account(false)
 	Accounts.cancel_pending_return()
 	await _relaunch_main()
@@ -237,7 +263,22 @@ func _run() -> void:
 		pgmail.pressed.emit()
 	await _frames(5)
 	_check("prompt: Gmail choice hides the window", _prompt() == null)
-	_check("prompt: auth screen stays for Gmail registration", _main._auth != null)
+	_check("prompt: auth screen mounts for Gmail registration", _main._auth != null)
+	_check("prompt: Gmail choice lands on the REGISTER tab", _main._auth != null and _main._auth._mode == "register")
+	# --- F7 (v8.1): Sign in mounts the auth screen on SIGN IN ---
+	_reset_no_account(false)
+	Accounts.cancel_pending_return()
+	await _relaunch_main()
+	prompt = _prompt()
+	_check("prompt: window shows again for the sign-in path", prompt != null)
+	var psignin := _find_button(prompt, "Sign in to your existing account") if prompt != null else null
+	_check("prompt: sign-in button found in the window", psignin != null)
+	if psignin != null:
+		psignin.pressed.emit()
+	await _frames(5)
+	_check("prompt: sign-in choice hides the window", _prompt() == null)
+	_check("prompt: auth screen mounts for sign-in", _main._auth != null)
+	_check("prompt: sign-in choice lands on the SIGN IN tab", _main._auth != null and _main._auth._mode == "signin")
 	_finish(0 if _failed == 0 else 1)
 
 func _finish(exit_code: int) -> void:

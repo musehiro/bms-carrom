@@ -623,6 +623,93 @@ func _run() -> void:
 	_check("mock: native failure reports failure, not success", not bool(fok[0]))
 	_check("mock: native failure leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
 	native_mock.mode = "success"
+	# --- v8.1: _complete_sign_in fail-safe — a failed profile lookup
+	# must return an error, NEVER fall through to an unconditional
+	# _cloud_upsert() of the local profile (that would overwrite the
+	# player's real cloud row with a fresh local one).
+	native_mock.email = "lookup-fail@gmail.com"
+	native_mock.token = "IDTOKEN-lookup-fail@gmail.com"
+	native_mock.display_name = "Lookup Fail"
+	await _set_fail_profiles(true)
+	var lok := [false]
+	var lfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, lok)
+	_check("mock v8.1: native sign-in with a failing profile lookup finishes", lfired)
+	_check("mock v8.1: failing profile lookup reports failure, not success", not bool(lok[0]))
+	_check("mock v8.1: failing lookup leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
+	await _set_fail_profiles(false)
+	var lrow := await Supabase.get_profile_by_gmail("lookup-fail@gmail.com")
+	_check("mock v8.1: failing lookup created NO cloud profile (no upsert)", bool(lrow.get("ok", false)) and (lrow.get("data", {}) as Dictionary).is_empty())
+	# --- v8.1: auth screen — an existing Gmail routes to SIGN IN, and
+	# a failed native attempt sends the next Google tap to the browser.
+	# The auth screen is built directly (the mock scene has real
+	# autoloads, like the home SIGN OUT checks below).
+	# A clean local slate first (no account): a fresh registration
+	# WOULD have succeeded if the routing had not fired. Session
+	# tokens are kept — the restore checks below need them.
+	Save.account_gmail = ""
+	Save.account_id = ""
+	Save.account_verified = false
+	Save.account_created_at = ""
+	Save.account_synced_at = 0
+	Save.player_name = "Player"
+	Save.save()
+	var auth = load("res://scripts/auth_screen.gd").new()
+	add_child(auth)
+	await get_tree().create_timer(0.3).timeout
+	auth._name_edit.text = "Someone Else"
+	auth._gmail_edit.text = "test.player@gmail.com"
+	auth._on_action_pressed()
+	var routed := await _wait_for_condition(func() -> bool: return auth._mode == "signin", 5.0)
+	_check("mock v8.1: existing Gmail routes to the SIGN IN tab", routed)
+	_check("mock v8.1: routing keeps the Gmail typed in", auth._gmail_edit.text == "test.player@gmail.com")
+	_check("mock v8.1: routing creates no fresh local account", not Accounts.has_account())
+	_check("mock v8.1: routing says the account already exists", auth._info_label.text.contains("already exists"))
+	_check("mock v8.1: verify-later is never offered for an existing Gmail", not auth._verify_later_button.visible)
+	# A brand-new Gmail on the REGISTER tab proceeds to the code row.
+	auth._set_mode("register")
+	auth._name_edit.text = "Brand New"
+	auth._gmail_edit.text = "brand.new@gmail.com"
+	auth._on_action_pressed()
+	var code_shown := await _wait_for_condition(func() -> bool: return auth._code_row.visible, 5.0)
+	_check("mock v8.1: a new Gmail on REGISTER proceeds to the code row", code_shown)
+	_check("mock v8.1: verify-later IS offered for a new Gmail", auth._verify_later_button.visible)
+	# A native failure through the auth screen arms the browser
+	# fallback for the NEXT Google tap.
+	native_mock.mode = "fail"
+	var gseen := [false]
+	var gok := [false]
+	var gcb := func(ok: bool, _m: String = "") -> void:
+		gseen[0] = true
+		gok[0] = ok
+	Accounts.google_finished.connect(gcb)
+	auth._google_button.pressed.emit()
+	var gw := await _wait_for_condition(func() -> bool: return gseen[0], 5.0)
+	Accounts.google_finished.disconnect(gcb)
+	_check("mock v8.1: native failure through the auth screen finishes", gw)
+	_check("mock v8.1: native failure reports failure", not bool(gok[0]))
+	_check("mock v8.1: failed native attempt arms the browser fallback", auth._native_failed_once)
+	var calls_before := native_mock.calls
+	auth._google_button.pressed.emit()
+	await get_tree().create_timer(0.3).timeout
+	_check("mock v8.1: next Google tap goes to the browser, not native again", native_mock.calls == calls_before, str(native_mock.calls))
+	_check("mock v8.1: browser return is pending after the fallback tap", Accounts.is_return_pending())
+	Accounts.cancel_pending_return()
+	auth._set_google_pending(false)
+	# v8.1 (top-games rule 1): the auth screen ALWAYS offers Play as
+	# Guest — the guest path is never a hard wall, even after the
+	# player picked a register/sign-in action. It persists the
+	# dismissal and emits guest_chosen; Main takes the player home.
+	var guest_seen := [false]
+	var gcb2 := func() -> void: guest_seen[0] = true
+	auth.guest_chosen.connect(gcb2)
+	auth._guest_button.pressed.emit()
+	_check("mock v8.1: Play as Guest on the auth screen emits guest_chosen", guest_seen[0])
+	_check("mock v8.1: Play as Guest persists the dismissal", Save.register_prompt_dismissed)
+	auth.queue_free()
+	native_mock.mode = "success"
+	native_mock.email = "google-user@gmail.com"
+	native_mock.token = "IDTOKEN-google-user@gmail.com"
+	native_mock.display_name = "Google User"
 	Accounts.set_google_signin_test_plugin(null)
 	_check("mock: native chooser unavailable after the test plugin is cleared", not Accounts.native_google_available())
 	Supabase.set_config(MOCK_URL, "test-anon-key", "")
@@ -668,6 +755,8 @@ func _run() -> void:
 	_collect_button_texts(home, btn_texts)
 	_check("mock: home has a SIGN OUT button", "SIGN OUT" in btn_texts)
 	_check("mock: sign-out button is visible", home._sign_out_button.visible)
+	_check("mock v8.1: home shows SIGN OUT with an account", home._sign_out_button.visible)
+	_check("mock v8.1: home hides REGISTER / SIGN IN with an account", not home._register_button.visible)
 	_check("mock: home has the sign_out_requested signal", home.has_signal("sign_out_requested"))
 	var signout_seen := {"fired": false}
 	home.sign_out_requested.connect(func() -> void: signout_seen["fired"] = true)
@@ -684,6 +773,36 @@ func _run() -> void:
 	Accounts.sign_out()
 	_check("mock: sign-out clears the saved session", Save.session_refresh_token == "" and Save.session_access_token == "" and Supabase.refresh_token == "" and Supabase.user_id == "")
 	_check("mock: sign-out clears the needs-sign-in flag", not Accounts.session_needs_sign_in())
+	# --- v8.1: home with NO account offers REGISTER / SIGN IN ---
+	var home2 = load("res://scripts/home.gd").new()
+	add_child(home2)
+	var btn_texts2: Array = []
+	_collect_button_texts(home2, btn_texts2)
+	_check("mock v8.1: home has a REGISTER / SIGN IN button", "REGISTER / SIGN IN" in btn_texts2)
+	_check("mock v8.1: register button is visible with no account", home2._register_button.visible)
+	_check("mock v8.1: sign-out button is hidden with no account", not home2._sign_out_button.visible)
+	# v8.1: with no account the banner stays hidden (v8 logic — the
+	# guest's entry point is the footer REGISTER / SIGN IN button,
+	# not a banner that would push the home layout down).
+	_check("mock v8.1: no-account banner stays hidden (footer REGISTER is the entry point)", not home2._verify_box.visible)
+	var reg_seen := {"fired": false}
+	home2.register_requested.connect(func() -> void: reg_seen["fired"] = true)
+	home2._register_button.pressed.emit()
+	_check("mock v8.1: pressing REGISTER / SIGN IN emits register_requested", bool(reg_seen["fired"]))
+	home2.queue_free()
+	# --- v8.1: a never-synced local profile never beats a cloud row ---
+	# A guest plays locally (coins 5000, matches played), then signs in
+	# with the Gmail that already has a cloud profile — the CLOUD row
+	# (1000 coins) must win, not the fresh local progress uploaded
+	# over it.
+	Save.coins = 5000
+	Save.matches_played = 5
+	Save.save()
+	var gsent := await Accounts.request_login_code("test.player@gmail.com")
+	_check("mock v8.1: guest OTP code sent", bool(gsent.get("ok", false)))
+	var glogin := await Accounts.verify_code_and_login("test.player@gmail.com", "123456", false)
+	_check("mock v8.1: guest sign-in succeeds", bool(glogin.get("ok", false)))
+	_check("mock v8.1: never-synced local progress does NOT overwrite the cloud row", Save.coins == 1000, str(Save.coins))
 	Friends.stop_listening()
 	_finish()
 
@@ -693,6 +812,16 @@ func _set_otp_redirect_fail(enabled: bool) -> bool:
 	var http := HTTPRequest.new()
 	add_child(http)
 	http.request(MOCK_URL + "/__test__/otp_redirect_fail", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"enabled": enabled}))
+	var res: Array = await http.request_completed
+	http.queue_free()
+	return int(res[1]) == 200
+
+## Test seam (v8.1): toggle the mock's failing-profiles behaviour
+## (GET /rest/v1/profiles answers 500). Returns true on a 200.
+func _set_fail_profiles(enabled: bool) -> bool:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request(MOCK_URL + "/__test__/fail_profiles", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"enabled": enabled}))
 	var res: Array = await http.request_completed
 	http.queue_free()
 	return int(res[1]) == 200

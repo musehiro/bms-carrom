@@ -30,7 +30,12 @@ extends Node
 ## signInCancelled signals) so the whole path runs headless with no
 ## Android and no real Google account. result_timeout_sec is the
 ## other seam — the chooser is modal, so a real run waits up to 120 s
-## for the player; tests shrink it.
+## for the player; tests shrink it. still_waiting_sec is the third:
+## the wait loop emits still_waiting once after this long so the UI
+## can say early that the chooser is still working (v8.1 — 20 s on a
+## real device, where 120 s of silent staring reads as a hang).
+
+signal still_waiting
 
 const PLUGIN_NAME := "GodotGoogleSignIn"
 
@@ -38,6 +43,12 @@ const PLUGIN_NAME := "GodotGoogleSignIn"
 ## up. 120 s on a real device (the chooser is modal — the player may
 ## take a while to pick); tests set it small.
 var result_timeout_sec := 120.0
+
+## How long into the wait still_waiting fires once (v8.1). 20 s on a
+## real device — long enough that a normal pick has already answered,
+## short enough that a hung chooser is named long before the 120 s
+## timeout. Tests set it small.
+var still_waiting_sec := 20.0
 
 var _test_plugin: Object = null
 var _busy := false
@@ -88,7 +99,14 @@ func sign_in(server_client_id: String) -> Dictionary:
 	plugin.signInCancelled.connect(_on_plugin_cancelled)
 	plugin.signIn(server_client_id)
 	var deadline := Time.get_unix_time_from_system() + result_timeout_sec
+	var wait_started := Time.get_unix_time_from_system()
+	var still_waiting_fired := false
 	while not _result_ready and Time.get_unix_time_from_system() < deadline:
+		# v8.1: say early that the chooser is still working — a silent
+		# 120 s wait reads as a hang. Fires once, at still_waiting_sec.
+		if not still_waiting_fired and Time.get_unix_time_from_system() - wait_started >= still_waiting_sec:
+			still_waiting_fired = true
+			still_waiting.emit()
 		# The timer comes from the main loop, not get_tree(): the
 		# wrapper is a child of the Accounts autoload on the phone
 		# (in-tree), but a headless -s test adds it before the tree

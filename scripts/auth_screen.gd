@@ -20,8 +20,12 @@ extends Control
 ##     player verifies it here (VERIFY button, RESEND CODE with a 60 s
 ##     cooldown, "check Spam" hint); "Verify later" keeps playing with
 ##     an unverified account — the Gmail can be proven later from the
-##     profile. When Supabase is NOT configured yet, registration is
-##     local-only and the player goes straight in.
+##     profile. v8.1: a Gmail that ALREADY has a cloud profile is
+##     routed to the SIGN IN tab instead of creating a fresh local
+##     account first (a returning player must never register twice),
+##     and "Verify later" is never offered for such a Gmail. When
+##     Supabase is NOT configured yet, registration is local-only and
+##     the player goes straight in.
 ##   SIGN IN — Gmail -> SEND CODE -> 6-digit code -> VERIFY & SIGN IN.
 ##     Restores coins, level, XP, stats and shop ownership from the
 ##     cloud profile for that Gmail.
@@ -38,10 +42,15 @@ extends Control
 ##     fails, and the moment a return is pending a recovery row offers
 ##     RETRY (open Google again) and CANCEL (back to Gmail + code), so
 ##     a failed or cancelled browser trip never leaves the player stuck
-##     on "Signing in with Google…"; after ~60 s an explanatory message
-##     is added too. The paste row and the 60 s browser message are
-##     browser-only — a native chooser has no code to paste. Every
-##     failure shows an error — never silently nothing. If the
+##     on "Connecting to Google…"; after ~60 s an explanatory message
+##     is added too — v8.1: the 60 s message fires for the NATIVE path
+##     as well (the native chooser can hang silently), and after a
+##     native failure / timeout / cancel the NEXT Google tap goes to
+##     the browser path instead of straight back into the same native
+##     path that just failed. The paste row is browser-only — a native
+##     chooser has no code to paste. Every failure shows an error —
+##     never silently nothing — and the error is scrolled into view (it
+##     sits below the fold on 720x1280). If the
 ##     project's Google provider is ever OFF (google_enabled false in
 ##     backend_config.json), the button is hidden and a note points at
 ##     Gmail + code instead, so the player never lands on GoTrue's 400
@@ -55,6 +64,11 @@ extends Control
 
 signal registered
 signal signed_in
+## v8.1 (top-games rule 1: NEVER a hard wall): Play as Guest — the
+## player goes straight to home as a local player, no account. Main
+## persists the dismissal and shows home, exactly like the prompt's
+## guest path.
+signal guest_chosen
 
 ## The Google "G" in its four colours, drawn with arcs + the blue bar.
 class GoogleGIcon extends Control:
@@ -83,6 +97,7 @@ var _paste_edit: LineEdit
 var _error_label: Label
 var _info_label: Label
 var _action_button: Button
+var _guest_button: Button # v8.1: Play as Guest — the always-offered guest path, even on this screen
 var _code_button: Button
 var _resend_button: Button
 var _google_button: Button
@@ -102,6 +117,10 @@ var _scroll_to_recovery := false # scroll the recovery row into view
 ## to the row's old zero-size rect and nothing moves)
 var _pending_gmail := ""
 var _pending_allow_create := false # the pending code was sent from the REGISTER tab (verify may create the cloud profile) or SIGN IN (must already exist) — tied to how the code was sent, not to the tab showing now
+var _pending_gmail_exists := false # v8.1: the pending Gmail already has a cloud profile (routed to SIGN IN) — "Verify later" is never offered for it
+var _native_failed_once := false # v8.1: the last native Google attempt failed / timed out / was cancelled — the NEXT Google tap goes to the browser path instead of straight back into the native path that just failed (one-shot; clears on use or on a native success)
+var _scroll_to_error := false # scroll the error label into view on the next frame (it sits below the fold on 720x1280)
+var _scroll_to_info := false # same, for the info label (e.g. Main's expired-session notice)
 var _busy := false
 var _google_pending := false
 var _google_native_pending := false # v7: the pending return is the in-app chooser, not a browser trip — no paste row, no 60 s browser message
@@ -111,14 +130,31 @@ var _resend_cooldown := 0
 ## v10 recovery: if a Google sign-in is still pending after ~60 s the
 ## browser probably did not come back — show RETRY + the paste row
 ## prominently instead of leaving the player on a dead screen.
-## Browser-only: a native chooser has no browser to come back from.
+## v8.1: the same 60 s message fires for the NATIVE path too — a
+## native chooser that never calls back is the same dead screen, and
+## show_recovery_ui already words it for the native case.
 func _process(_delta: float) -> void:
-	if _google_pending and not _google_native_pending and not _recovery_shown and Accounts.google_pending_elapsed() > 60.0:
+	if _google_pending and not _recovery_shown and Accounts.google_pending_elapsed() > 60.0:
 		show_recovery_ui()
 	if _scroll_to_recovery and _recovery_row and _recovery_row.visible:
 		_scroll_to_recovery = false
 		if _scroll:
 			_scroll.ensure_control_visible(_recovery_row)
+	if _scroll_to_error and _error_label and _error_label.visible:
+		_scroll_to_error = false
+		if _scroll:
+			_scroll.ensure_control_visible(_error_label)
+	if _scroll_to_info and _info_label and _info_label.visible:
+		_scroll_to_info = false
+		if _scroll:
+			_scroll.ensure_control_visible(_info_label)
+
+## Show a notice in the info area (v8.1, Main's expired-session path:
+## the player lands on the auth screen after a failed session restore
+## and must see WHY, not a blank register screen). Public on purpose.
+func show_notice(text: String) -> void:
+	_set_message(_info_label, text)
+	_scroll_to_info = true
 
 ## Show the recovery panel (also called directly by the screenshot
 ## mode and the auth-flow test). Public on purpose.
@@ -201,6 +237,7 @@ func _ready() -> void:
 	root.add_child(_google_note)
 	_apply_google_availability()
 	Accounts.google_finished.connect(_on_google_finished)
+	Accounts.google_still_waiting.connect(_on_google_still_waiting)
 	# ---- Divider ----
 	var divider := UiKit.muted_label("—  or continue with Gmail  —", 16)
 	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -256,6 +293,15 @@ func _ready() -> void:
 	_action_button.custom_minimum_size = Vector2(0, 68)
 	_action_button.pressed.connect(_on_action_pressed)
 	root.add_child(_action_button)
+	# ---- Play as Guest (v8.1, top-games rule 1: NEVER a hard wall) ----
+	# A big guest path is ALWAYS offered — even here, after the player
+	# picked a register / sign-in action in the prompt. Guest play is
+	# local-only and reaches home durably, exactly like the prompt's
+	# guest path; nothing on this screen may read as a demand or a wall.
+	_guest_button = UiKit.dark_button("Play as Guest", 24)
+	_guest_button.custom_minimum_size = Vector2(0, 60)
+	_guest_button.pressed.connect(_on_guest_pressed)
+	root.add_child(_guest_button)
 	# ---- Paste-code fallback (only while a Google sign-in is pending) ----
 	# v10: BIG and prominent — this is the lifeline when the browser
 	# does not return. The hint tells the player exactly where the
@@ -338,7 +384,9 @@ func _ready() -> void:
 	bcols.add_child(free)
 	# P2-1: version from the single HomeScreen.APP_VERSION constant
 	# ("1.0" — the APK's real version), never a hardcoded string.
-	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Account required • Free to play", 16)
+	# v8.1: no "Account required" — guest play is a first-class path,
+	# never a demand or a wall.
+	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play", 16)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(foot)
 	# Resend cooldown timer.
@@ -457,7 +505,7 @@ func _set_mode(mode: String) -> void:
 	# all survive the switch, so a code sent on one tab can still be
 	# verified on the other. Only the tab-specific bits change.
 	_name_edit.visible = mode == "register"
-	_verify_later_button.visible = mode == "register" and _code_row.visible and _pending_allow_create
+	_verify_later_button.visible = mode == "register" and _code_row.visible and _pending_allow_create and not _pending_gmail_exists
 	if mode == "register":
 		_action_button.text = "REGISTER & PLAY"
 	else:
@@ -467,7 +515,7 @@ func _set_google_pending(pending: bool, native: bool = false) -> void:
 	_google_pending = pending
 	_google_native_pending = pending and native
 	_google_button.disabled = pending
-	_google_button.text = "Signing in with Google…" if pending else "Continue with Google"
+	_google_button.text = "Connecting to Google…" if pending else "Continue with Google"
 	# The paste row is a browser-trip lifeline (a code from the browser
 	# address bar) — a native chooser has no code to paste, so it stays
 	# hidden while a native sign-in is pending.
@@ -522,11 +570,29 @@ func _on_action_pressed() -> void:
 	_set_message(_error_label, "")
 	_set_message(_info_label, "")
 	if _mode == "register":
+		# v8.1: an ALREADY-REGISTERED Gmail belongs on the SIGN IN tab,
+		# not in a fresh local account + new UUID. Look it up first
+		# (cloud only — local-only installs skip the lookup and
+		# register as before). A FAILED lookup (offline / server
+		# error) must NOT block registration: fall through and
+		# register locally; the cloud profile is claimed when the
+		# Gmail is verified.
+		_pending_gmail_exists = false
+		var gmail_probe := _gmail_edit.text.strip_edges().to_lower()
+		if Supabase.configured and Accounts.valid_gmail(_gmail_edit.text) == "":
+			var lookup := await Supabase.get_profile_by_gmail(gmail_probe)
+			if bool(lookup.get("ok", false)) and not (lookup.get("data", {}) as Dictionary).is_empty():
+				_pending_gmail_exists = true
+				_set_mode("signin")
+				_gmail_edit.text = gmail_probe
+				_set_message(_info_label, "An account already exists for %s — sign in with the code we send you." % gmail_probe)
+				return
 		_busy = true
 		var res := await Accounts.register_player(_name_edit.text, _gmail_edit.text)
 		_busy = false
 		if not bool(res.get("ok", false)):
 			_set_message(_error_label, String(res.get("error", "Registration failed.")))
+			_scroll_to_error = true
 			return
 		if String(res.get("error", "")) != "":
 			_set_message(_info_label, String(res.get("error", "")))
@@ -552,6 +618,7 @@ func _on_action_pressed() -> void:
 		_busy = false
 		if not bool(sent2.get("ok", false)):
 			_set_message(_error_label, String(sent2.get("error", "Could not send the code.")))
+			_scroll_to_error = true
 			return
 		_pending_gmail = _gmail_edit.text.strip_edges().to_lower()
 		_pending_allow_create = false # sign-in never creates a profile
@@ -573,6 +640,7 @@ func _on_verify_code_pressed() -> void:
 	_busy = false
 	if not bool(res.get("ok", false)):
 		_set_message(_error_label, String(res.get("error", "Wrong code — try again.")))
+		_scroll_to_error = true
 		return
 	if _mode == "register":
 		registered.emit()
@@ -583,6 +651,20 @@ func _on_google_pressed() -> void:
 	_set_message(_error_label, "")
 	if not Supabase.configured:
 		_set_message(_error_label, "Google sign-in is not connected yet — register with your Gmail above.")
+		_scroll_to_error = true
+		return
+	# v8.1: the native chooser failed / timed out / was cancelled last
+	# time — do NOT send this tap straight back into the same native
+	# path. The browser path is the way in now (one-shot: the flag
+	# clears, so the tap after that tries native again).
+	if _native_failed_once:
+		_native_failed_once = false
+		if not Accounts.begin_google_sign_in():
+			_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
+			_scroll_to_error = true
+			return
+		_set_google_pending(true)
+		_set_message(_info_label, "The in-app Google sign-in didn't respond last time — signing in through your browser instead.")
 		return
 	# v7: native first — the in-app account chooser (no browser). It
 	# refuses fast while the plugin or the Web client id is missing,
@@ -590,22 +672,62 @@ func _on_google_pressed() -> void:
 	# for a genuinely unavailable native chooser, and Accounts logs it
 	# as "[GOOGLE] browser fallback — ..." with the reason — never a
 	# silent browser trip.
+	# v8.1: mark the attempt native BEFORE starting it — a plugin
+	# that answers synchronously (the mock's fail mode, or a fast
+	# failure) finishes inside begin_native_google_sign_in(), before
+	# the _set_google_pending below would run; _on_google_finished
+	# would then read _google_native_pending == false and the
+	# browser-fallback flag would never arm. (On a real device the
+	# chooser always answers later, so this only bites the mock —
+	# but the ordering is correct either way.)
+	_set_google_pending(true, true)
 	if Accounts.begin_native_google_sign_in():
-		_set_google_pending(true, true)
-		_set_message(_info_label, "Signing in with Google — pick your account, then you're in.")
+		_set_message(_info_label, "Connecting to Google — pick your account, then you're in.")
 		return
+	_set_google_pending(false)
 	if not Accounts.begin_google_sign_in():
 		_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
+		_scroll_to_error = true
 		return
 	_set_google_pending(true)
-	_set_message(_info_label, "Signing in with Google — pick your account in the browser, then come back here.")
+	_set_message(_info_label, "Connecting to Google — pick your account in the browser, then come back here.")
+
+## v8.1: Play as Guest from the auth screen — the always-offered
+## guest path. Persists the dismissal (the prompt never shows again)
+## and lets Main take the player home as a local player.
+func _on_guest_pressed() -> void:
+	Save.register_prompt_dismissed = true
+	Save.save()
+	guest_chosen.emit()
+
+## v8.1: the native chooser has been waiting a while (GoogleSignIn's
+## still-waiting signal, ~20 s) — say so early instead of leaving the
+## player staring at "Connecting to Google…" in silence. The
+## recovery row (RETRY + CANCEL) is already visible from the moment
+## the sign-in started; this only adds the words.
+func _on_google_still_waiting() -> void:
+	if not _google_pending:
+		return
+	if _google_native_pending:
+		_set_message(_info_label, "Still waiting for Google — the account chooser can take a moment. If nothing appears, tap RETRY below, or CANCEL to use Gmail + code instead.")
+	else:
+		_set_message(_info_label, "Still waiting for Google — the browser sometimes doesn't come back to the game. Tap RETRY below, or use Gmail + code instead.")
 
 func _on_google_finished(ok: bool, message: String) -> void:
+	# Capture the native flag BEFORE _set_google_pending clears it:
+	# a failed native attempt arms the browser fallback for the next
+	# tap (see _on_google_pressed), and a failure must be scrolled
+	# into view — the error label sits below the fold on 720x1280.
+	var was_native := _google_native_pending
 	_set_google_pending(false)
 	if ok:
+		_native_failed_once = false
 		signed_in.emit()
 	else:
+		if was_native:
+			_native_failed_once = true
 		_set_message(_error_label, message)
+		_scroll_to_error = true
 
 ## An OTP magic-link tap completed the sign-in (v10): the player was
 ## on the register or sign-in tab, so emit the matching signal.
@@ -618,6 +740,7 @@ func _on_otp_link_finished(ok: bool, message: String) -> void:
 			signed_in.emit()
 	else:
 		_set_message(_error_label, message)
+		_scroll_to_error = true
 
 ## v11 P0-3: the loopback listener failed to start while a browser
 ## return was pending — say so plainly and show the paste-the-code
@@ -639,7 +762,7 @@ func _on_google_retry_pressed() -> void:
 ## CANCEL: drop a pending Google return and go back to Gmail + code.
 ## The recovery row shows this the moment a return is pending, so a
 ## failed or cancelled browser trip never leaves the player stuck on
-## "Signing in with Google…".
+## "Connecting to Google…".
 func _on_google_cancel_pressed() -> void:
 	Accounts.cancel_pending_return()
 	_set_google_pending(false)

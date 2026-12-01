@@ -100,14 +100,34 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
+          set -e
+          # v8.1 PERSISTED keystore: ONE keystore for every build, stored
+          # as the CARROM_DEBUG_KEYSTORE_B64 Actions secret (base64 of
+          # the keystore file; alias androiddebugkey, storepass/keypass
+          # android). It is restored here instead of generating a fresh
+          # keystore per run — a fresh key every run meant a different
+          # SHA-1 every build, so native Google sign-in could never be
+          # registered against it. The step FAILS LOUDLY when the
+          # secret is missing, so a build can never silently sign with
+          # a throwaway key again.
+          # SHA-1 of this keystore:
+          #   BB:C2:B0:42:FE:F5:7E:66:96:57:CC:76:42:9F:4D:4F:DF:79:79:08
+          #   (register it as an Android OAuth client for package
+          #   com.musehiro.carrom in Google Cloud, and add the Gmail
+          #   as a test user on the Testing-mode consent screen.)
+          # ⚠️ UNINSTALL-FIRST: this key differs from the ephemeral key
+          # that signed v8 (SHA-1 d6d66f8a5b229f71294c529b7563a6e075c8db53),
+          # so Android refuses to install v8.1 over v8 — uninstall v8
+          # first (local progress is per-install; the cloud profile
+          # restores on sign-in).
           mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -z "${{ secrets.CARROM_DEBUG_KEYSTORE_B64 }}" ]; then
+            echo "ERROR: CARROM_DEBUG_KEYSTORE_B64 secret is missing — refusing to generate a throwaway keystore." >&2
+            exit 1
           fi
+          echo "${{ secrets.CARROM_DEBUG_KEYSTORE_B64 }}" | base64 -d > ~/.android/debug.keystore
           ls -l ~/.android/debug.keystore
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|Owner"
 
       - name: Locate JDK and Android SDK
         run: |

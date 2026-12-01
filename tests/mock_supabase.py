@@ -65,6 +65,10 @@ POST /__test__/set_created_at {"table": "matches" | "matchmaking_queue"
 — backdate one row so the cleanup RPC can be exercised without waiting
 10 min / 24 h (scale round, 2026-11-28). For "presence" the timestamp
 is written to updated_at (presence has no created_at) — v7, 2026-12-01.
+POST /__test__/fail_profiles {"enabled": bool} — make GET
+/rest/v1/profiles fail with a 500 (v8.1: the _complete_sign_in
+fail-safe must return an error instead of upserting the local profile
+over the cloud row when the lookup fails).
 """
 
 import argparse
@@ -109,6 +113,9 @@ class State:
         self.otp_redirect_fail = False  # test seam: reject OTP requests
         # that carry redirect_to (a fresh Supabase project with no
         # Redirect URLs allow-listed) — the client must retry code-only.
+        self.fail_profiles = False  # v8.1 test seam: GET /rest/v1/profiles
+        # fails with a 500 while set — the client must return an error
+        # instead of upserting the local profile over the cloud row.
         self.last_post = None  # test seam: the last POST seen
         # {"method", "path", "headers", "body"} — read back via
         # GET /__test__/last_post so tests can assert the exact
@@ -455,6 +462,10 @@ class Handler(BaseHTTPRequestHandler):
             self._ws_upgrade()
             return
         if path == "/rest/v1/profiles":
+            # v8.1 test seam: a failing lookup must surface as an error.
+            if STATE.fail_profiles:
+                self._json(500, {"error": "profiles lookup failed (test seam)"})
+                return
             query = parse_qs(parsed.query)
             rows = list(STATE.profiles.values())
             pid = self._eq(query, "id")
@@ -576,6 +587,11 @@ class Handler(BaseHTTPRequestHandler):
             # behaviour — OTP requests WITH a redirect_to are rejected.
             STATE.otp_redirect_fail = bool(body.get("enabled", False))
             self._json(200, {"ok": True, "enabled": STATE.otp_redirect_fail})
+            return
+        if path == "/__test__/fail_profiles":
+            # Test seam (v8.1): toggle the failing-profiles behaviour.
+            STATE.fail_profiles = bool(body.get("enabled", False))
+            self._json(200, {"ok": True, "enabled": STATE.fail_profiles})
             return
         if path == "/__test__/set_created_at":
             # Test seam (scale round, 2026-11-28): backdate one row's
