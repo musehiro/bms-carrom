@@ -56,10 +56,21 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    `{{.ConfirmationURL}}`). Until then the code path still works —
    the player taps the link instead — but the code itself is
    invisible.
-2. **Authentication → Providers → Anonymous sign-ins**: OPTIONAL —
-   leave it off. The game signs players in with their Gmail (OTP
-   code) or Google, which IS the account; anonymous sign-in is not
-   part of registration.
+2. **Authentication → Providers → Anonymous sign-ins**: REQUIRED
+   (v8.2) — turn it ON. Every player starts as an anonymous guest
+   (Supabase anonymous sign-in at startup,
+   `Accounts.ensure_anonymous_session`); Google is only ever LINKED
+   to that guest afterwards. With the toggle off, the first launch
+   fails with HTTP 422 `anonymous_provider_disabled` and the player
+   is local-only until it is enabled. Also turn ON **"Enable Manual
+   Linking"** (same Providers page) — the Google link flow
+   (`link_identity:true`) needs it.
+3. **Apply the name-claim migration**
+   `supabase/migrations/2026-12-01-name-claim.sql` (unique
+   `lower(display_name)` index + `claim_display_name` RPC). Run the
+   display-name collision pre-check in the file's header FIRST — if
+   two rows share a name ignoring case, rename the NEWER row (append
+   ` 2`) before creating the index, or the migration fails.
 3. **Authentication → URL Configuration → Redirect URLs**: add
    `http://127.0.0.1:8765/callback` (the game's Google sign-in
    loopback address — the game listens on the phone itself for the

@@ -94,7 +94,7 @@ func _process(delta: float) -> void:
 			var peer := _count_server.take_connection()
 			_count_accepted += 1
 			peer.disconnect_from_host()
-	if _wait > 120.0:
+	if _wait > 280.0:
 		_fail("mock test timed out")
 		_finish()
 
@@ -575,6 +575,10 @@ func _run() -> void:
 	Save.account_synced_at = int(Time.get_unix_time_from_system()) - 60
 	Save.coins = 2500
 	Save.xp = 700
+	# v8.2: a unique local name — the loopback sections already made a
+	# google-user cloud row named "Test Player", and the upsert below
+	# would 409 on the lower(display_name) unique index (live + mock).
+	Save.player_name = "Native Tester"
 	Save.save()
 	var nok := [false]
 	var nfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, nok)
@@ -695,16 +699,18 @@ func _run() -> void:
 	_check("mock v8.1: browser return is pending after the fallback tap", Accounts.is_return_pending())
 	Accounts.cancel_pending_return()
 	auth._set_google_pending(false)
-	# v8.1 (top-games rule 1): the auth screen ALWAYS offers Play as
-	# Guest — the guest path is never a hard wall, even after the
-	# player picked a register/sign-in action. It persists the
-	# dismissal and emits guest_chosen; Main takes the player home.
-	var guest_seen := [false]
-	var gcb2 := func() -> void: guest_seen[0] = true
-	auth.guest_chosen.connect(gcb2)
-	auth._guest_button.pressed.emit()
-	_check("mock v8.1: Play as Guest on the auth screen emits guest_chosen", guest_seen[0])
-	_check("mock v8.1: Play as Guest persists the dismissal", Save.register_prompt_dismissed)
+	# v8.2: the auth screen has NO "Play as Guest" button any more
+	# (everyone is already in as an anonymous guest) — its exit is
+	# the small BACK TO HOME button, which emits back_chosen and
+	# takes the player home without creating an account.
+	var auth_btns: Array = []
+	_collect_button_texts(auth, auth_btns)
+	_check("mock v8.2: auth screen has no Play as Guest button", not ("Play as Guest" in auth_btns))
+	var back_seen := [false]
+	var gcb2 := func() -> void: back_seen[0] = true
+	auth.back_chosen.connect(gcb2)
+	auth._back_button.pressed.emit()
+	_check("mock v8.2: BACK TO HOME on the auth screen emits back_chosen", back_seen[0])
 	auth.queue_free()
 	native_mock.mode = "success"
 	native_mock.email = "google-user@gmail.com"
@@ -756,7 +762,7 @@ func _run() -> void:
 	_check("mock: home has a SIGN OUT button", "SIGN OUT" in btn_texts)
 	_check("mock: sign-out button is visible", home._sign_out_button.visible)
 	_check("mock v8.1: home shows SIGN OUT with an account", home._sign_out_button.visible)
-	_check("mock v8.1: home hides REGISTER / SIGN IN with an account", not home._register_button.visible)
+	_check("mock v8.2: home hides SIGN IN with an account", not home._sign_in_button.visible)
 	_check("mock: home has the sign_out_requested signal", home.has_signal("sign_out_requested"))
 	var signout_seen := {"fired": false}
 	home.sign_out_requested.connect(func() -> void: signout_seen["fired"] = true)
@@ -773,22 +779,22 @@ func _run() -> void:
 	Accounts.sign_out()
 	_check("mock: sign-out clears the saved session", Save.session_refresh_token == "" and Save.session_access_token == "" and Supabase.refresh_token == "" and Supabase.user_id == "")
 	_check("mock: sign-out clears the needs-sign-in flag", not Accounts.session_needs_sign_in())
-	# --- v8.1: home with NO account offers REGISTER / SIGN IN ---
+	# --- v8.2: home with NO account offers SIGN IN ---
 	var home2 = load("res://scripts/home.gd").new()
 	add_child(home2)
 	var btn_texts2: Array = []
 	_collect_button_texts(home2, btn_texts2)
-	_check("mock v8.1: home has a REGISTER / SIGN IN button", "REGISTER / SIGN IN" in btn_texts2)
-	_check("mock v8.1: register button is visible with no account", home2._register_button.visible)
-	_check("mock v8.1: sign-out button is hidden with no account", not home2._sign_out_button.visible)
-	# v8.1: with no account the banner stays hidden (v8 logic — the
-	# guest's entry point is the footer REGISTER / SIGN IN button,
-	# not a banner that would push the home layout down).
-	_check("mock v8.1: no-account banner stays hidden (footer REGISTER is the entry point)", not home2._verify_box.visible)
+	_check("mock v8.2: home has a SIGN IN button", "SIGN IN" in btn_texts2)
+	_check("mock v8.2: sign-in button is visible with no account", home2._sign_in_button.visible)
+	_check("mock v8.2: sign-out button is hidden with no account", not home2._sign_out_button.visible)
+	# v8.2: with no account AND no identity the banner stays hidden
+	# (the footer SIGN IN pill is the entry point; the SAVE banner
+	# is only for an anonymous guest — covered by the link sections).
+	_check("mock v8.2: no-account banner stays hidden (footer SIGN IN is the entry point)", not home2._verify_box.visible)
 	var reg_seen := {"fired": false}
-	home2.register_requested.connect(func() -> void: reg_seen["fired"] = true)
-	home2._register_button.pressed.emit()
-	_check("mock v8.1: pressing REGISTER / SIGN IN emits register_requested", bool(reg_seen["fired"]))
+	home2.sign_in_requested.connect(func() -> void: reg_seen["fired"] = true)
+	home2._sign_in_button.pressed.emit()
+	_check("mock v8.2: pressing SIGN IN emits sign_in_requested", bool(reg_seen["fired"]))
 	home2.queue_free()
 	# --- v8.1: a never-synced local profile never beats a cloud row ---
 	# A guest plays locally (coins 5000, matches played), then signs in
@@ -803,6 +809,233 @@ func _run() -> void:
 	var glogin := await Accounts.verify_code_and_login("test.player@gmail.com", "123456", false)
 	_check("mock v8.1: guest sign-in succeeds", bool(glogin.get("ok", false)))
 	_check("mock v8.1: never-synced local progress does NOT overwrite the cloud row", Save.coins == 1000, str(Save.coins))
+	# --- v8.2: Google LINK (native) — same user id, same profile ---
+	# An anonymous guest with a claimed name + progress links Google:
+	# the session comes back for the SAME uid, the Gmail is set, the
+	# coins/XP carry over, and the cloud row gains the Gmail.
+	# The native chooser needs the Web client id back (line 717's
+	# set_config cleared it for the no-client-id checks above).
+	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_link := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the link test", bool(anon_link.get("ok", false)) and Accounts.is_anonymous())
+	var anon_uid := Supabase.user_id
+	Save.coins = 1234
+	Save.xp = 700
+	Save.save()
+	var claim_link := await Accounts.claim_display_name("Anon Hero")
+	_check("mock v8.2: anon claims a name before linking", bool(claim_link.get("ok", false)) and Save.player_name == "Anon Hero")
+	native_mock.mode = "success"
+	native_mock.email = "link-user@gmail.com"
+	native_mock.token = "IDTOKEN-link-user@gmail.com"
+	native_mock.display_name = "Link User"
+	Accounts.set_google_signin_test_plugin(native_mock)
+	var link_ok := [false]
+	var link_fired := await _begin_native_link_and_wait(Accounts.begin_native_google_link, 5.0, link_ok)
+	_check("mock v8.2: native link finished", link_fired)
+	_check("mock v8.2: native link succeeded", bool(link_ok[0]))
+	_check("mock v8.2: link keeps the SAME user id (no new account)", Supabase.user_id == anon_uid)
+	_check("mock v8.2: link sets the Gmail + verified", Save.account_gmail == "link-user@gmail.com" and Accounts.is_verified())
+	_check("mock v8.2: link keeps the anon coins/XP (no wipe)", Save.coins == 1234 and Save.xp == 700)
+	var idents := await Supabase.get_user_identities()
+	var id_list: Array = idents.get("identities", [])
+	var has_google := false
+	for ident in id_list:
+		if ident is Dictionary and String(ident.get("provider", "")) == "google":
+			has_google = true
+	_check("mock v8.2: link attached a google identity", bool(idents.get("ok", false)) and has_google)
+	var link_row := await Supabase.get_profile_by_gmail("link-user@gmail.com")
+	_check("mock v8.2: linked cloud row carries the gmail + name + coins", bool(link_row.get("ok", false)) and String((link_row.get("data", {}) as Dictionary).get("display_name", "")) == "Anon Hero" and int((link_row.get("data", {}) as Dictionary).get("coins", 0)) == 1234)
+	# Home: a linked account sees no SAVE banner, SIGN OUT not SIGN IN.
+	var home_link = load("res://scripts/home.gd").new()
+	add_child(home_link)
+	_check("mock v8.2: SAVE banner hidden once linked", not home_link._verify_box.visible)
+	_check("mock v8.2: SIGN OUT shown once linked", home_link._sign_out_button.visible)
+	_check("mock v8.2: SIGN IN hidden once linked", not home_link._sign_in_button.visible)
+	home_link.queue_free()
+	# --- v8.2: Google LINK (browser PKCE) — same user id via the code ---
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_b := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the browser link", bool(anon_b.get("ok", false)))
+	var anon_b_uid := Supabase.user_id
+	var claim_b := await Accounts.claim_display_name("Browser Hero")
+	_check("mock v8.2: anon claims a name before the browser link", bool(claim_b.get("ok", false)))
+	# The link authorize URL itself (GoTrue GET, skip_http_redirect).
+	var link_fetched := await Supabase.fetch_link_identity_url("test-verifier-xyz")
+	_check("mock v8.2: link authorize URL fetched", bool(link_fetched.get("ok", false)) and String(link_fetched.get("url", "")).contains("accounts.google.com"))
+	var blink_seen := [false]
+	var blink_ok := [false]
+	var blink_cb := func(ok: bool, _m: String = "") -> void:
+		blink_seen[0] = true
+		blink_ok[0] = ok
+	Accounts.google_link_finished.connect(blink_cb)
+	var blink_started := await Accounts.begin_google_link()
+	_check("mock v8.2: browser link started", blink_started)
+	if blink_started:
+		var bf := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
+		bf.store_string("com.musehiro.carrom://auth-callback?code=LINKCODE-" + anon_b_uid + ":browserlink@gmail.com&state=x")
+		bf.close()
+		var blink_done := await _wait_for_condition(func() -> bool: return blink_seen[0], 5.0)
+		_check("mock v8.2: browser link finished via the callback file", blink_done)
+		_check("mock v8.2: browser link succeeded", bool(blink_ok[0]))
+		_check("mock v8.2: browser link keeps the SAME user id", Supabase.user_id == anon_b_uid)
+		_check("mock v8.2: browser link sets the Gmail", Save.account_gmail == "browserlink@gmail.com" and Accounts.is_verified())
+	Accounts.google_link_finished.disconnect(blink_cb)
+	# --- v8.2: already-linked Google identity -> plain error, anon kept ---
+	# Native first: the link seam makes the id_token grant 422.
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_al := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the already-linked test", bool(anon_al.get("ok", false)))
+	var anon_al_uid := Supabase.user_id
+	var claim_al := await Accounts.claim_display_name("Already Linked")
+	_check("mock v8.2: anon claims a name before the already-linked test", bool(claim_al.get("ok", false)))
+	Accounts.set_google_signin_test_plugin(native_mock)
+	native_mock.mode = "success"
+	native_mock.email = "someone-else@gmail.com"
+	native_mock.token = "IDTOKEN-someone-else@gmail.com"
+	native_mock.display_name = "Someone Else"
+	await _set_link_already_linked(true)
+	var al_ok := [true]
+	var al_msg := [""]
+	var al_seen := [false]
+	var al_cb := func(ok: bool, msg: String = "") -> void:
+		al_seen[0] = true
+		al_ok[0] = ok
+		al_msg[0] = msg
+	Accounts.google_link_finished.connect(al_cb)
+	var al_started := Accounts.begin_native_google_link()
+	_check("mock v8.2: already-linked native link started", al_started)
+	var al_done := await _wait_for_condition(func() -> bool: return al_seen[0], 5.0)
+	_check("mock v8.2: already-linked link finished", al_done)
+	_check("mock v8.2: already-linked reports failure, not success", not bool(al_ok[0]))
+	_check("mock v8.2: already-linked message is the plain already_linked outcome", al_msg[0] == "already_linked", al_msg[0])
+	_check("mock v8.2: already-linked keeps the SAME anon session", Supabase.user_id == anon_al_uid and Accounts.is_anonymous())
+	_check("mock v8.2: already-linked sets no Gmail", Save.account_gmail == "")
+	Accounts.google_link_finished.disconnect(al_cb)
+	await _set_link_already_linked(false)
+	var al_rows := await Supabase._http(HTTPClient.METHOD_GET, "/rest/v1/profiles?id=eq." + anon_al_uid, {}, true)
+	var al_row: Dictionary = ((al_rows.get("data", []) as Array)[0] if (al_rows.get("data", []) as Array).size() == 1 else {})
+	_check("mock v8.2: already-linked wrote no Gmail to the anon row", not str(al_row.get("gmail", "")).contains("someone-else"), str(al_row.get("gmail", "")))
+	# Browser flavour: the LINKFAIL code 422s at the exchange, and the
+	# same already_linked outcome surfaces (same anon session kept).
+	var bl_seen := [false]
+	var bl_msg := [""]
+	var bl_cb := func(ok: bool, msg: String = "") -> void:
+		bl_seen[0] = true
+		bl_msg[0] = msg
+	Accounts.google_link_finished.connect(bl_cb)
+	var bl_started := await Accounts.begin_google_link()
+	_check("mock v8.2: browser already-linked flow started", bl_started)
+	if bl_started:
+		var blf := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
+		blf.store_string("com.musehiro.carrom://auth-callback?code=LINKFAIL-x&state=x")
+		blf.close()
+		var bl_done := await _wait_for_condition(func() -> bool: return bl_seen[0], 5.0)
+		_check("mock v8.2: browser already-linked finished", bl_done)
+		_check("mock v8.2: browser already-linked message is already_linked", bl_msg[0] == "already_linked", bl_msg[0])
+		_check("mock v8.2: browser already-linked keeps the anon session", Accounts.is_anonymous() and Supabase.user_id == anon_al_uid)
+	Accounts.google_link_finished.disconnect(bl_cb)
+	# --- v8.2: restore — an anon player signs in as a returning Google
+	# player (Bm Sirimanna, 900 coins, level 3) and the CLOUD row wins
+	# unconditionally; the local anon progress is abandoned, never
+	# uploaded, never merged.
+	# Phase 1: create the Google account + seed its cloud row.
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.coins = 1000
+	Save.xp = 0
+	Save.save()
+	native_mock.mode = "success"
+	native_mock.email = "bmsirimanna@gmail.com"
+	native_mock.token = "IDTOKEN-bmsirimanna@gmail.com"
+	native_mock.display_name = "Bm Sirimanna"
+	Accounts.set_google_signin_test_plugin(native_mock)
+	var bm_first_ok := [false]
+	var bm_first := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, bm_first_ok)
+	_check("mock v8.2: first Bm sign-in finished", bm_first)
+	_check("mock v8.2: first Bm sign-in succeeded", bool(bm_first_ok[0]))
+	var bm_uid := Supabase.user_id
+	var bm_row := SupabaseClient.profile_row(bm_uid, "bmsirimanna@gmail.com", "Bm Sirimanna", 900, 1000, 12, 8, 5, 1, ["classic"], ["classic"], "classic", "classic")
+	var bm_seed := await Supabase.upsert_profile(bm_row)
+	_check("mock v8.2: Bm cloud row seeded (900 coins, level 3)", bool(bm_seed.get("ok", false)))
+	# Phase 2: fresh anon guest with LOCAL progress, then sign in as Bm.
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_r := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the restore test", bool(anon_r.get("ok", false)))
+	var anon_r_uid := Supabase.user_id
+	Save.coins = 5000
+	Save.xp = 0
+	Save.matches_played = 9
+	Save.save()
+	var claim_r := await Accounts.claim_display_name("Anon Restore")
+	_check("mock v8.2: anon claims a name before restoring", bool(claim_r.get("ok", false)))
+	var bm_ok := [false]
+	var bm_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, bm_ok)
+	_check("mock v8.2: Bm restore sign-in finished", bm_fired)
+	_check("mock v8.2: Bm restore sign-in succeeded", bool(bm_ok[0]))
+	_check("mock v8.2: cloud row wins — 900 coins restored", Save.coins == 900, str(Save.coins))
+	_check("mock v8.2: cloud row wins — level 3 restored", Save.level() == 3, str(Save.level()))
+	_check("mock v8.2: cloud row wins — name restored", Save.player_name == "Bm Sirimanna")
+	_check("mock v8.2: cloud row wins — session is the Google user", Supabase.user_id == bm_uid)
+	var bm_after := await Supabase.get_profile_by_gmail("bmsirimanna@gmail.com")
+	_check("mock v8.2: Bm cloud row still 900 coins (anon never overwrote it)", int((bm_after.get("data", {}) as Dictionary).get("coins", 0)) == 900)
+	var bm_rows := await Supabase._http(HTTPClient.METHOD_GET, "/rest/v1/profiles?gmail=eq.bmsirimanna@gmail.com", {}, true)
+	_check("mock v8.2: exactly one profile for the Gmail (no duplicate)", (bm_rows.get("data", []) as Array).size() == 1, str((bm_rows.get("data", []) as Array).size()))
+	var anon_rows := await Supabase._http(HTTPClient.METHOD_GET, "/rest/v1/profiles?id=eq." + anon_r_uid, {}, true)
+	var anon_row: Dictionary = ((anon_rows.get("data", []) as Array)[0] if (anon_rows.get("data", []) as Array).size() == 1 else {})
+	_check("mock v8.2: anon row untouched by the restore (still its own progress)", int(anon_row.get("coins", 0)) == 5000, str(anon_row.get("coins", 0)))
+	# --- v8.2: first-time Google sign-in — no cloud row, the local
+	# profile is claimed as the cloud row (existing behaviour, kept).
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_f := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the first-time test", bool(anon_f.get("ok", false)))
+	Save.coins = 2500
+	Save.xp = 700
+	Save.save()
+	var claim_f := await Accounts.claim_display_name("First Timer")
+	_check("mock v8.2: anon claims a name before the first sign-in", bool(claim_f.get("ok", false)))
+	native_mock.email = "first.time@gmail.com"
+	native_mock.token = "IDTOKEN-first.time@gmail.com"
+	native_mock.display_name = "First Timer"
+	var ft_ok := [false]
+	var ft_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, ft_ok)
+	_check("mock v8.2: first-time Google sign-in finished", ft_fired)
+	_check("mock v8.2: first-time Google sign-in succeeded", bool(ft_ok[0]))
+	_check("mock v8.2: first-time sign-in keeps the local coins", Save.coins == 2500)
+	var ft_row := await Supabase.get_profile_by_gmail("first.time@gmail.com")
+	_check("mock v8.2: first-time sign-in created the cloud row from the local profile", bool(ft_row.get("ok", false)) and int((ft_row.get("data", {}) as Dictionary).get("coins", 0)) == 2500 and String((ft_row.get("data", {}) as Dictionary).get("display_name", "")) == "First Timer")
+	# --- v8.2: provider-name collision — a Google name already taken
+	# leaves the suggestion for the name sheet instead of 409-ing.
+	var taken_row := SupabaseClient.profile_row("user-taken", "taken@gmail.com", "Taken Name", 1000, 0, 0, 0, 0, 0, ["classic"], ["classic"], "classic", "classic")
+	var taken_seed := await Supabase.upsert_profile(taken_row)
+	_check("mock v8.2: taken-name profile seeded", bool(taken_seed.get("ok", false)))
+	Accounts.sign_out()
+	Save.player_name = "Player"
+	Save.save()
+	var anon_c := await Accounts.ensure_anonymous_session()
+	_check("mock v8.2: anon session created for the collision test", bool(anon_c.get("ok", false)))
+	native_mock.email = "collision@gmail.com"
+	native_mock.token = "IDTOKEN-collision@gmail.com"
+	native_mock.display_name = "Taken Name"
+	var col_ok := [false]
+	var col_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, col_ok)
+	_check("mock v8.2: collision sign-in finished", col_fired)
+	_check("mock v8.2: collision sign-in still succeeds (link held, name pending)", bool(col_ok[0]))
+	_check("mock v8.2: collision leaves the suggestion for the name sheet", Accounts.link_name_suggestion == "Taken Name 2", Accounts.link_name_suggestion)
+	_check("mock v8.2: collision does not write the taken name locally", Save.player_name == "Player")
+	var col_row := await Supabase.get_profile_by_gmail("collision@gmail.com")
+	_check("mock v8.2: collision created no cloud row yet (upsert skipped)", bool(col_row.get("ok", false)) and (col_row.get("data", {}) as Dictionary).is_empty())
+	Accounts.link_name_suggestion = ""
 	Friends.stop_listening()
 	_finish()
 
@@ -815,6 +1048,42 @@ func _set_otp_redirect_fail(enabled: bool) -> bool:
 	var res: Array = await http.request_completed
 	http.queue_free()
 	return int(res[1]) == 200
+
+## Test seam (v8.2): toggle the mock's already-linked behaviour
+## (the Google-link id_token grant answers 422
+## identity_already_exists). Returns true on a 200.
+func _set_link_already_linked(enabled: bool) -> bool:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request(MOCK_URL + "/__test__/link_already_linked", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"enabled": enabled}))
+	var res: Array = await http.request_completed
+	http.queue_free()
+	return int(res[1]) == 200
+
+## v8.2 native Google LINK: begin a native link and wait for its
+## google_link_finished (the _begin_native_and_wait twin — that one
+## waits on google_finished, which a link never emits). Connects
+## BEFORE the begin call for the same synchronous-emit reason.
+## Returns true only when the begin started AND the signal fired.
+## `ok_seen` (a one-element Array) receives the signal's ok.
+func _begin_native_link_and_wait(begin_callable: Callable, timeout_sec: float, ok_seen: Array) -> bool:
+	_signal_seen = false
+	var set_flag := func(ok: bool, _msg: String = "") -> void:
+		_signal_seen = true
+		ok_seen[0] = ok
+	Accounts.google_link_finished.connect(set_flag)
+	var started: bool = begin_callable.call()
+	var fired := false
+	if started:
+		var deadline := Time.get_unix_time_from_system() + timeout_sec
+		while Time.get_unix_time_from_system() < deadline:
+			if _signal_seen:
+				fired = true
+				break
+			await get_tree().create_timer(0.1).timeout
+		fired = _signal_seen
+	Accounts.google_link_finished.disconnect(set_flag)
+	return started and fired
 
 ## Test seam (v8.1): toggle the mock's failing-profiles behaviour
 ## (GET /rest/v1/profiles answers 500). Returns true on a 200.

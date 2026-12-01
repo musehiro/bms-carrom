@@ -61,14 +61,19 @@ extends Control
 ##     code stays the primary path.
 ##
 ## The logo is JUST the carrom board (BoardView, no text — logo rule).
+##
+## v8.2: no guest button, no first-launch prompt — everyone is already
+## in as an anonymous guest (Supabase anonymous sign-in at startup),
+## so this screen is only ever reached from home (SIGN IN / SAVE
+## banner). Its exit is the small BACK TO HOME button.
 
 signal registered
 signal signed_in
-## v8.1 (top-games rule 1: NEVER a hard wall): Play as Guest — the
-## player goes straight to home as a local player, no account. Main
-## persists the dismissal and shows home, exactly like the prompt's
-## guest path.
-signal guest_chosen
+## v8.2: BACK TO HOME — there is no guest button any more (everyone is
+## already in as an anonymous guest; this screen is only reached from
+## home), but the screen still needs an exit that does not demand a
+## sign-in. Main shows home.
+signal back_chosen
 
 ## The Google "G" in its four colours, drawn with arcs + the blue bar.
 class GoogleGIcon extends Control:
@@ -97,7 +102,7 @@ var _paste_edit: LineEdit
 var _error_label: Label
 var _info_label: Label
 var _action_button: Button
-var _guest_button: Button # v8.1: Play as Guest — the always-offered guest path, even on this screen
+var _back_button: Button # v8.2: BACK TO HOME — the exit that does not demand a sign-in
 var _code_button: Button
 var _resend_button: Button
 var _google_button: Button
@@ -293,15 +298,14 @@ func _ready() -> void:
 	_action_button.custom_minimum_size = Vector2(0, 68)
 	_action_button.pressed.connect(_on_action_pressed)
 	root.add_child(_action_button)
-	# ---- Play as Guest (v8.1, top-games rule 1: NEVER a hard wall) ----
-	# A big guest path is ALWAYS offered — even here, after the player
-	# picked a register / sign-in action in the prompt. Guest play is
-	# local-only and reaches home durably, exactly like the prompt's
-	# guest path; nothing on this screen may read as a demand or a wall.
-	_guest_button = UiKit.dark_button("Play as Guest", 24)
-	_guest_button.custom_minimum_size = Vector2(0, 60)
-	_guest_button.pressed.connect(_on_guest_pressed)
-	root.add_child(_guest_button)
+	# ---- Back to home (v8.2) ----
+	# Everyone is already in as an anonymous guest, so there is no
+	# guest button — but the screen still needs an exit that does not
+	# demand a sign-in. A small dark button under the action row.
+	_back_button = UiKit.dark_button("← BACK TO HOME", 20)
+	_back_button.custom_minimum_size = Vector2(0, 52)
+	_back_button.pressed.connect(func() -> void: back_chosen.emit())
+	root.add_child(_back_button)
 	# ---- Paste-code fallback (only while a Google sign-in is pending) ----
 	# v10: BIG and prominent — this is the lifeline when the browser
 	# does not return. The hint tells the player exactly where the
@@ -692,13 +696,6 @@ func _on_google_pressed() -> void:
 	_set_google_pending(true)
 	_set_message(_info_label, "Connecting to Google — pick your account in the browser, then come back here.")
 
-## v8.1: Play as Guest from the auth screen — the always-offered
-## guest path. Persists the dismissal (the prompt never shows again)
-## and lets Main take the player home as a local player.
-func _on_guest_pressed() -> void:
-	Save.register_prompt_dismissed = true
-	Save.save()
-	guest_chosen.emit()
 
 ## v8.1: the native chooser has been waiting a while (GoogleSignIn's
 ## still-waiting signal, ~20 s) — say so early instead of leaving the

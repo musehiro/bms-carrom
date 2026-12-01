@@ -277,6 +277,9 @@ static func filter_online_players(rows: Array, my_id: String) -> Array:
 
 ## Search players by display name. Returns {ok, results, error} —
 ## results are [{id, display_name, level}]. Never returns Gmail.
+## v8.2: display names are UNIQUE (claim_display_name RPC + the
+## lower(display_name) unique index), so a search hit names exactly
+## one player — no two "Bm Sirimanna"s to choose between.
 func search(query: String) -> Dictionary:
 	var q := query.strip_edges()
 	if q.length() < 2:

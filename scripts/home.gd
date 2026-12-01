@@ -73,10 +73,13 @@ signal watch_ad_daily
 # again. The cloud profile is untouched; signing back in with the
 # same Gmail restores it.
 signal sign_out_requested
-## v8.1 no-account entry: a player with no account has nothing to sign
-## out of — the banner + footer button say REGISTER / SIGN IN instead
-## and emit this. Main mounts the auth screen.
-signal register_requested
+## v8.2 entries (replacing the v8.1 register_requested): an anonymous
+## player has nothing to sign out of — the SAVE banner + footer pill
+## offer the two ways in. save_progress_requested opens Main's link
+## sheet (Google attaches to the current anon user); sign_in_requested
+## mounts the auth screen for a returning Google player.
+signal save_progress_requested
+signal sign_in_requested
 # v11 coin loop: the OUT OF COINS banner offers a free bot match next to
 # the ad — a broke player can play right away while earning back.
 signal play_broke_bot
@@ -106,7 +109,7 @@ var _assist_button: Button
 var _assist_label: Label
 var _settings_button: Button
 var _sign_out_button: Button
-var _register_button: Button # v8.1: REGISTER / SIGN IN — shown instead of SIGN OUT when there is no account
+var _sign_in_button: Button # v8.2: SIGN IN — shown instead of SIGN OUT when there is no account
 var _out_box: PanelContainer
 var _verify_box: PanelContainer
 var _verify_title: Label # v8.1: banner texts are dynamic (VERIFY GMAIL vs SAVE YOUR PROGRESS)
@@ -265,11 +268,11 @@ func _ready() -> void:
 	# An unverified account has no cloud profile yet — if the player
 	# deletes the app now, there is nothing to restore. The banner
 	# stays until verification so the protection is not forgotten.
-	# v8.1: the same banner covers the NO-ACCOUNT case (a local player
-	# has the same exposure — progress only on this phone): title /
-	# body / button switch to SAVE YOUR PROGRESS / REGISTER / SIGN IN
-	# and the button emits register_requested instead of opening the
-	# verify popup (see refresh()).
+	# v8.2: the same banner covers the ANONYMOUS case (a guest has the
+	# same exposure — progress only on this phone): title / body /
+	# button switch to SAVE YOUR PROGRESS and the button emits
+	# save_progress_requested instead of opening the verify popup
+	# (see refresh()).
 	_verify_box = PanelContainer.new()
 	_verify_box.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.38, 0.26, 0.06, 0.97), UiKit.GOLD, 14, 2))
 	root.add_child(_verify_box)
@@ -452,14 +455,14 @@ func _ready() -> void:
 	_sign_out_button.custom_minimum_size = Vector2(110, 36)
 	_sign_out_button.pressed.connect(_on_sign_out_pressed)
 	ver_row.add_child(_sign_out_button)
-	# v8.1: the same slot says REGISTER / SIGN IN when there is no
-	# account — a local player has nothing to sign out of, and this
-	# is the way back to the auth screen. refresh() picks which pill
-	# shows.
-	_register_button = UiKit.gold_button("REGISTER / SIGN IN", 16)
-	_register_button.custom_minimum_size = Vector2(190, 36)
-	_register_button.pressed.connect(func() -> void: register_requested.emit())
-	ver_row.add_child(_register_button)
+	# v8.2: the same slot says SIGN IN when there is no account — an
+	# anonymous player has nothing to sign out of, and this is the
+	# way back to the auth screen for a returning Google player.
+	# refresh() picks which pill shows.
+	_sign_in_button = UiKit.gold_button("SIGN IN", 16)
+	_sign_in_button.custom_minimum_size = Vector2(190, 36)
+	_sign_in_button.pressed.connect(func() -> void: sign_in_requested.emit())
+	ver_row.add_child(_sign_in_button)
 	# ---- Bottom nav (reference home screen) ----
 	# Friends opens the invite box; Leaderboard opens the Play Games
 	# leaderboard (Main toasts when Play Games is unavailable — never
@@ -522,23 +525,29 @@ func refresh() -> void:
 	_xp_bar.max_value = Save.XP_PER_LEVEL
 	var pending := Friends.pending_count()
 	_nav_friends_label.text = "Friends (%d)" % pending if pending > 0 else "Friends"
-	# v8.1: the banner stays the VERIFY GMAIL banner (v8 logic: only
-	# an unverified account sees it). A guest's entry point is the
-	# footer REGISTER / SIGN IN button instead — showing the banner
-	# for guests would push the whole home layout down ~221 px (the
-	# logo test's hardcoded positions) for a message the footer
-	# already carries. The prompt already sells registration with
-	# the benefit; home does not need to repeat it.
+	# v8.2: the banner stays the VERIFY GMAIL banner for an unverified
+	# account (v8 logic) — and becomes the SAVE YOUR PROGRESS banner
+	# for an anonymous guest: the same exposure (progress only on
+	# this phone), the same slot, the link sheet behind the button.
+	# A player with NO identity at all (offline, never signed in)
+	# sees no banner — the footer SIGN IN pill is the entry point.
 	if Supabase.configured and Accounts.has_account() and not Accounts.is_verified():
 		_verify_title.text = "VERIFY YOUR GMAIL"
 		_verify_body.text = "Your coins and level are only saved on this phone until your Gmail is verified — verify now so they come back if you reinstall."
 		_verify_btn.text = "VERIFY GMAIL"
 		_verify_box.visible = true
+	elif Accounts.is_anonymous():
+		_verify_title.text = "SAVE YOUR PROGRESS"
+		_verify_body.text = "Your coins and level are only saved on this phone — link Google once and they come back even if you delete the app."
+		_verify_btn.text = "SAVE WITH GOOGLE"
+		_verify_box.visible = true
 	else:
 		_verify_box.visible = false
-	# v8.1: footer pill follows the account — REGISTER / SIGN IN with
-	# no account, SIGN OUT with one. Never both, never neither.
-	_register_button.visible = not Accounts.has_account()
+	# v8.2: footer pill follows the account — SIGN IN with no
+	# account, SIGN OUT with one. Never both, never neither. An
+	# anonymous guest never sees SIGN OUT (there is nothing to sign
+	# out of — the anon identity IS the player).
+	_sign_in_button.visible = not Accounts.has_account()
 	_sign_out_button.visible = Accounts.has_account()
 	_out_box.visible = Save.coins == 0
 	if Save.can_claim_daily():
@@ -580,12 +589,16 @@ func _on_invites_changed() -> void:
 ## Verify-Gmail popup (v7): sends a fresh code to the account Gmail,
 ## the player enters it, and the cloud profile is created from the
 ## local save (verify_code_and_login with allow_create=true).
-## v8.1: the banner button branches — no account means REGISTER /
-## SIGN IN (Main mounts the auth screen); an unverified account means
-## the verify popup (the code is sent to the Gmail on file).
+## v8.2: the banner button branches — an anonymous guest opens the
+## link sheet (save_progress_requested); no account at all mounts the
+## auth screen (sign_in_requested); an unverified account means the
+## verify popup (the code is sent to the Gmail on file).
 func _on_verify_button_pressed() -> void:
+	if Accounts.is_anonymous():
+		save_progress_requested.emit()
+		return
 	if not Accounts.has_account():
-		register_requested.emit()
+		sign_in_requested.emit()
 		return
 	_open_verify_popup()
 

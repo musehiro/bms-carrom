@@ -117,10 +117,6 @@ var account_id: String = ""
 var account_verified: bool = false
 var account_created_at: String = "" # YYYY-MM-DD
 var account_synced_at: int = 0 # unix time of the last successful cloud sync
-# v8: the first-launch register prompt was dismissed (Play as Guest)
-# — it must NEVER show again, even after a sign-out. Never cleared by
-# sign_out(): the player already said no once, so no nagging.
-var register_prompt_dismissed: bool = false
 
 var _cfg := ConfigFile.new()
 
@@ -168,7 +164,6 @@ func load_save() -> void:
 	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))
 	sound_on = bool(_cfg.get_value("settings", "sound_on", true))
 	player_name = String(_cfg.get_value("settings", "player_name", "Player"))
-	register_prompt_dismissed = bool(_cfg.get_value("settings", "register_prompt_dismissed", false))
 	daily_streak = int(_cfg.get_value("daily", "streak", 0))
 	last_daily_claim = String(_cfg.get_value("daily", "last_claim", ""))
 	ad_count_today = int(_cfg.get_value("ads", "ad_count_today", 0))
@@ -222,7 +217,6 @@ func save() -> void:
 	_cfg.set_value("settings", "aim_line_on", aim_line_on)
 	_cfg.set_value("settings", "sound_on", sound_on)
 	_cfg.set_value("settings", "player_name", player_name)
-	_cfg.set_value("settings", "register_prompt_dismissed", register_prompt_dismissed)
 	_cfg.set_value("daily", "streak", daily_streak)
 	_cfg.set_value("daily", "last_claim", last_daily_claim)
 	_cfg.set_value("ads", "ad_count_today", ad_count_today)

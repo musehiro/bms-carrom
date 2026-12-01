@@ -16,14 +16,17 @@ extends Node
 ## that a player can only read/write their own rows (plus the
 ## search_players RPC, which returns name + level only).
 ##
-## Auth flow: the player verifies their Gmail with a 6-digit OTP code
-## (send_otp -> verify_otp). That sign-in IS the account — the Auth
-## user id for the Gmail becomes the profile id, so there is exactly
-## one account per Gmail and the profile restores by signing in with
-## the same Gmail. Anonymous sign-in exists as a client capability but
-## registration deliberately does NOT use it (an anonymous user id
-## would differ from the email user's id, and the profile would end up
-## under the wrong id).
+## Auth flow (v8.2): the player signs in ANONYMOUSLY on first launch
+## (signup_anonymous), so every install has a Supabase Auth user id
+## from the start; the display name is claimed once, uniquely, via
+## claim_display_name (the name sheet). The profile id IS the Auth
+## user id. Linking Google later (link_identity_with_id_token, or the
+## browser link URL) attaches the Google identity to the SAME user id,
+## so the same profile row carries over. Signing in with Google on
+## another install restores that Google account's cloud profile
+## (never duplicated, never overwritten — see Accounts
+## _complete_sign_in). Gmail + OTP stays as a sign-in vehicle on the
+## auth screen's SIGN IN tab.
 ##
 ## Auth endpoints used (GoTrue):
 ##   POST /auth/v1/signup {}                        -> anonymous session
@@ -31,6 +34,11 @@ extends Node
 ##   POST /auth/v1/verify {email, token, type}      -> links Gmail, session
 ##   POST /auth/v1/token?grant_type=pkce            -> PKCE code exchange
 ##   POST /auth/v1/token?grant_type=id_token        -> native Google ID token exchange (v7, Credential Manager)
+##   POST /auth/v1/token?grant_type=id_token + link_identity:true
+##                                                  -> Google LINK (v8.2): attaches the Google
+##                                                     identity to the CURRENT (anonymous) user
+##   GET  /auth/v1/user/identities/authorize?...    -> Google-link authorize URL (v8.2, browser path)
+##   GET  /auth/v1/user/identities                 -> linked identities of the current user (v8.2)
 ##   POST /auth/v1/token?grant_type=refresh_token   -> restore a saved session
 ##   GET  /auth/v1/authorize?provider=google...     -> Google sign-in page
 ##
@@ -394,10 +402,12 @@ func _set_session(session: Dictionary) -> void:
 # ------------------------------------------------------------------ Auth
 
 ## Anonymous sign-in (no email, no password). Creates a Supabase Auth
-## user. Kept as a client capability (and exercised by the mock test);
-## registration does NOT use it — the OTP-verified Gmail IS the
-## account, so the profile id is always the email user's id. Requires
-## "Allow anonymous sign-ins" in the dashboard (see docs/supabase-setup.md).
+## user. v8.2: this IS the entry identity — Accounts
+## ensure_anonymous_session() calls it on every launch that has no
+## saved session, so every install has an Auth user id from the start;
+## the profile id IS that id, and linking Google later attaches to the
+## SAME id. Requires "Allow anonymous sign-ins" in the dashboard (see
+## docs/supabase-setup.md).
 func signup_anonymous() -> Dictionary:
 	var res := await _http(HTTPClient.METHOD_POST, "/auth/v1/signup", {}, false)
 	if not bool(res["ok"]):
@@ -523,6 +533,151 @@ func sign_in_with_id_token(id_token: String, nonce: String = "") -> Dictionary:
 	if access_token == "" or user_id == "":
 		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google sign-in did not return a session."}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
+
+## Google LINK, native flavour (v8.2): the SAME id_token grant as
+## sign_in_with_id_token, plus "link_identity": true — and the
+## Authorization header MUST be the CURRENT session's token
+## (auth=true), so GoTrue attaches the Google identity to the current
+## (anonymous) user instead of signing into a different one. On
+## success GoTrue returns a session for the SAME user id, now with
+## the Google identity attached. On a Google identity already linked
+## elsewhere: 422 identity_already_exists. Returns the same
+## {ok, status, data, error} shape. Never throws.
+func link_identity_with_id_token(id_token: String) -> Dictionary:
+	if id_token == "":
+		return {"ok": false, "status": 0, "data": null, "error": "Google sign-in did not return an ID token."}
+	var body := id_token_grant_body(id_token)
+	body["link_identity"] = true
+	var res := await _http(HTTPClient.METHOD_POST, id_token_grant_path(), body, true)
+	if not bool(res["ok"]):
+		return res
+	_set_session(res["data"] if res["data"] is Dictionary else {})
+	if access_token == "" or user_id == "":
+		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Linking your Google account did not return a session."}
+	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
+
+## True when a GoTrue error message says the Google identity is
+## already linked to a DIFFERENT user (422 identity_already_exists).
+## Pure — unit-tested. The caller must surface the plain
+## already-linked error, never silently sign into the other account.
+static func is_already_linked_error(msg: String) -> bool:
+	var m := msg.strip_edges().to_lower()
+	return m.contains("identity_already_exists") or m.contains("identity is already linked")
+
+## The Google-link authorize URL (v8.2, browser path — GoTrue's
+## getLinkIdentityUrl shape): GET /auth/v1/user/identities/authorize
+## with the platform redirect + a PKCE challenge. skip_http_redirect
+## is REQUIRED: without it GoTrue answers 302 and the client never
+## sees the URL. Pure — unit-tested.
+static func link_identity_authorize_url(base: String, verifier: String, redirect_to: String) -> String:
+	var challenge := pkce_challenge(verifier)
+	return "%s/auth/v1/user/identities/authorize?provider=google&redirect_to=%s&skip_http_redirect=true&code_challenge=%s&code_challenge_method=S256" % [
+		base, redirect_to.uri_encode(), challenge]
+
+## Fetch the Google-link authorize URL from GoTrue (GET, authed —
+## the bearer is the current session). Returns {ok, url, error}:
+## the URL the caller opens in the browser; the return carries
+## ?code=, exchanged with the SAME verifier via exchange_pkce_code().
+func fetch_link_identity_url(verifier: String) -> Dictionary:
+	# The builder returns a FULL URL for the browser; _http prepends
+	# base_url itself, so pass "" here and fetch by path only (a full
+	# URL would double the base and fail to parse).
+	var res := await _http(HTTPClient.METHOD_GET,
+		link_identity_authorize_url("", verifier, auth_redirect_url()), {}, true)
+	if not bool(res["ok"]):
+		return res
+	var data: Dictionary = res["data"] if res["data"] is Dictionary else {}
+	var url := String(data.get("url", ""))
+	if url == "":
+		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google link did not return an authorize URL."}
+	return {"ok": true, "status": int(res["status"]), "data": res["data"], "url": url, "error": ""}
+
+## The current user's linked identities (v8.2): GET
+## /auth/v1/user/identities, authed. Returns {ok, identities, error}
+## — identities is an Array of {provider, email, ...}; GoTrue
+## answers a bare array, so a {"identities": [...]} wrapper is
+## accepted too. Used after a link/sign-in to confirm the Google
+## identity is attached (and to tell "linked" from "signed in to a
+## different user").
+func get_user_identities() -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_GET, "/auth/v1/user/identities", {}, true)
+	if not bool(res["ok"]):
+		return res
+	var data: Variant = res["data"]
+	var idents: Array = []
+	if data is Array:
+		idents = data
+	elif data is Dictionary:
+		idents = data.get("identities", [])
+	return {"ok": true, "status": int(res["status"]), "data": res["data"], "identities": idents, "error": ""}
+
+## Extract the ?error=... from an OAuth callback URI — custom scheme
+## or loopback. "" when there is no error (the normal ?code= case).
+## Pure — unit-tested. A link return carrying
+## error=identity_already_exists is the already-linked outcome, not
+## a code to exchange.
+static func parse_callback_error(uri: String) -> String:
+	var q := uri.find("?")
+	if q < 0:
+		return ""
+	for part in uri.substr(q + 1).split("&"):
+		var kv := part.split("=", false, 1)
+		if kv.size() == 2 and kv[0] == "error":
+			return kv[1].uri_decode()
+	return ""
+
+## Claim a unique display name (v8.2): POST
+## /rest/v1/rpc/claim_display_name {p_name}, authed. The RPC + the
+## lower(display_name) unique index are the arbiters (see
+## supabase/migrations/2026-12-01-name-claim.sql). Returns
+## {ok, name, error, suggested}: ok=true carries the claimed name;
+## error="taken" carries the suggested variant; anything else is a
+## plain failure. RACE close-out: a unique-violation (409 /
+## duplicate-key) means another player committed the name first —
+## retry the RPC ONCE; on retry the RPC's pre-check sees it taken
+## and returns the suggestion. One retry is enough.
+func claim_display_name(p_name: String) -> Dictionary:
+	var res := await _claim_display_name_once(p_name)
+	if _looks_like_unique_violation(res):
+		res = await _claim_display_name_once(p_name)
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "name": "", "error": String(res.get("error", "Could not claim that name.")), "suggested": ""}
+	var data: Dictionary = res["data"] if res["data"] is Dictionary else {}
+	if bool(data.get("ok", false)):
+		return {"ok": true, "name": String(data.get("name", p_name)), "error": "", "suggested": ""}
+	var err := String(data.get("error", "taken"))
+	return {"ok": false, "name": "", "error": err, "suggested": String(data.get("suggested", ""))}
+
+## v8.2: adopt the caller's own prior anonymous profile row onto
+## this Auth id (POST /rest/v1/rpc/adopt_anon_profile {p_prior_id}).
+## Only an unlinked guest row moves (gmail IS NULL); not_found means
+## there was no such row and the caller just upserts a fresh one.
+func adopt_anon_profile(prior_id: String) -> Dictionary:
+	if prior_id == "":
+		return {"ok": false, "error": "no prior session"}
+	var res := await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/adopt_anon_profile",
+		{"p_prior_id": prior_id}, true)
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "error": String(res.get("error", "Adopt failed."))}
+	var data: Dictionary = res["data"] if res["data"] is Dictionary else {}
+	if bool(data.get("ok", false)):
+		return {"ok": true, "adopted": true, "error": ""}
+	return {"ok": false, "error": String(data.get("error", "Adopt failed."))}
+
+## One claim RPC attempt (no retry — the caller retries once on a
+## unique violation).
+func _claim_display_name_once(p_name: String) -> Dictionary:
+	return await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/claim_display_name",
+		{"p_name": p_name}, true)
+
+## True when an RPC result means "the unique index rejected the
+## write" — a 409, or a duplicate-key / unique-constraint message.
+## Pure — unit-tested.
+static func _looks_like_unique_violation(res: Dictionary) -> bool:
+	if int(res.get("status", 0)) == 409:
+		return true
+	var msg := String(res.get("error", "")).to_lower()
+	return msg.contains("duplicate key") or msg.contains("unique")
 
 ## Extract OAuth tokens from a callback URI's fragment OR query
 ## (...#access_token=...&refresh_token=... or

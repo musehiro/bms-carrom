@@ -176,24 +176,24 @@ func _run() -> void:
 	# and pressing it emits sign_out_requested.
 	_check("t6: SIGN OUT button still present", bjoined.contains("SIGN OUT"), bjoined)
 	_check("t6: sign-out button is visible", home._sign_out_button.visible)
-	_check("t6: REGISTER hidden while signed in", not home._register_button.visible)
+	_check("t6: SIGN IN hidden while signed in", not home._sign_in_button.visible)
 	var signout_seen := {"fired": false}
 	home.sign_out_requested.connect(func() -> void: signout_seen["fired"] = true)
 	home._sign_out_button.pressed.emit()
 	_check("t6: pressing SIGN OUT emits sign_out_requested", bool(signout_seen["fired"]))
-	# ---- T6b (v8.1): with NO account the footer pill flips — the
-	# guest sees REGISTER / SIGN IN, never SIGN OUT (the brief's
-	# item 7: a real register entry point on a no-account home).
+	# ---- T6b (v8.2): with NO account the footer pill flips — the
+	# anonymous guest sees SIGN IN, never SIGN OUT (the way back for
+	# a returning Google player).
 	Save.account_gmail = ""
 	Save.account_verified = false
 	home.refresh()
 	await _frames(2)
-	_check("t6b: REGISTER / SIGN IN visible with no account", home._register_button.visible)
+	_check("t6b: SIGN IN pill visible with no account", home._sign_in_button.visible and home._sign_in_button.text == "SIGN IN", home._sign_in_button.text)
 	_check("t6b: SIGN OUT hidden with no account", not home._sign_out_button.visible)
 	var reg_seen := {"fired": false}
-	home.register_requested.connect(func() -> void: reg_seen["fired"] = true)
-	home._register_button.pressed.emit()
-	_check("t6b: pressing REGISTER / SIGN IN emits register_requested", bool(reg_seen["fired"]))
+	home.sign_in_requested.connect(func() -> void: reg_seen["fired"] = true)
+	home._sign_in_button.pressed.emit()
+	_check("t6b: pressing SIGN IN emits sign_in_requested", bool(reg_seen["fired"]))
 	# Back to an account so the rest of the test runs as written.
 	Save.account_gmail = "test.player@gmail.com"
 	Save.account_verified = true

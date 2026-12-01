@@ -10,7 +10,10 @@ var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
 var _match: MatchScreen = null
 var _auth: AuthScreen = null
-var _first_launch_prompt: FirstLaunchPrompt = null # v8: the first-launch register window — null when not showing
+var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
+var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
+var _link_sheet: Control = null # v8.2: the "SAVE YOUR PROGRESS" link sheet — null when not showing
+var _link_sheet_state: Dictionary = {} # v8.2: its live refs (error label, google button, state) while open
 var _searching: Control = null
 var _search_table := 0 # matchmaking band for the current search (Stakes.band_for_stake)
 var _search_stake := 0 # chosen stake for the current search
@@ -93,6 +96,11 @@ func _ready() -> void:
 	Friends.invite_received.connect(_on_invite_received)
 	Friends.group_ready.connect(_on_group_ready)
 	Friends.group_failed.connect(_on_group_failed)
+	# v8.2: the Google link (home SAVE banner) completes here — the
+	# link sheet (when open) owns the visible state; a link that
+	# completes with no sheet open (e.g. resumed after a cold start)
+	# still gets a toast, never silence.
+	Accounts.google_link_finished.connect(_on_google_link_finished)
 	var args := OS.get_cmdline_user_args()
 	for a in args:
 		if a.begins_with("--shot="):
@@ -101,69 +109,60 @@ func _ready() -> void:
 			_shot_out = a.trim_prefix("--shot-out=")
 	if _shot_mode != "":
 		_run_shot_mode()
-	elif Accounts.has_account():
-		# Returning player: show the loading screen (not a black
-		# screen) while the saved session is restored — the restore
-		# can take seconds on a slow network, and a black screen reads
-		# as a hang. The bar moves at real step boundaries, from 0 to
-		# a full 100 (held briefly) before home — never a half bar.
-		_show_loading("LOADING GAME", "Starting…")
-		_loading.set_progress(0.0)
-		_loading.set_status("Restoring your sign-in…")
-		# F9: the loading screen is visible now — safe to start the
-		# AdMob SDK init here (off the pre-first-frame path); the bar
-		# animates while the native SDK warms up in the background.
-		Ads.initialize_sdk()
-		# Restore the saved Supabase session FIRST (refresh token) —
+		return
+	# v8.2: the loading screen runs on EVERY launch (fresh install
+	# included) — crown logo, live mini board, real 0–100 gold bar —
+	# with sign-in as a step, then STRAIGHT TO HOME. No prompt, no
+	# auth gate. The bar moves at real step boundaries, from 0 to a
+	# full 100 (held briefly) before home — never a half bar.
+	_show_loading("LOADING GAME", "Starting…")
+	_loading.set_progress(0.0)
+	# F9: the loading screen is visible now — safe to start the
+	# AdMob SDK init here (off the pre-first-frame path); the bar
+	# animates while the native SDK warms up in the background.
+	Ads.initialize_sdk()
+	if Save.session_refresh_token != "":
+		# A saved session exists: restore it FIRST (refresh token) —
 		# Friends uses the Auth uid for Realtime and presence, and
 		# without a session the lobby shows an empty list and this
 		# phone never appears in anyone else's lobby. A failed
 		# refresh clears the saved tokens; play still works locally
 		# and the lobby says "sign in again" instead of an empty list.
+		_loading.set_status("Restoring your sign-in…")
 		await Accounts.restore_session()
-		# v8.1: a FAILED restore is not a silent pass to home. A saved
+		# A FAILED restore is not a silent pass to home. A saved
 		# session existed but its refresh failed (session_needs_sign_in)
 		# — the player must sign in again, so show the auth screen
 		# with the reason instead of dropping them into home on a dead
-		# session. (No saved session at all — a local-only account —
-		# still goes to home, as before.)
+		# session.
 		if Accounts.session_needs_sign_in():
 			_show_auth()
 			_auth.show_notice("Your sign-in expired — sign in again to restore your coins and level.")
 			return
-		_loading.set_progress(0.6)
-		_loading.set_status("Loading your tables…")
-		Friends.start_listening()
-		_loading.set_progress(0.9)
-		# Finish the bar: target 1.0, then WAIT until it has visibly
-		# filled (the 1.5 s minimum pace) + a short hold, so the
-		# player actually SEES 0 -> 100 before home — never a jump
-		# straight to a full bar.
-		_loading.set_progress(1.0)
-		_loading.set_status("Ready!")
-		if is_instance_valid(_loading):
-			await _loading.await_full()
-		await get_tree().create_timer(0.15).timeout
-		_show_home()
 	else:
-		# v8.1 ONE entry screen: on a first launch the small register
-		# prompt is the ONLY screen — the auth screen is NOT mounted
-		# underneath it (v8 stacked the prompt over the auth screen,
-		# which is the stacking the user screenshotted). The auth
-		# screen is mounted only when the player picks a register /
-		# sign-in action in the prompt.
-		if Save.register_prompt_dismissed:
-			# Durable guest (v8.1): "Play as Guest" was chosen on an
-			# earlier launch — the player plays locally, on this
-			# phone, without an account, and that promise holds
-			# across launches: has_account()==false && dismissed
-			# routes to HOME, never back to the auth screen.
-			# Registering stays one tap away on home (REGISTER /
-			# SIGN IN). The prompt never shows again.
-			Friends.start_listening()
-			_show_home()
-		else:
-			_show_first_launch_prompt()
+		# No saved session: sign in ANONYMOUSLY — the guest identity
+		# for this install (Supabase anonymous sign-in). A failure is
+		# NOT fatal: the player still reaches home and plays locally
+		# (bot games need no identity at all); the next online tap
+		# retries the sign-in and says so plainly when offline.
+		_loading.set_status("Signing you in…")
+		var anon := await Accounts.ensure_anonymous_session()
+		if not bool(anon.get("ok", false)):
+			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
+	_loading.set_progress(0.6)
+	_loading.set_status("Loading your tables…")
+	Friends.start_listening()
+	_loading.set_progress(0.9)
+	# Finish the bar: target 1.0, then WAIT until it has visibly
+	# filled (the 1.5 s minimum pace) + a short hold, so the
+	# player actually SEES 0 -> 100 before home — never a jump
+	# straight to a full bar.
+	_loading.set_progress(1.0)
+	_loading.set_status("Ready!")
+	if is_instance_valid(_loading):
+		await _loading.await_full()
+	await get_tree().create_timer(0.15).timeout
+	_show_home()
 
 func _process(delta: float) -> void:
 	# Round 4 watchdog (runs FIRST, even while a lobby is open):
@@ -257,7 +256,10 @@ func _clear() -> void:
 	_nearby = null
 	_match = null
 	_auth = null
-	_first_launch_prompt = null # freed with the children above, like _auth
+	_name_sheet = null # freed with the children above, like _auth
+	_pending_online_then = Callable()
+	_link_sheet = null
+	_link_sheet_state = {}
 	_searching = null
 	# VS pairing screen is a child too — never leave a dangling ref.
 	_vs = null
@@ -288,12 +290,14 @@ func _clear() -> void:
 	_searching_active = false
 	_search_mode = ""
 
-# ------------------------------------------------------- auth first (v7)
-# First launch shows the register prompt (v8.1: ONE entry screen, no
-# auth beneath it); a player who chose "Play as Guest" plays locally
-# on this phone — no account, progress kept only on the device — and
-# reaches home on every later launch too. Registering / signing in
-# stays one tap away on home.
+# ------------------------------------------------------- auth (v8.2)
+# v8.2: no first-launch prompt, no auth gate — everyone is already in
+# as an anonymous guest by the time home shows. The auth screen is
+# only ever reached FROM home: SIGN IN (a returning Google player)
+# or the SAVE banner's link sheet. Its BACK TO HOME button returns
+# home without signing in; its Google / Gmail flows complete into
+# _on_auth_done, which goes home (and opens the name sheet when the
+# sign-in adopted a provider name that was already taken).
 
 func _show_auth() -> void:
 	_clear()
@@ -301,73 +305,12 @@ func _show_auth() -> void:
 	add_child(_auth)
 	_auth.registered.connect(_on_auth_done)
 	_auth.signed_in.connect(_on_auth_done)
-	_auth.guest_chosen.connect(_on_guest_chosen)
-
-## v8 first-launch register prompt (issue 3b), v8.1 single entry: the
-## small in-app window asking to register, right at the very start —
-## and the ONLY screen on a first launch. Google prominent (the
-## in-app chooser), Gmail second, sign-in for an existing account
-## third; "Play as Guest" dismisses for good (durable local play).
-func _show_first_launch_prompt() -> void:
-	if _first_launch_prompt != null:
-		return
-	_first_launch_prompt = FirstLaunchPrompt.new()
-	add_child(_first_launch_prompt)
-	_first_launch_prompt.google_chosen.connect(_on_first_launch_google)
-	_first_launch_prompt.gmail_chosen.connect(_on_first_launch_gmail)
-	_first_launch_prompt.signin_chosen.connect(_on_first_launch_signin)
-	_first_launch_prompt.dismissed.connect(_on_first_launch_dismissed)
-
-func _hide_first_launch_prompt() -> void:
-	if _first_launch_prompt != null:
-		_first_launch_prompt.queue_free()
-		_first_launch_prompt = null
-
-## Google from the prompt: mount the auth screen first (the prompt is
-## the only screen until now), then run the SAME handler as the auth
-## screen's own Google button — native chooser first, labelled browser
-## fallback only when the plugin genuinely cannot run.
-func _on_first_launch_google() -> void:
-	_hide_first_launch_prompt()
-	_show_auth()
-	_auth._on_google_pressed()
-
-## Gmail from the prompt: mount the auth screen on its REGISTER tab.
-func _on_first_launch_gmail() -> void:
-	_hide_first_launch_prompt()
-	_show_auth()
-
-## Sign in from the prompt: mount the auth screen on its SIGN IN tab —
-## a returning player with an account must never be steered into
-## registering a second one.
-func _on_first_launch_signin() -> void:
-	_hide_first_launch_prompt()
-	_show_auth()
-	_auth._set_mode("signin")
-
-## Play as Guest (v8.1, top-games rule 1: NEVER a hard wall — the
-## guest path is ALWAYS offered, on the prompt AND on the auth
-## screen): dismissed FOR GOOD (persisted — never nag again) and the
-## player goes straight to home to play locally. Local play is always
-## reachable, on this launch AND the next — the dismissal is the
-## durable guest flag (see _ready). Registering stays one tap away
-## (home REGISTER / SIGN IN) for whenever they do want an account.
-func _on_guest_chosen() -> void:
-	Save.register_prompt_dismissed = true
-	Save.save()
-	_hide_first_launch_prompt()
-	Friends.start_listening()
-	_show_home()
-
-## The prompt's own guest path (its "Play as Guest" button and its X):
-## same destination as the auth screen's guest path.
-func _on_first_launch_dismissed() -> void:
-	_on_guest_chosen()
+	_auth.back_chosen.connect(_show_home)
 
 func _on_auth_done() -> void:
-	_hide_first_launch_prompt()
 	Friends.start_listening()
 	_show_home()
+
 
 ## v11 re-sign-in entry (home SIGN OUT button): sign_out() clears the
 ## saved session AND the local progress (by design — F7: the next
@@ -378,11 +321,182 @@ func _on_sign_out_requested() -> void:
 	Accounts.sign_out()
 	_show_auth()
 
-## v8.1: a player with no account taps REGISTER / SIGN IN on home —
-## mount the auth screen (register tab; the prompt's sign-in choice
-## and the auth tabs themselves cover the sign-in path).
-func _on_register_requested() -> void:
+## v8.2: an anonymous player taps SIGN IN on home — mount the auth
+## screen on its SIGN IN tab. A returning Google player must never
+## be steered into registering a second account.
+func _on_sign_in_requested() -> void:
 	_show_auth()
+	_auth._set_mode("signin")
+
+# ------------------------------------------- name sheet + link sheet (v8.2)
+# The online gate + the choose-your-name sheet (§4.3) and the "SAVE
+# YOUR PROGRESS" link sheet (§5.1). Both are overlays on home — never
+# a _clear(), never a screen of their own.
+
+## v8.2: the online gate. `then` runs once the player has an identity
+## AND a claimed display name. `players` is the mode's player count
+## (kept for the design signature; the gate logic does not use it).
+## Re-entrant-safe: a second online tap while the sheet is open does
+## nothing — the first sheet's `then` still runs on save.
+func _ensure_online_identity_and_name(players: int, then: Callable) -> void:
+	if _name_sheet != null:
+		return # the sheet is already open — its save runs its `then`
+	if not Accounts.has_identity():
+		var anon := await Accounts.ensure_anonymous_session()
+		if not Accounts.has_identity():
+			# Offline (or anonymous sign-in disabled): say so plainly
+			# instead of opening a sheet that cannot save.
+			_toast("You're offline — connect to play online.")
+			return
+	if Save.player_name == "" or Save.player_name == "Player":
+		_show_name_sheet(then)
+		return
+	then.call()
+
+func _show_name_sheet(then: Callable, prefill: String = "") -> void:
+	if _name_sheet != null:
+		return
+	_pending_online_then = then
+	_name_sheet = NameSheet.new()
+	add_child(_name_sheet)
+	_name_sheet.name_saved.connect(_on_name_sheet_saved)
+	_name_sheet.cancelled.connect(_on_name_sheet_cancelled)
+	if prefill != "":
+		_name_sheet.set_prefill(prefill)
+
+func _on_name_sheet_saved(p_name: String) -> void:
+	if _name_sheet == null:
+		return
+	_name_sheet.set_saving(true)
+	var res := await Accounts.claim_display_name(p_name)
+	if _name_sheet == null:
+		return # the sheet was closed meanwhile (cancel / _clear)
+	_name_sheet.set_saving(false)
+	if bool(res.get("ok", false)):
+		var then := _pending_online_then
+		_close_name_sheet()
+		if then.is_valid():
+			then.call()
+		return
+	if String(res.get("error", "")) == "taken":
+		# Taken: plain message + the suggested variant pre-filled,
+		# so the player can just tap Save again.
+		_name_sheet.show_error("That name is taken — try another.")
+		_name_sheet.set_prefill(String(res.get("suggested", "")))
+		return
+	_name_sheet.show_error(String(res.get("error", "Could not save that name — try again.")))
+
+func _on_name_sheet_cancelled() -> void:
+	_close_name_sheet() # the pending online action is dropped — stay home
+
+func _close_name_sheet() -> void:
+	if _name_sheet != null:
+		_name_sheet.queue_free()
+		_name_sheet = null
+	_pending_online_then = Callable()
+
+## v8.2: "SAVE YOUR PROGRESS" — the home banner's sheet. One gold
+## button (Continue with Google) + Cancel. Native chooser first,
+## browser PKCE fallback — the same pair as the auth screen's Google
+## button. The link attaches Google to the CURRENT anonymous user
+## (same user id, same profile) — it never signs into another account.
+func _show_link_sheet() -> void:
+	if _link_sheet != null:
+		return
+	var pop: Dictionary = UiKit.popup_window("SAVE YOUR PROGRESS", Vector2(560, 420))
+	_link_sheet = pop["dim"]
+	add_child(_link_sheet)
+	var box: VBoxContainer = pop["box"]
+	box.add_child(UiKit.body_label("Link your Google account once — your coins, level and shop items are saved to it.", 20))
+	var err := Label.new()
+	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	err.add_theme_font_size_override("font_size", 18)
+	err.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
+	err.visible = false
+	box.add_child(err)
+	var google_btn := UiKit.gold_button("Continue with Google", 24)
+	google_btn.pressed.connect(_on_link_google_pressed)
+	box.add_child(google_btn)
+	var signin_btn := UiKit.dark_button("Sign in instead", 22)
+	signin_btn.visible = false
+	signin_btn.pressed.connect(func() -> void:
+		_close_link_sheet()
+		_on_sign_in_requested())
+	box.add_child(signin_btn)
+	var cancel_btn := UiKit.dark_button("Cancel", 24)
+	cancel_btn.pressed.connect(_close_link_sheet)
+	box.add_child(cancel_btn)
+	(pop["close"] as Button).pressed.connect(_close_link_sheet)
+	_link_sheet_state = {"error": err, "google": google_btn, "signin": signin_btn, "cancel": cancel_btn, "pending": false}
+
+func _on_link_google_pressed() -> void:
+	if _link_sheet == null:
+		return
+	var state: Dictionary = _link_sheet_state
+	(state["error"] as Label).visible = false
+	(state["signin"] as Button).visible = false
+	(state["google"] as Button).disabled = true
+	(state["google"] as Button).text = "Linking…"
+	_link_sheet_state["pending"] = true
+	var started := false
+	if Accounts.native_google_available():
+		started = Accounts.begin_native_google_link()
+	else:
+		started = await Accounts.begin_google_link()
+	if _link_sheet == null:
+		return # the sheet was closed while the browser URL was fetched
+	if not started:
+		# Native unavailable AND the browser path refused (backend
+		# off / no session) — restore the button, say so plainly.
+		(state["google"] as Button).disabled = false
+		(state["google"] as Button).text = "Continue with Google"
+		_link_sheet_state["pending"] = false
+		(state["error"] as Label).text = "Google sign-in is not available right now — try again later."
+		(state["error"] as Label).visible = true
+		return
+	# The flow is in flight; google_link_finished resolves it.
+
+## v8.2: the link resolved (native or browser). Connected once in
+## _ready, so a link that completes with no sheet open (e.g. resumed
+## after a cold start) still gets a toast, never silence.
+func _on_google_link_finished(ok: bool, message: String) -> void:
+	if _link_sheet == null:
+		if ok:
+			_toast("Progress saved to your Google account.")
+		elif message == "already_linked":
+			_toast("That Google account is already linked to another player. Sign in with it instead.")
+		elif message != "":
+			_toast(message)
+		return
+	var state: Dictionary = _link_sheet_state
+	if ok:
+		_close_link_sheet()
+		_toast("Progress saved to your Google account.")
+		if _home != null:
+			_home.refresh()
+		return
+	# Failure: restore the button; already-linked gets the plain
+	# error + the "Sign in instead" button, never a silent duplicate.
+	(state["google"] as Button).disabled = false
+	(state["google"] as Button).text = "Continue with Google"
+	_link_sheet_state["pending"] = false
+	if message == "already_linked":
+		(state["error"] as Label).text = "That Google account is already linked to another player. Sign in with it instead — your progress is on that account."
+		(state["signin"] as Button).visible = true
+	else:
+		(state["error"] as Label).text = message
+	(state["error"] as Label).visible = true
+
+func _close_link_sheet() -> void:
+	if _link_sheet != null:
+		# A link in flight is cancelled with the sheet — the runner
+		# stays silent (generation guard) instead of emitting into
+		# a closed sheet.
+		if bool(_link_sheet_state.get("pending", false)):
+			Accounts.cancel_pending_return()
+		_link_sheet.queue_free()
+		_link_sheet = null
+		_link_sheet_state = {}
 
 func _show_home() -> void:
 	_vs_cancelled_match_id = ""
@@ -425,10 +539,11 @@ func _show_home() -> void:
 	# the auth screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
 	_home.sign_out_requested.connect(_on_sign_out_requested)
-	# v8.1 no-account entry: home's REGISTER / SIGN IN (banner or
-	# footer button) mounts the auth screen — today only SIGN OUT
-	# led there, and a local player has nothing to sign out of.
-	_home.register_requested.connect(_on_register_requested)
+	# v8.2 entries: the SAVE banner opens the link sheet (Google
+	# attaches to the current anon user); the footer SIGN IN pill
+	# mounts the auth screen for a returning Google player.
+	_home.save_progress_requested.connect(_show_link_sheet)
+	_home.sign_in_requested.connect(_on_sign_in_requested)
 	# v11 coin loop: the OUT OF COINS banner's free bot match.
 	_home.play_broke_bot.connect(_start_solo_direct)
 	_home.invite_accept_chosen.connect(_on_invite_accept_chosen)
@@ -449,6 +564,14 @@ func _show_home() -> void:
 	# Keep the cloud profile up to date (coins/XP change after matches
 	# and ads). Silent no-op when there is no session yet.
 	Accounts.sync_to_cloud()
+	# v8.2: a sign-in/link that adopted a provider name already taken
+	# by someone else left link_name_suggestion — open the name sheet
+	# pre-filled with the suggested variant, so the player picks a
+	# name now instead of playing nameless. Consumed once.
+	if Accounts.link_name_suggestion != "":
+		var suggestion := Accounts.link_name_suggestion
+		Accounts.link_name_suggestion = ""
+		_show_name_sheet(Callable(), suggestion)
 
 # ------------------------------------------------------ invites (v7)
 # Accept -> choose YOUR OWN stake (each player stakes their own
@@ -943,9 +1066,14 @@ func _start_auto_match(players: int) -> void:
 ## ready -> join room); this is only the route into it. The 2P/4P
 ## auto-connect buttons never touch this — only SEARCH FRIEND does.
 func _open_friends_invite() -> void:
-	_show_home()
-	if _home:
-		_home.open_invite_box()
+	# v8.2: inviting a friend is an online action — it needs an
+	# identity and a claimed name first (the invite carries the
+	# player's name). The gate opens the name sheet when needed and
+	# runs the open only once the name is claimed.
+	_ensure_online_identity_and_name(2, func() -> void:
+		_show_home()
+		if _home:
+			_home.open_invite_box())
 
 ## v10 direct World Tour: no bot list — a random advanced bot, weighted
 ## near the player's level. Stake picker first (unchanged), then
@@ -1296,7 +1424,30 @@ func _open_aim_assist() -> void:
 
 # -------------------------------------------------------------- matchmaking
 
+## v8.2 name gate: the single choke point for ONLINE matchmaking.
+## A random internet search (host_ip == "") needs an identity AND a
+## claimed display name — the name is the player's public identity in
+## the queue, the lobby and invites. With no identity, sign in
+## anonymously first (retry — this is also the offline path: the
+## toast says so plainly); with no name yet, the name sheet opens
+## and the search starts the moment the name is claimed. A LAN join
+## (host_ip != "") is NOT gated — it is a local game, no identity
+## needed. Bot play never passes through here at all.
 func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false) -> void:
+	if host_ip != "":
+		_start_matchmaking_inner(stake, host_ip, players, widen, strict)
+		return
+	# The stake was validated in the picker; re-check defensively
+	# (the balance can only have changed via a shop purchase
+	# meanwhile) — BEFORE the gate, so a broke player never sees
+	# the name sheet for a search they cannot afford.
+	if not Stakes.valid_stake(stake, Save.coins):
+		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		return
+	_ensure_online_identity_and_name(players, func() -> void:
+		_start_matchmaking_inner(stake, host_ip, players, widen, strict))
+
+func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false) -> void:
 	_vs_cancelled_match_id = "" # a fresh search supersedes an old VS cancel
 	# The stake was validated in the picker; re-check defensively (the
 	# balance can only have changed via a shop purchase meanwhile).

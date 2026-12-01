@@ -187,7 +187,18 @@ static func red_x_button() -> Button:
 	return b
 
 ## Small square popup window with a red X, like Shadow Assassin's How to Play.
+## v8.2 viewport clamp: the v8.1 first-launch prompt passed a 560×560
+## size that overflowed the 720 px viewport and cut its buttons off.
+## Every popup is now clamped to the viewport minus a 48 px margin on
+## each axis (the caller's size is only a request), and the title
+## autowraps instead of forcing the panel wider than the viewport.
+## Existing callers pass ≤580×620, so the clamp is a no-op for them
+## at 720×1280; only a too-long title reflows to two lines.
 static func popup_window(title: String, size: Vector2) -> Dictionary:
+	var vp := Vector2(720, 1280)
+	if Engine.get_main_loop() is SceneTree:
+		vp = (Engine.get_main_loop() as SceneTree).root.size
+	size = Vector2(minf(size.x, vp.x - 48.0), minf(size.y, vp.y - 48.0))
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	UiKit.full_rect(dim)
@@ -209,6 +220,7 @@ static func popup_window(title: String, size: Vector2) -> Dictionary:
 	win.add_child(vb)
 	var top := HBoxContainer.new()
 	var t := title_label(title, 28)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	top.add_child(t)

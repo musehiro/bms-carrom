@@ -40,13 +40,21 @@ var _input_scale := 1.0
 func _ready() -> void:
 	_input_scale = get_viewport().get_visible_rect().size.x / maxf(1.0, float(get_viewport().size.x))
 	print("INFO: input scale factor=", _input_scale)
-	# v7: registration is mandatory — Main opens the auth screen without
-	# an account. Seed a test account so the test reaches the home screen.
+	# v8.2: Main opens the auth screen without an account — seed a
+	# test account so the test reaches the home screen. Clear any
+	# session tokens an earlier suite left (or the v8.2 launch takes
+	# the restore path -> auth screen), and stub an identity + claimed
+	# name so the online entries in F4/F5/L3 pass the v8.2 name gate
+	# (the gate itself is covered by name_sheet_test / entry_flow_test).
 	Save.account_gmail = "test.player@gmail.com"
 	Save.account_id = "test-account-id"
 	Save.account_verified = true
 	Save.player_name = "Test Player"
 	Save.coins = 10000
+	Save.session_access_token = ""
+	Save.session_refresh_token = ""
+	Save.session_saved_at = 0
+	Supabase.user_id = "popup-flow-test-uid"
 	Save.save()
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_main = main_scene.instantiate()

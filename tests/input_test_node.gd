@@ -11,6 +11,11 @@ extends Node
 ##   D: home Carrom goes straight into 2P matchmaking; the Play menu
 ##      still opens via _open_mode_choice (VS-back fallback)
 ##   E: online search shows the VS pairing screen, no BOT fallback
+## v8.2: sections D/E stub an identity + a claimed name (Supabase.user_id
+## + Save.player_name) — the online name gate would otherwise open the
+## name sheet / toast offline, and this test is about input handling,
+## not the gate (the gate itself is covered by name_sheet_test and
+## entry_flow_test).
 ## Run headless: godot --headless --path . res://tests/input_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -165,6 +170,11 @@ func _run() -> void:
 	# directly). The three-button Play menu still opens via
 	# _open_mode_choice (the VS-back fallback). ---
 	Save.coins = 10000
+	# v8.2: stub the online identity + claimed name so the name gate
+	# lets sections D/E through to matchmaking (see the header note).
+	Supabase.user_id = "input-test-uid"
+	Save.player_name = "Input Tester"
+	Save.save()
 	_main._show_home()
 	await _frames(5)
 	var home = _main._home

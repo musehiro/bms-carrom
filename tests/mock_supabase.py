@@ -45,6 +45,19 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
              {ok, expired_matches, expired_playing_matches,
              deleted_queue_rows, expired_invites, deleted_presence_rows,
              deleted_old_matches})
+           POST /rest/v1/rpc/claim_display_name {p_name} (v8.2: unique
+             display-name claim — free -> the caller's profile row is
+             created/updated and {ok:true, name} is returned; taken ->
+             {ok:false, error:"taken", suggested:"<name> 2"}; the
+             caller's uid comes from the Authorization Bearer token;
+             the profiles upsert enforces the live unique indexes
+             (gmail + lower(display_name)) with 409s, and merges
+             columns (PostgREST resolution=merge-duplicates) instead
+             of replacing the row)
+           GET  /auth/v1/user/identities -> the bearer's linked
+             identities (array; GoTrue shape)
+           GET  /auth/v1/user/identities/authorize?...&skip_http_redirect=true
+             -> {"url": ...} (v8.2 Google-link browser path)
            GET/POST/DELETE /rest/v1/presence (upsert by id; GET honours
              the client's bounded-list query: updated_at=gt.<iso>,
              level=gte./lte., limit=N — mirror of PostgREST)
@@ -69,6 +82,13 @@ POST /__test__/fail_profiles {"enabled": bool} — make GET
 /rest/v1/profiles fail with a 500 (v8.1: the _complete_sign_in
 fail-safe must return an error instead of upserting the local profile
 over the cloud row when the lookup fails).
+POST /__test__/link_already_linked {"enabled": bool} — make the
+Google-link id_token grant answer 422 identity_already_exists (v8.2:
+the Google account is already linked to a different user — the client
+must surface the plain already-linked error, never silently sign in).
+POST /__test__/claim_conflict_once {"enabled": bool} — make the NEXT
+claim_display_name call answer 409 duplicate key (v8.2 race: the
+client must retry the RPC once and get the suggested variant).
 """
 
 import argparse
@@ -116,6 +136,11 @@ class State:
         self.fail_profiles = False  # v8.1 test seam: GET /rest/v1/profiles
         # fails with a 500 while set — the client must return an error
         # instead of upserting the local profile over the cloud row.
+        self.link_already_linked = False  # v8.2 test seam: the Google
+        # link id_token grant answers 422 identity_already_exists.
+        self.claim_conflict_once = False  # v8.2 test seam: the NEXT
+        # claim_display_name call answers 409 duplicate key once.
+        self.identities = {}  # v8.2: uid -> [{"provider", "email"}]
         self.last_post = None  # test seam: the last POST seen
         # {"method", "path", "headers", "body"} — read back via
         # GET /__test__/last_post so tests can assert the exact
@@ -335,6 +360,102 @@ def cleanup_stale_matchmaking_impl():
             "deleted_old_matches": deleted_old}
 
 
+def _bearer_uid(headers):
+    """The uid inside an Authorization: Bearer tok-<uid> header
+    (v8.2 — the claim RPC and the link grant need the CALLER's uid,
+    mirroring GoTrue's auth.uid()). "" when absent/unparseable."""
+    auth = headers.get("Authorization", "") or ""
+    if not auth.startswith("Bearer tok-"):
+        return ""
+    token = auth[len("Bearer "):]
+    for prefix in ("tok-refreshed-", "tok-"):
+        if token.startswith(prefix):
+            return token[len(prefix):]
+    return ""
+
+
+def _add_identity(uid, provider, email):
+    """Record a linked identity for a uid (v8.2 — mirrors GoTrue's
+    identities list; no duplicates)."""
+    lst = STATE.identities.setdefault(uid, [])
+    for ident in lst:
+        if ident.get("provider") == provider:
+            ident["email"] = email
+            return
+    lst.append({"provider": provider, "email": email})
+
+
+def adopt_anon_profile_impl(caller_uid, prior_id):
+    """Mirror of supabase/migrations/2026-12-01-name-claim.sql
+    adopt_anon_profile (v8.2): move the caller's own prior anonymous
+    profile row (gmail IS NULL) onto the caller id, re-pointing its
+    invites. Returns {ok:true, adopted:true} on success; not_found
+    when there is no unlinked row under the prior id (the normal case
+    when the guest never claimed a name — the caller then just
+    upserts a fresh row)."""
+    if not caller_uid:
+        return {"ok": False, "error": "no_session"}
+    if not prior_id or prior_id == caller_uid:
+        return {"ok": False, "error": "invalid"}
+    with STATE.lock:
+        row = STATE.profiles.get(prior_id)
+        if row is None or row.get("gmail") is not None:
+            return {"ok": False, "error": "not_found"}
+        if caller_uid in STATE.profiles:
+            return {"ok": False, "error": "already_exists"}
+        for inv in STATE.invites:
+            if inv.get("from_id") == prior_id:
+                inv["from_id"] = caller_uid
+            if inv.get("to_id") == prior_id:
+                inv["to_id"] = caller_uid
+        new_row = dict(row)
+        new_row["id"] = caller_uid
+        STATE.profiles[caller_uid] = new_row
+        del STATE.profiles[prior_id]
+        return {"ok": True, "adopted": True}
+
+
+def claim_display_name_impl(name, caller_uid):
+    """Mirror of supabase/migrations/2026-12-01-name-claim.sql
+    (v8.2): validate (2-20 chars after trim); free -> UPDATE the
+    caller's profile row (or INSERT a minimal one) and return
+    {ok:true, name}; taken -> {ok:false, error:"taken",
+    suggested:"<name> 2"} (first free i=2..99). The caller is the
+    Authorization bearer (auth.uid() on live). The whole
+    check+write holds the state lock, mirroring the SQL unique index
+    as the final arbiter."""
+    v_name = str(name or "").strip()
+    if len(v_name) < 2 or len(v_name) > 20:
+        return {"ok": False, "error": "invalid", "suggested": ""}
+    if not caller_uid:
+        return {"ok": False, "error": "no_session", "suggested": ""}
+    with STATE.lock:
+        taken = any(
+            r["id"] != caller_uid
+            and str(r.get("display_name", "")).lower() == v_name.lower()
+            for r in STATE.profiles.values())
+        if not taken:
+            row = STATE.profiles.get(caller_uid)
+            if row is None:
+                row = {"id": caller_uid, "gmail": None, "display_name": v_name,
+                       "coins": 1000, "xp": 0, "matches_played": 0,
+                       "matches_won": 0, "online_wins": 0, "queens_covered": 0,
+                       "owned_boards": ["classic"], "owned_strikers": ["classic"],
+                       "equipped_board": "classic", "equipped_striker": "classic",
+                       "created_at": now_iso()}
+                STATE.profiles[caller_uid] = row
+            else:
+                row["display_name"] = v_name
+            row["updated_at"] = now_iso()
+            return {"ok": True, "name": v_name}
+        for i in range(2, 1000):
+            candidate = "%s %d" % (v_name, i)
+            if not any(str(r.get("display_name", "")).lower() == candidate.lower()
+                       for r in STATE.profiles.values()):
+                return {"ok": False, "error": "taken", "suggested": candidate}
+        return {"ok": False, "error": "taken", "suggested": v_name + " 999"}
+
+
 def create_match_from_invites_impl(group_id):
     """Mirror of the GUARDED create_match_from_invites (live guard
     applied 2026-11-28 06:03 + status filter in
@@ -457,6 +578,22 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 counts = dict(STATE.rpc_counts)
             self._json(200, counts)
+            return
+        if path == "/auth/v1/user/identities/authorize":
+            # v8.2 Google-link browser path: GoTrue answers the
+            # authorize URL as JSON (skip_http_redirect=true) — the
+            # client opens it in the browser; the return carries
+            # ?code= like the sign-in flow.
+            self._json(200, {"url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=com.musehiro.carrom%3A%2F%2Fauth-callback&response_type=code&scope=email+profile&code_challenge=test&code_challenge_method=S256"})
+            return
+        if path == "/auth/v1/user/identities":
+            # v8.2: the bearer's linked identities (GoTrue returns the
+            # array). 401 without a bearer.
+            uid = _bearer_uid(self.headers)
+            if not uid or uid not in STATE.users:
+                self._json(401, {"msg": "Missing session."})
+                return
+            self._json(200, list(STATE.identities.get(uid, [])))
             return
         if path == "/realtime/v1/websocket":
             self._ws_upgrade()
@@ -593,6 +730,16 @@ class Handler(BaseHTTPRequestHandler):
             STATE.fail_profiles = bool(body.get("enabled", False))
             self._json(200, {"ok": True, "enabled": STATE.fail_profiles})
             return
+        if path == "/__test__/link_already_linked":
+            # Test seam (v8.2): toggle the already-linked behaviour.
+            STATE.link_already_linked = bool(body.get("enabled", False))
+            self._json(200, {"ok": True, "enabled": STATE.link_already_linked})
+            return
+        if path == "/__test__/claim_conflict_once":
+            # Test seam (v8.2): the NEXT claim answers 409 once.
+            STATE.claim_conflict_once = bool(body.get("enabled", False))
+            self._json(200, {"ok": True, "enabled": STATE.claim_conflict_once})
+            return
         if path == "/__test__/set_created_at":
             # Test seam (scale round, 2026-11-28): backdate one row's
             # created_at so cleanup_stale_matchmaking can be exercised
@@ -650,6 +797,7 @@ class Handler(BaseHTTPRequestHandler):
             uid = STATE.email_to_id.get(email)
             if uid is None:
                 uid = STATE.new_user(email)
+            _add_identity(uid, "email", email)
             self._json(200, STATE.session(uid))
             return
         if path == "/auth/v1/token":
@@ -666,9 +814,28 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error_description": "Invalid ID token."})
                     return
                 email = str(body.get("id_token", ""))[len("IDTOKEN-"):]
+                if body.get("link_identity"):
+                    # v8.2 Google LINK (not sign-in): the bearer is
+                    # the current (anonymous) session — the identity
+                    # attaches to THAT user id, same session back.
+                    # Already linked elsewhere -> 422, like GoTrue.
+                    if STATE.link_already_linked:
+                        self._json(422, {"error_code": "identity_already_exists",
+                                         "msg": "Identity is already linked to a user"})
+                        return
+                    uid = _bearer_uid(self.headers)
+                    if uid and uid in STATE.users:
+                        STATE.users[uid]["email"] = email
+                        STATE.email_to_id[email] = uid
+                        _add_identity(uid, "google", email)
+                        self._json(200, STATE.session(uid))
+                        return
+                    # No usable bearer: fall through to the plain
+                    # sign-in behaviour below (a fresh user by email).
                 uid = STATE.email_to_id.get(email)
                 if uid is None:
                     uid = STATE.new_user(email)
+                _add_identity(uid, "google", email)
                 self._json(200, STATE.session(uid))
                 return
             if grant == "refresh_token":
@@ -693,6 +860,36 @@ class Handler(BaseHTTPRequestHandler):
                 uid = STATE.email_to_id.get(GOOGLE_TEST_EMAIL)
                 if uid is None:
                     uid = STATE.new_user(GOOGLE_TEST_EMAIL)
+                _add_identity(uid, "google", GOOGLE_TEST_EMAIL)
+                self._json(200, STATE.session(uid))
+                return
+            if str(body.get("auth_code", "")).startswith("LINKFAIL-"):
+                # v8.2 browser link that lands on an already-linked
+                # Google identity: GoTrue 422s identity_already_exists
+                # at the exchange (same outcome as the native seam).
+                self._json(422, {"error_code": "identity_already_exists",
+                                 "msg": "Identity is already linked to a user"})
+                return
+            if str(body.get("auth_code", "")).startswith("LINKCODE-"):
+                # v8.2 browser Google LINK: the code names the anon
+                # uid it links (test-only shape — the test writes the
+                # callback file itself). The session comes back for
+                # the SAME uid, with the Google identity attached.
+                # Shape: LINKCODE-<uid> or LINKCODE-<uid>:<email>
+                # (a custom email keeps the link test off the
+                # google-user@gmail.com row the native sections
+                # already created — the live gmail unique index
+                # would 409 a second row with that gmail).
+                rest = str(body.get("auth_code", ""))[len("LINKCODE-"):]
+                parts = rest.split(":", 1)
+                uid = parts[0]
+                link_email = parts[1] if len(parts) > 1 else GOOGLE_TEST_EMAIL
+                if uid not in STATE.users:
+                    self._json(400, {"error_description": "Invalid auth code."})
+                    return
+                STATE.users[uid]["email"] = link_email
+                STATE.email_to_id[link_email] = uid
+                _add_identity(uid, "google", link_email)
                 self._json(200, STATE.session(uid))
                 return
             self._json(400, {"error_description": "Invalid auth code."})
@@ -700,11 +897,52 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/rest/v1/profiles":
             row = dict(body)
             row.setdefault("id", str(uuid.uuid4()))
-            row["updated_at"] = now_iso()
-            row.setdefault("created_at", now_iso())
+            # v8.2: mirror the live unique indexes — a gmail value
+            # (including "") colliding with another row's gmail 409s,
+            # and a display_name colliding case-insensitively with
+            # another row's 409s. An OMITTED gmail key never collides
+            # (NULLs never conflict) — that is the v8.2 anon fix: the
+            # client omits gmail for anonymous rows instead of
+            # sending "". Merge semantics (PostgREST
+            # resolution=merge-duplicates): omitted keys keep the
+            # row's old values instead of blanking them.
             with STATE.lock:
-                STATE.profiles[row["id"]] = row
+                if "gmail" in row and row.get("gmail") is not None:
+                    for oid, other in STATE.profiles.items():
+                        if oid != row["id"] and other.get("gmail") == row.get("gmail"):
+                            self._json(409, {"msg": "duplicate key value violates unique constraint \"profiles_gmail_unique_idx\""})
+                            return
+                if "display_name" in row and str(row.get("display_name", "")) != "":
+                    for oid, other in STATE.profiles.items():
+                        if oid != row["id"] and str(other.get("display_name", "")).lower() == str(row.get("display_name", "")).lower():
+                            self._json(409, {"msg": "duplicate key value violates unique constraint \"profiles_display_name_lower_unique_idx\""})
+                            return
+                existing = STATE.profiles.get(row["id"])
+                if existing is None:
+                    row["updated_at"] = now_iso()
+                    row.setdefault("created_at", now_iso())
+                    STATE.profiles[row["id"]] = row
+                else:
+                    existing.update(row)
+                    existing["updated_at"] = now_iso()
+                    row = existing
             self._json(201, [row])
+            return
+        if path == "/rest/v1/rpc/adopt_anon_profile":
+            # v8.2: move the caller's own prior anon row onto the new id.
+            caller = _bearer_uid(self.headers)
+            self._json(200, adopt_anon_profile_impl(caller, body.get("p_prior_id", "")))
+            return
+        if path == "/rest/v1/rpc/claim_display_name":
+            # v8.2: the unique name claim (see claim_display_name_impl).
+            # The one-shot race seam answers 409 once, like the live
+            # unique index would when a second writer commits first.
+            if STATE.claim_conflict_once:
+                STATE.claim_conflict_once = False
+                self._json(409, {"msg": "duplicate key value violates unique constraint \"profiles_display_name_lower_unique_idx\""})
+                return
+            caller = _bearer_uid(self.headers)
+            self._json(200, claim_display_name_impl(body.get("p_name", ""), caller))
             return
         if path == "/rest/v1/rpc/search_players":
             q = str(body.get("q", "")).lower()

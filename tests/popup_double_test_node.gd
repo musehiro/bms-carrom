@@ -26,13 +26,21 @@ var _input_scale := 1.0
 func _ready() -> void:
 	_input_scale = get_viewport().get_visible_rect().size.x / maxf(1.0, float(get_viewport().size.x))
 	print("INFO: input scale factor=", _input_scale)
-	# v7: registration is mandatory — seed a test account so Main
-	# reaches the home screen instead of the auth screen.
+	# v8.2: seed a test account so Main reaches the home screen
+	# instead of the auth screen — and clear any session tokens an
+	# earlier suite left in the save file, or the v8.2 launch takes
+	# the restore path (auth screen) instead of home. The stubbed
+	# user_id makes the anon step a no-op (this test is about the
+	# Android double-tap, not the entry flow).
 	Save.account_gmail = "test.player@gmail.com"
 	Save.account_id = "test-account-id"
 	Save.account_verified = true
 	Save.player_name = "Test Player"
 	Save.coins = 10000
+	Save.session_access_token = ""
+	Save.session_refresh_token = ""
+	Save.session_saved_at = 0
+	Supabase.user_id = "popup-double-test-uid"
 	Save.save()
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_main = main_scene.instantiate()

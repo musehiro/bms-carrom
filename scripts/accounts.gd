@@ -1,14 +1,23 @@
 extends Node
 
-## Accounts (v7, mandatory registration — NO guest mode).
-## A player CANNOT play without registering: the first screen is
-## register/login (display name + Gmail). The profile lives locally
-## (Save) AND, when Supabase is configured, in the cloud (profiles
-## table) — so deleting the app and logging in again with the same
-## Gmail restores coins, level, XP, stats and shop ownership.
+## Accounts (v8.2, no-registration entry — v8.1's first-launch
+## prompt is DELETED). There is no registration wall any more: every
+## install signs in ANONYMOUSLY on first launch (ensure_anonymous_session)
+## and goes straight to home; the player claims a unique display name
+## the first time they tap an online play button (the name sheet), and
+## can link Google later from home ("Save your progress") so the same
+## profile survives a reinstall. The profile lives locally (Save) AND,
+## when Supabase is configured, in the cloud (profiles table) — the
+## profile id IS the Supabase Auth user id (anonymous first, the same
+## id after a Google link).
 ##
-## Why mandatory (Buddhika, 2026-11-22): otherwise players lose their
-## progress when they reinstall, and that becomes their problem later.
+## Why anonymous-first (user, 2026-12-01): players must never be asked
+## to register to play; progress is saved to the cloud under the
+## anonymous id, and linking Google keeps that SAME id — so nothing is
+## ever duplicated or overwritten. Signing in with Google on another
+## install restores that Google account's cloud profile instead (the
+## prior_user_id guard in _complete_sign_in: an account switch is a
+## restore, never a sync).
 ##
 ## Flows:
 ##   Register: name + Gmail -> local account -> a 6-digit code is sent
@@ -54,6 +63,7 @@ signal otp_sent(email: String)
 signal otp_failed(message: String)
 signal login_finished(ok: bool, message: String)
 signal google_finished(ok: bool, message: String)
+signal google_link_finished(ok: bool, message: String)
 signal otp_link_finished(ok: bool, message: String)
 signal sync_finished(ok: bool)
 ## v11 P0-3: the loopback listener failed to start while a browser
@@ -62,6 +72,9 @@ signal sync_finished(ok: bool)
 ## screen. (On Android the listener is never started — the custom
 ## scheme is the return path — so this never fires there.)
 signal return_listener_failed(message: String)
+## v8.2: a display name was claimed (name sheet) — Main closes the
+## sheet and continues into the pending online mode.
+signal name_claimed(name: String)
 ## v8.1: the native Google chooser has been waiting a while
 ## (GoogleSignIn.still_waiting, ~20 s) — the auth screen says so
 ## early instead of leaving the player staring in silence.
@@ -88,7 +101,17 @@ var _loopback_done := false
 var _loopback_error := ""
 var _google_pending := false # a browser return is in flight (Google or OTP link)
 var _google_deadline := 0.0 # unix time the pending return times out
-var _return_kind := "" # "google" | "google_native" | "otp_link" — which return is pending
+var _return_kind := "" # "google" | "google_native" | "google_link" | "otp_link" — which return is pending
+## v8.2: the in-flight Google flow is a LINK (attach Google to the
+## current anonymous user), not a sign-in. Threaded through the
+## native runner + the browser-return finishers; cleared by
+## _end_google_pending(). The finish signal is google_link_finished.
+var _link_mode := false
+## v8.2: the name sheet should open pre-filled with this suggestion —
+## set when a Google sign-in/link adopted a provider name that was
+## already taken (the claim RPC returned it). "" = no suggestion
+## pending. Main reads + clears it after showing the sheet.
+var link_name_suggestion := ""
 var _google_started_at := 0.0 # unix time the pending return started; 0 = resumed after a cold start (elapsed unknown)
 var _file_poll_accum := 0.0 # throttle for the deep-link file poll
 ## v7 native Google sign-in: the Credential Manager chooser
@@ -197,19 +220,27 @@ func _process(delta: float) -> void:
 					# tokens in the query (fragments never reach a
 					# server, but GoTrue may answer with ?access_token=).
 					var target := text.split("\n")[0].trim_prefix("GET ").split(" ")[0]
-					var tokens := Supabase.parse_fragment_tokens("http://127.0.0.1" + target)
-					if not tokens.is_empty():
-						_finish_return_with_tokens(tokens)
+					# v8.2: the return may carry ?error= instead
+					# (already-linked on a link return) — handle it
+					# before treating the target as a code/tokens.
+					if _handle_callback_error("http://127.0.0.1" + target):
+						pass
 					else:
-						var kind := _return_kind
-						_end_google_pending()
-						_emit_return_finished(false, "Sign-in failed — the browser came back without a code. Try again, or register with your Gmail + code.", kind)
+						var tokens := Supabase.parse_fragment_tokens("http://127.0.0.1" + target)
+						if not tokens.is_empty():
+							_finish_return_with_tokens(tokens)
+						else:
+							var kind := _return_kind
+							_end_google_pending()
+							_emit_return_finished(false, "Sign-in failed — the browser came back without a code. Try again, or register with your Gmail + code.", kind)
 	if _google_pending:
 		if Time.get_unix_time_from_system() > _google_deadline:
 			var kind2 := _return_kind
 			_end_google_pending()
 			if kind2 == "otp_link":
 				_emit_return_finished(false, "The sign-in link expired — enter the 6-digit code from your Gmail instead, or tap RESEND CODE.", kind2)
+			elif kind2 == "google_link":
+				_emit_return_finished(false, "Linking your Google account timed out — try again from the home screen.", kind2)
 			else:
 				_emit_return_finished(false, "Google sign-in timed out — try again, or register with your Gmail + code.", kind2)
 			return
@@ -220,9 +251,13 @@ func _process(delta: float) -> void:
 
 ## Emit the finished signal for a browser return, by kind. The caller
 ## passes the kind captured BEFORE _end_google_pending cleared it.
+## "google_link" (v8.2) finishes on google_link_finished, never on
+## google_finished — a link must never complete as a sign-in.
 func _emit_return_finished(ok: bool, message: String, kind: String) -> void:
 	if kind == "otp_link":
 		otp_link_finished.emit(ok, message)
+	elif kind == "google_link":
+		google_link_finished.emit(ok, message)
 	else:
 		google_finished.emit(ok, message)
 
@@ -243,6 +278,12 @@ func _check_pending_callback_file() -> void:
 		return
 	var uri := FileAccess.get_file_as_string(Supabase.AUTH_CALLBACK_FILE).strip_edges()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Supabase.AUTH_CALLBACK_FILE))
+	# v8.2: the return may carry ?error= instead of ?code= — a link
+	# return for a Google identity already linked elsewhere comes
+	# back as error=identity_already_exists. That is the already-linked
+	# outcome, never a code to exchange.
+	if _handle_callback_error(uri):
+		return
 	var code := Supabase.parse_callback_code(uri)
 	if code != "":
 		_finish_return(code)
@@ -251,9 +292,34 @@ func _check_pending_callback_file() -> void:
 	if not tokens.is_empty():
 		_finish_return_with_tokens(tokens)
 
+## v8.2: handle a callback URI carrying ?error=... Returns true when
+## an error was present (and the pending return was ended with the
+## matching failure). A link return with
+## error=identity_already_exists finishes as google_link_finished
+## (false, "already_linked") — the UI maps that code to the plain
+## already-linked words + a "Sign in instead" button. Any other error
+## finishes with a plain message on the kind's signal. A URI with no
+## error returns false (the caller proceeds to the code/tokens).
+func _handle_callback_error(uri: String) -> bool:
+	var err := Supabase.parse_callback_error(uri)
+	if err == "":
+		return false
+	var kind := _return_kind
+	_end_google_pending()
+	if kind == "google_link" and Supabase.is_already_linked_error(err):
+		google_link_finished.emit(false, "already_linked")
+	elif kind == "google_link":
+		google_link_finished.emit(false, "Linking your Google account failed — try again, or sign in instead.")
+	elif kind == "otp_link":
+		otp_link_finished.emit(false, "Sign-in failed — the browser came back with an error. Try again, or enter the 6-digit code from your Gmail.")
+	else:
+		google_finished.emit(false, "Google sign-in failed — the browser came back with an error. Try again, or register with your Gmail + code.")
+	return true
+
 func _end_google_pending() -> void:
 	_google_pending = false
 	_return_kind = ""
+	_link_mode = false # v8.2: a link flow ends with its return — the next Google tap starts fresh
 	_loopback_verifier = ""
 	_loopback_error = ""
 	_native_run_id += 1 # v7: invalidate any native runner still awaiting the chooser
@@ -374,6 +440,80 @@ func display_name() -> String:
 func account_id() -> String:
 	return Save.account_id
 
+# ------------------------------------------- v8.2 anonymous identity
+# Every install has a Supabase Auth session from the first launch —
+# anonymous until the player links Google. `has_account()` keeps its
+# exact v7 meaning ("a Gmail is on file") because home/auth branch
+# on it; these two predicates say what the SESSION is.
+
+## True when an Auth session exists at all — anonymous or linked.
+## Used by the name gate and by sync.
+func has_identity() -> bool:
+	return Supabase.user_id != ""
+
+## True when the session is anonymous: an identity exists, but no
+## Gmail is on file. An anonymous player never sees SIGN OUT (signing
+## out would orphan their profile row — there is no Gmail to sign back
+## in with) and sees the SAVE YOUR PROGRESS banner instead.
+func is_anonymous() -> bool:
+	return has_identity() and Save.account_gmail == ""
+
+## Create (or keep) the anonymous session — the v8.2 entry identity.
+## If a session already exists (restored, or in-memory) this is a
+## no-op success. Otherwise it calls the existing
+## Supabase.signup_anonymous() (POST /auth/v1/signup, {}), persists
+## the tokens exactly like restore_session does, and records the Auth
+## uid as the account id. On failure (offline, or anonymous sign-ins
+## still disabled in the dashboard) it returns {ok:false, error} and
+## the caller continues local-only — home is NEVER blocked on this
+## call. Save.account_gmail stays "", player_name stays "Player"
+## until the name sheet claims one.
+func ensure_anonymous_session() -> Dictionary:
+	if Supabase.user_id != "":
+		return {"ok": true, "error": ""}
+	if not Supabase.configured:
+		return {"ok": false, "error": "Supabase is not configured yet."}
+	var res := await Supabase.signup_anonymous()
+	if not bool(res.get("ok", false)):
+		push_warning("Anonymous sign-in failed (%s) — continuing local-only." % String(res.get("error", "unknown error")))
+		return {"ok": false, "error": String(res.get("error", "Could not sign in anonymously."))}
+	Save.account_id = Supabase.user_id
+	_persist_session()
+	Save.save()
+	return {"ok": true, "error": ""}
+
+## Claim a unique display name (v8.2, the name-sheet flow). Validates
+## with the existing valid_display_name, requires an Auth session
+## (the gate guarantees it; without one this returns the offline
+## error and writes nothing locally), then calls the claim RPC. On
+## success the name is saved locally, the profile syncs under the
+## same id, and name_claimed fires (Main closes the sheet and
+## continues into the pending online mode). On "taken" nothing is
+## written locally — Save.player_name stays "Player" until a claim
+## wins — and the suggested variant comes back for the sheet to
+## pre-fill.
+func claim_display_name(raw_name: String) -> Dictionary:
+	var err := valid_display_name(raw_name)
+	if err != "":
+		return {"ok": false, "error": err, "suggested": ""}
+	var name := raw_name.strip_edges()
+	if Supabase.user_id == "":
+		return {"ok": false, "error": "You're offline — connect and try again.", "suggested": ""}
+	var res := await Supabase.claim_display_name(name)
+	if not bool(res.get("ok", false)):
+		if String(res.get("error", "")) == "taken":
+			return {"ok": false, "error": "taken", "suggested": String(res.get("suggested", ""))}
+		if String(res.get("error", "")) == "invalid":
+			return {"ok": false, "error": valid_display_name(raw_name), "suggested": ""}
+		return {"ok": false, "error": String(res.get("error", "Could not claim that name — try again.")), "suggested": ""}
+	Save.player_name = String(res.get("name", name))
+	Save.save()
+	# The claim RPC already created/updated the profile row with the
+	# name; this uploads the coins/XP/etc. under the same id.
+	await sync_to_cloud()
+	name_claimed.emit(Save.player_name)
+	return {"ok": true, "error": "", "suggested": "", "name": Save.player_name}
+
 # -------------------------------------------------------------- validation
 
 static func valid_display_name(raw_name: String) -> String:
@@ -399,15 +539,18 @@ static func valid_gmail(raw_gmail: String) -> String:
 
 # ------------------------------------------------------------ registration
 
-## Register a new player (mandatory — no guest path). Creates the local
-## account immediately so play is never blocked. The cloud profile is
-## created when the Gmail is verified (OTP): the OTP sign-in IS the
-## account — the Supabase Auth user id for that Gmail becomes the
-## profile id, so there is exactly one account per Gmail and the
-## profile can always be restored by signing in with the same Gmail.
-## (An anonymous sign-in would create a *different* user id from the
-## email user, and the profile would end up under the wrong id — so
-## registration deliberately does NOT sign in anonymously first.)
+## Register a new player (v8.2: everyone is already in as an
+## anonymous guest — this is only the Gmail + code path on the auth
+## screen's REGISTER tab, for a player who wants a Gmail account).
+## Creates the local account immediately so play is never blocked.
+## The cloud profile is created when the Gmail is verified (OTP): the
+## OTP sign-in IS the account — the Supabase Auth user id for that
+## Gmail becomes the profile id, so there is exactly one account per
+## Gmail and the profile can always be restored by signing in with the
+## same Gmail. (Note the ids differ from the anonymous session's id:
+## the prior_user_id guard in _complete_sign_in / verify_code_and_login
+## makes a sign-in to an existing cloud row a restore, never an
+## overwrite of it.)
 ## Returns {ok, error, cloud} — `cloud` is true only when the profile
 ## was uploaded (only after verification).
 func register_player(raw_name: String, raw_gmail: String) -> Dictionary:
@@ -436,16 +579,24 @@ func register_player(raw_name: String, raw_gmail: String) -> Dictionary:
 	account_changed.emit()
 	return {"ok": true, "error": "", "cloud": false}
 
-## Upload the local profile to Supabase. Needs a session (OTP-verified
-## Gmail or Google sign-in) — the profile id IS the session's user id,
-## which is also what RLS requires. Returns {ok, error}.
+## Upload the local profile to Supabase. v8.2: needs a SESSION, not
+## a Gmail — an anonymous session syncs under the anon id (the gmail
+## key is omitted for anonymous rows, see _cloud_upsert). A linked
+## Google / verified Gmail account syncs as before. Silent no-op when
+## there is no session at all. An anonymous player who has not claimed
+## a name yet does NOT sync: the default "Player" is not unique, so
+## uploading it would 409 on the lower(display_name) index the moment
+## a second "Player" exists — the claim RPC creates the row instead,
+## and sync starts once a name is claimed. Returns {ok, error}.
 func sync_to_cloud() -> Dictionary:
-	if not has_account():
-		return {"ok": false, "error": "No account to sync."}
+	if not has_identity():
+		return {"ok": false, "error": "No session to sync."}
 	if not Supabase.configured:
 		return {"ok": false, "error": "Supabase is not configured yet."}
 	if Supabase.user_id == "":
-		return {"ok": false, "error": "Verify your Gmail first to sync."}
+		return {"ok": false, "error": "No session to sync."}
+	if is_anonymous() and (Save.player_name == "" or Save.player_name == "Player"):
+		return {"ok": false, "error": "Claim a name first to sync."}
 	var up := await _cloud_upsert()
 	if not bool(up.get("ok", false)) and Supabase.user_id != "":
 		# A real failure WITH a session (not the "no session" early
@@ -528,6 +679,18 @@ func _cloud_upsert() -> Dictionary:
 		Save.coins, Save.xp, Save.matches_played, Save.matches_won, Save.online_wins,
 		Save.queens_covered, Save.owned_boards, Save.owned_strikers,
 		Save.equipped_board, Save.equipped_striker)
+	# v8.2 gmail rule (the gmail trap, §3.4): profiles_gmail_unique_idx
+	# is unique on gmail, and "" IS a value — two anonymous users
+	# upserting with gmail "" would 409-collide forever. So the gmail
+	# key is sent ONLY for the account that owns this session: a
+	# verified Gmail AND the local account id IS the session's user
+	# id. Everything else (anonymous, local-only/unverified, or a
+	# stale account id after a restore) omits the key entirely — never
+	# send gmail: null on UPDATE either, or merge-duplicates would
+	# null out a linked account's real Gmail. Live gmail is nullable,
+	# so the insert succeeds; the later link fills it in.
+	if not (Save.account_gmail != "" and Save.account_verified and Save.account_id == Supabase.user_id):
+		row.erase("gmail")
 	# The profile id IS the Supabase Auth user id — so the row must use
 	# the session's user id, not the local uuid (they match after the
 	# first successful sync; before that the local uuid is a placeholder).
@@ -619,6 +782,10 @@ func verify_code_and_login(gmail: String, code: String, allow_create: bool = fal
 	# below saves the file, which would make the local profile look
 	# brand-new and always win the last-write-wins comparison.
 	var local_row := local_profile_row()
+	# v8.2: capture the session's user id BEFORE the verify — an
+	# anonymous session that signs into a Gmail account is an ACCOUNT
+	# SWITCH (restore), never a sync (see the guard below).
+	var prior_user_id := Supabase.user_id
 	if c.length() != OTP_CODE_LEN or not c.is_valid_int():
 		return {"ok": false, "error": "Enter the 6-digit code from your Gmail.", "restored": false}
 	if not Supabase.configured:
@@ -628,6 +795,9 @@ func verify_code_and_login(gmail: String, code: String, allow_create: bool = fal
 		return {"ok": false, "error": String(ver.get("error", "Wrong code — try again.")), "restored": false}
 	# The code won — persist the session now, so a restart restores the
 	# sign-in instead of losing it (v11 session persistence).
+	# v8.2: the session user IS the account — record it before any
+	# upsert, so the gmail rule in _cloud_upsert includes the Gmail.
+	Save.account_id = Supabase.user_id
 	_persist_session()
 	# The magic link is no longer needed. End its pending return
 	# pending return (loopback listener + persisted slot) so a later
@@ -645,6 +815,11 @@ func verify_code_and_login(gmail: String, code: String, allow_create: bool = fal
 		# local profile IS the account, so upload it as the cloud row.
 		Save.account_verified = true
 		Save.save()
+		# v8.2: adopt the prior anonymous row first (same 409 trap as
+		# _complete_sign_in — a guest who claimed a name then registers
+		# with Gmail would otherwise collide with their own anon row).
+		if prior_user_id != "" and prior_user_id != Supabase.user_id:
+			await Supabase.adopt_anon_profile(prior_user_id)
 		var up := await _cloud_upsert()
 		login_finished.emit(true, "")
 		if bool(up.get("ok", false)):
@@ -656,6 +831,17 @@ func verify_code_and_login(gmail: String, code: String, allow_create: bool = fal
 	# cloud progress back, not a fresh local profile uploaded over
 	# it. Once synced, normal last-write-wins applies (see
 	# local_profile_row / _local_modified_iso).
+	# v8.2 account-switch guard (§5.3): the sign-in landed on a
+	# DIFFERENT Auth user id than the session had before (an anonymous
+	# id -> this Gmail's id) — the cloud row wins UNCONDITIONALLY.
+	# The Google account's cloud row is the older, verified progress;
+	# the anonymous session was a fresh guest, and its local progress
+	# is abandoned (its profile row stays orphaned in the DB; local
+	# Save is replaced by apply_cloud_profile below).
+	if prior_user_id != "" and prior_user_id != Supabase.user_id:
+		apply_cloud_profile(row, true)
+		login_finished.emit(true, "")
+		return {"ok": true, "error": "", "restored": true}
 	if _local_profile_wins(local_row, row):
 		Save.account_verified = true
 		Save.save()
@@ -825,6 +1011,22 @@ func set_google_signin_test_plugin(plugin: Object) -> void:
 ## the chooser is showing; google_finished fires when it resolves
 ## (success, cancel, failure, timeout). Never fails silently.
 func begin_native_google_sign_in() -> bool:
+	return _begin_native_google_flow(false)
+
+## Start the NATIVE Google LINK (v8.2, "Save your progress"): the
+## same in-app chooser, but its ID token is exchanged with
+## link_identity:true, so Google attaches to the CURRENT (anonymous)
+## user instead of signing into a different one. google_link_finished
+## fires when it resolves. False when the native path cannot run —
+## the caller falls back to begin_google_link() (browser). Never
+## signs out, never touches the anon session on failure.
+func begin_native_google_link() -> bool:
+	if not has_identity():
+		return false # nothing to link to — no session yet
+	return _begin_native_google_flow(true)
+
+## Shared native-chooser entry (sign-in vs link is the `link` flag).
+func _begin_native_google_flow(link: bool) -> bool:
 	if not native_google_available():
 		# v8: the browser fallback is ONLY for a genuinely unavailable
 		# native chooser — and it must be VISIBLE in the log as a
@@ -835,12 +1037,13 @@ func begin_native_google_sign_in() -> bool:
 		print("[GOOGLE] browser fallback — native chooser unavailable (%s)" % native_google_unavailable_reason())
 		return false
 	if _google_pending:
-		if _return_kind == "google_native":
-			return true # a native chooser is already showing — don't restart it
+		if _return_kind == "google_native" and _link_mode == link:
+			return true # the same chooser is already showing — don't restart it
 		# An OTP-link return is pending and the player switched to
 		# Google. One pending return at a time: cancel the OTP one
 		# first (same rule as the browser path below).
 		_end_google_pending()
+	_link_mode = link
 	# Native pending is in-memory only: the chooser is gone after a
 	# cold start, so there is nothing to resume — no Save slot, no
 	# loopback listener, no PKCE verifier. A stale callback file from
@@ -855,29 +1058,73 @@ func begin_native_google_sign_in() -> bool:
 	_google_started_at = Time.get_unix_time_from_system()
 	if FileAccess.file_exists(Supabase.AUTH_CALLBACK_FILE):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Supabase.AUTH_CALLBACK_FILE))
-	print("[GOOGLE] native chooser opening (in-app, no browser)")
+	print("[GOOGLE] native chooser opening (in-app, no browser)%s" % (" — linking to the current player" if link else ""))
 	_run_native_google_sign_in()
 	return true
 
-## The native runner (fire-and-forget from begin_native_google_sign_in):
-## show the chooser, exchange its ID token with Supabase, then claim
-## or restore the cloud profile exactly like the browser path. The
-## generation check after the chooser await is the cancel/timeout
-## guard — _end_google_pending() (cancel button, 300 s deadline)
-## bumps it, so a runner that returns late stays silent instead of
-## emitting a second google_finished. Never calls sign_out().
+## The native runner (fire-and-forget from begin_native_google_sign_in
+## / begin_native_google_link): show the chooser, exchange its ID token
+## with Supabase, then — sign-in: claim or restore the cloud profile
+## exactly like the browser path; link: attach Google to the CURRENT
+## user (_complete_link). The generation check after the chooser await
+## is the cancel/timeout guard — _end_google_pending() (cancel button,
+## 300 s deadline) bumps it, so a runner that returns late stays silent
+## instead of emitting a second finished signal. Never calls sign_out().
 func _run_native_google_sign_in() -> void:
 	var run_id := _native_run_id
 	# F6: capture the local profile row BEFORE anything saves (the
 	# chooser itself saves nothing, but the rule is the rule).
 	var local_row := local_profile_row()
+	# v8.2: capture the session's user id BEFORE the exchange — a
+	# sign-in that lands on a different id is an account switch
+	# (restore, never sync). And capture the link mode BEFORE the
+	# chooser await: _end_google_pending() below clears _link_mode,
+	# and a late runner must still know which flow it was.
+	var prior_user_id := Supabase.user_id
+	var link := _link_mode
 	var res := await _google_signin.sign_in(Supabase.google_client_id)
 	if run_id != _native_run_id:
 		return # cancelled or timed out while the chooser was open
 	var kind := _return_kind
 	_end_google_pending()
 	if not bool(res.get("ok", false)):
-		_emit_return_finished(false, String(res.get("error", "Google sign-in failed.")), kind)
+		if link:
+			google_link_finished.emit(false, String(res.get("error", "Google sign-in failed.")))
+		else:
+			_emit_return_finished(false, String(res.get("error", "Google sign-in failed.")), kind)
+		return
+	if link:
+		# v8.2 link: exchange with link_identity:true — the session
+		# comes back for the SAME user id, Google attached.
+		var lex := await Supabase.link_identity_with_id_token(String(res.get("id_token", "")))
+		if not bool(lex.get("ok", false)):
+			# Already linked elsewhere is its own outcome (§5.4):
+			# the plain error + "Sign in instead", never a silent
+			# sign-in to the other account, never a profile write.
+			if Supabase.is_already_linked_error(String(lex.get("error", ""))):
+				google_link_finished.emit(false, "already_linked")
+			else:
+				google_link_finished.emit(false, String(lex.get("error", "Linking your Google account failed.")))
+			return
+		_persist_session()
+		var luser: Dictionary = (lex.get("data", {}) as Dictionary).get("user", {})
+		var lgmail := String(luser.get("email", "")).strip_edges().to_lower()
+		if lgmail == "":
+			# The chooser knows the account even when the session's
+			# user record carries no email — fall back to its report.
+			lgmail = String(res.get("email", "")).strip_edges().to_lower()
+		if lgmail == "":
+			google_link_finished.emit(false, "Linking did not return an email address.")
+			return
+		var lmeta: Dictionary = luser.get("user_metadata", {})
+		var lgname := String(lmeta.get("full_name", lmeta.get("name", ""))).strip_edges()
+		if lgname == "":
+			lgname = String(res.get("display_name", "")).strip_edges()
+		var lres := await _complete_link(lgmail, lgname)
+		if bool(lres.get("ok", false)):
+			google_link_finished.emit(true, "")
+		else:
+			google_link_finished.emit(false, String(lres.get("error", "Linking your Google account failed.")))
 		return
 	var ex := await Supabase.sign_in_with_id_token(String(res.get("id_token", "")))
 	if not bool(ex.get("ok", false)):
@@ -899,7 +1146,56 @@ func _run_native_google_sign_in() -> void:
 	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
 	if gname == "":
 		gname = String(res.get("display_name", "")).strip_edges()
-	await _complete_sign_in(gmail, gname, "google", local_row)
+	await _complete_sign_in(gmail, gname, "google", local_row, prior_user_id)
+
+## Link success tail (v8.2, §5.2). Called after the link exchange
+## won (native or browser). Returns {ok, error} — the caller emits
+## google_link_finished. Any failure leaves the anon session EXACTLY
+## as it was (never sign_out on a link failure — the player keeps
+## playing as anon).
+##   1. get_user_identities() confirms a google identity is now
+##      attached; if not, fail loudly (never claim success on a
+##      half-link).
+##   2. Save.account_gmail = gmail; verified; save; _persist_session()
+##      (tokens may have rotated).
+##   3. The row id is UNCHANGED (same anon user id), so _cloud_upsert()
+##      now sends gmail and the claimed display_name — the anon
+##      progress (coins/XP/shop) is now the Google-linked profile's
+##      progress: the same row wins because it IS the same row.
+##      Nothing is merged, nothing is overwritten. A provider name is
+##      adopted ONLY through the claim (§4.4 guard): a taken name
+##      leaves link_name_suggestion for the name sheet instead of
+##      409-ing the upsert, and the link still succeeds.
+func _complete_link(gmail: String, gname: String) -> Dictionary:
+	link_name_suggestion = ""
+	var idents := await Supabase.get_user_identities()
+	if not bool(idents.get("ok", false)):
+		return {"ok": false, "error": "Could not confirm the Google link — try again."}
+	var has_google := false
+	for ident in (idents.get("identities", []) as Array):
+		if ident is Dictionary and String(ident.get("provider", "")) == "google":
+			has_google = true
+	if not has_google:
+		return {"ok": false, "error": "Could not confirm the Google link — try again."}
+	Save.account_gmail = gmail
+	Save.account_verified = true
+	Save.save()
+	_persist_session()
+	if (Save.player_name == "" or Save.player_name == "Player") and gname != "":
+		var claim := await claim_display_name(gname)
+		if not bool(claim.get("ok", false)) and String(claim.get("error", "")) == "taken":
+			link_name_suggestion = String(claim.get("suggested", ""))
+			# Link succeeded; the name is still unset — Main opens
+			# the name sheet pre-filled with the suggestion. The
+			# profile syncs when the name is claimed (the claim
+			# does it), so no upsert here.
+			return {"ok": true, "error": ""}
+		# Claim won: the name is saved and the profile synced.
+		return {"ok": true, "error": ""}
+	var up := await _cloud_upsert()
+	if not bool(up.get("ok", false)):
+		return {"ok": true, "error": "Linked — cloud sync will retry."}
+	return {"ok": true, "error": ""}
 
 ## Start Google sign-in (PKCE). Opens the Supabase authorize page in the
 ## browser; the reply comes back via the platform return path (v11):
@@ -940,6 +1236,47 @@ func begin_google_sign_in() -> bool:
 	_start_return_listener("google", verifier)
 	var url := Supabase.google_authorize_url(Supabase.base_url, verifier, Supabase.auth_redirect_url())
 	var open_err := OS.shell_open(url)
+	if open_err != OK and OS.has_feature("android"):
+		# No browser to open — fail loudly instead of silently nothing.
+		_end_google_pending()
+		return false
+	return true
+
+## Start Google LINK, browser flavour (v8.2, §5.2 — the fallback when
+## the native chooser genuinely cannot run, same rule as the sign-in
+## pair). Fetches the link authorize URL from GoTrue (GET
+## /auth/v1/user/identities/authorize, skip_http_redirect=true) and
+## opens it in the browser; the return comes back via the EXISTING
+## pending-return machinery with the new _return_kind "google_link"
+## (300 s deadline, loopback listener + deep-link file poll) and the
+## code exchange completes the link on the SAME anon user.
+## ASYNC: the URL fetch is a network call, so callers must
+## `await` this (it returns the bool once the browser is opening).
+## Returns false immediately when the backend/Google provider is off
+## or there is no session to link to. Emits google_link_finished when
+## done. The error=identity_already_exists redirect is detected in
+## the callback parsing and surfaces as "already_linked".
+func begin_google_link() -> bool:
+	if not Supabase.configured:
+		return false
+	if not Supabase.google_enabled:
+		return false
+	if not has_identity():
+		return false # nothing to link to — no session yet
+	if _google_pending:
+		if _return_kind == "google_link":
+			return true # a link return is already in flight — don't restart it
+		# Another return is pending (OTP link / Google sign-in).
+		# One pending return at a time: cancel it first.
+		_end_google_pending()
+	var verifier := Supabase.random_verifier()
+	_start_return_listener("google_link", verifier)
+	_link_mode = true
+	var fetched := await Supabase.fetch_link_identity_url(verifier)
+	if not bool(fetched.get("ok", false)):
+		_end_google_pending()
+		return false
+	var open_err := OS.shell_open(String(fetched.get("url", "")))
 	if open_err != OK and OS.has_feature("android"):
 		# No browser to open — fail loudly instead of silently nothing.
 		_end_google_pending()
@@ -1036,8 +1373,8 @@ func finish_google_with_pasted_code(raw: String) -> bool:
 
 ## Finish a pending browser return with a PKCE code (loopback, deep
 ## link, or pasted). The code exchange gives the session; the account
-## email is the identity. Emits google_finished or otp_link_finished
-## by the pending kind.
+## email is the identity. Emits google_finished, otp_link_finished or
+## (v8.2, kind "google_link") google_link_finished by the pending kind.
 func _finish_return(code: String) -> void:
 	if _loopback_done:
 		return
@@ -1047,10 +1384,18 @@ func _finish_return(code: String) -> void:
 	# F6: capture the local profile row BEFORE _end_google_pending()
 	# saves (that save would make the local profile look brand-new).
 	var local_row := local_profile_row()
+	# v8.2: capture the session's user id BEFORE the exchange — a
+	# sign-in that lands on a different id is an account switch.
+	var prior_user_id := Supabase.user_id
 	_end_google_pending()
 	var res := await Supabase.exchange_pkce_code(code, verifier)
 	if not bool(res.get("ok", false)):
-		_emit_return_finished(false, String(res.get("error", "Sign-in failed.")), kind)
+		# v8.2: a link code exchange that 422s identity_already_exists
+		# is the already-linked outcome (§5.4), not a generic failure.
+		if kind == "google_link" and Supabase.is_already_linked_error(String(res.get("error", ""))):
+			_emit_return_finished(false, "already_linked", kind)
+		else:
+			_emit_return_finished(false, String(res.get("error", "Sign-in failed.")), kind)
 		return
 	# The exchange won — persist the session now, so a restart restores
 	# the sign-in instead of losing it (v11 session persistence).
@@ -1062,7 +1407,16 @@ func _finish_return(code: String) -> void:
 		return
 	var meta: Dictionary = user.get("user_metadata", {})
 	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
-	await _complete_sign_in(gmail, gname, kind, local_row)
+	if kind == "google_link":
+		# v8.2 browser link: the session is the SAME anon user with
+		# Google attached — complete the link, never a sign-in.
+		var lres := await _complete_link(gmail, gname)
+		if bool(lres.get("ok", false)):
+			_emit_return_finished(true, "", kind)
+		else:
+			_emit_return_finished(false, String(lres.get("error", "Linking your Google account failed.")), kind)
+		return
+	await _complete_sign_in(gmail, gname, kind, local_row, prior_user_id)
 
 ## Finish a pending browser return from implicit-flow tokens (a pasted
 ## link with #access_token=...). The user id comes from the token; the
@@ -1075,6 +1429,9 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 	# F6: capture the local profile row BEFORE _end_google_pending()
 	# saves (that save would make the local profile look brand-new).
 	var local_row := local_profile_row()
+	# v8.2: capture the session's user id BEFORE the tokens land —
+	# a sign-in that lands on a different id is an account switch.
+	var prior_user_id := Supabase.user_id
 	_end_google_pending()
 	if not Supabase.set_session_from_tokens(String(tokens.get("access_token", "")), String(tokens.get("refresh_token", ""))):
 		_emit_return_finished(false, "That sign-in link could not be read — try again, or register with your Gmail + code.", kind)
@@ -1088,7 +1445,14 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 	if gmail == "":
 		_emit_return_finished(false, "Sign-in did not return an email address.", kind)
 		return
-	await _complete_sign_in(gmail, "", kind, local_row)
+	if kind == "google_link":
+		var lres := await _complete_link(gmail, "")
+		if bool(lres.get("ok", false)):
+			_emit_return_finished(true, "", kind)
+		else:
+			_emit_return_finished(false, String(lres.get("error", "Linking your Google account failed.")), kind)
+		return
+	await _complete_sign_in(gmail, "", kind, local_row, prior_user_id)
 
 ## Shared tail of every browser-return sign-in: claim or restore the
 ## cloud profile for the Gmail, then emit the finished signal by kind.
@@ -1101,23 +1465,63 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 ## unconditional _cloud_upsert() of the local profile — that would
 ## overwrite the player's real cloud row with a fresh local one (the
 ## OTP path already returns on lookup failure; this path did not).
-func _complete_sign_in(gmail: String, provider_name: String, kind: String, local_row: Dictionary) -> void:
-	# Use the provider's display name when the player has not set one
-	# of their own yet (fresh install: the default "Player").
-	if provider_name != "" and (Save.player_name == "" or Save.player_name == "Player"):
-		Save.player_name = provider_name.left(20)
-		Save.save()
+## Shared tail of every sign-in: claim or restore the cloud profile
+## for the Gmail, then emit the finished signal by kind. `local_row`
+## is the local profile captured BEFORE the return finished (any save
+## since would fake a brand-new local profile) — the same
+## last-write-wins rule as the OTP login path (F6, v8.1
+## _local_profile_wins): a newer local profile is kept and pushed,
+## otherwise the cloud row is applied. v8.1 FAIL-SAFE: a FAILED
+## profile lookup returns an error and NEVER falls through to an
+## unconditional _cloud_upsert() of the local profile — that would
+## overwrite the player's real cloud row with a fresh local one.
+## v8.2: `prior_user_id` is the Auth user id the session had BEFORE
+## the exchange. When it is non-empty and differs from the session id
+## after the exchange, this sign-in is an ACCOUNT SWITCH (the anon
+## player signed in as a returning Google player): the cloud row wins
+## UNCONDITIONALLY — apply_cloud_profile(row, true), skipping the
+## _local_profile_wins comparison entirely. The local anon progress
+## is abandoned, never uploaded, never merged (F7's rule, extended
+## to switches). The provider name is adopted ONLY through the claim
+## (§4.4 guard): a taken name leaves link_name_suggestion for the
+## name sheet instead of 409-ing the upsert.
+func _complete_sign_in(gmail: String, provider_name: String, kind: String, local_row: Dictionary, prior_user_id: String = "") -> void:
+	link_name_suggestion = ""
+	# The session user IS the account now — record it before any
+	# upsert, so the gmail rule in _cloud_upsert (gmail only when the
+	# local account id matches the session id) includes the Gmail on
+	# the first sign-in upsert instead of erasing it.
+	Save.account_id = Supabase.user_id
 	var got := await Supabase.get_profile_by_gmail(gmail)
 	if not bool(got.get("ok", false)):
 		_emit_return_finished(false, "Could not load your profile — check your connection and try again.", kind)
 		return
 	var row: Dictionary = got.get("data", {})
+	# v8.2: adopt the provider name only if the player has none of
+	# their own yet — and only THROUGH the claim (a taken name must
+	# not be written locally and then 409 on the upsert).
+	var adopted := provider_name != "" and (Save.player_name == "" or Save.player_name == "Player")
 	if not row.is_empty():
+		if prior_user_id != "" and prior_user_id != Supabase.user_id:
+			# ACCOUNT SWITCH (v8.2 §5.3): the cloud row wins
+			# unconditionally. Bm Sirimanna's 900 coins / level 3
+			# are restored exactly; the local anon progress is
+			# abandoned, never uploaded.
+			apply_cloud_profile(row, true)
+			_emit_return_finished(true, "", kind)
+			return
 		if _local_profile_wins(local_row, row):
 			Save.account_gmail = gmail
 			Save.account_verified = true
 			Save.save()
-			await _cloud_upsert()
+			if adopted:
+				var claim := await claim_display_name(provider_name)
+				if not bool(claim.get("ok", false)) and String(claim.get("error", "")) == "taken":
+					link_name_suggestion = String(claim.get("suggested", ""))
+					_emit_return_finished(true, "", kind)
+					return
+			else:
+				await _cloud_upsert()
 		else:
 			apply_cloud_profile(row, true)
 		_emit_return_finished(true, "", kind)
@@ -1126,11 +1530,30 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 	Save.account_gmail = gmail
 	Save.account_verified = true
 	Save.save()
+	# v8.2: adopt the prior anonymous profile row FIRST, when there
+	# was one. A guest who claimed a name already has a profile row
+	# under the anon id — without the adopt, the upsert below (and a
+	# provider-name claim above it) 409s on the lower(display_name)
+	# unique index: the name is already taken by the guest's OWN row.
+	# The RPC moves that row (gmail IS NULL) onto this Auth id,
+	# invites included. A failure here is not fatal: not_found just
+	# means there was no anon row, and the plain upsert creates one.
+	if prior_user_id != "" and prior_user_id != Supabase.user_id:
+		await Supabase.adopt_anon_profile(prior_user_id)
+	if adopted:
+		var claim2 := await claim_display_name(provider_name)
+		if not bool(claim2.get("ok", false)) and String(claim2.get("error", "")) == "taken":
+			link_name_suggestion = String(claim2.get("suggested", ""))
+			_emit_return_finished(true, "", kind)
+			return
+		_emit_return_finished(true, "", kind)
+		return
 	var up := await _cloud_upsert()
 	if bool(up.get("ok", false)):
 		_emit_return_finished(true, "", kind)
 	else:
 		_emit_return_finished(true, "Signed in — cloud sync will retry.", kind)
+
 
 # ---------------------------------------------------------------- sign out
 

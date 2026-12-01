@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarromanonident"]
+
+[ext_resource type="Script" path="res://tests/anon_identity_test_node.gd" id="1"]
+
+[node name="AnonIdentityTest" type="Node"]
+script = ExtResource("1")
