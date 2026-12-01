@@ -93,7 +93,7 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    either). In the Web client, add this Authorized redirect URI:
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
    (for this project:
-   `https://hyhlhngybzwnungnshff.supabase.co/auth/v1/callback`).
+   `https://qigrifiqtarjgklfxmfg.supabase.co/auth/v1/callback`).
    Then paste the client ID + client secret into Supabase. Without
    this step the game's "Continue with Google" button falls back to
    the Gmail + code flow, which works fully on its own.
@@ -102,6 +102,22 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    Google until the consent screen is published to Production, which
    needs a homepage URL + a privacy-policy URL. That is a later step;
    the Gmail + code flow works for every player meanwhile.
+   NOTE (v7, 2026-12-01 — native in-app sign-in): the game now signs
+   in with Google WITHOUT opening the browser — the Android
+   Credential Manager account chooser opens in the app and its ID
+   token is exchanged with Supabase. That needs ONE more value in
+   the game: the **same Web client ID** from this step (the one
+   pasted into Supabase above — it ends in
+   `.apps.googleusercontent.com`). Put it in `backend_config.json`
+   → `google_client_id` (see §4). It is the server client id the
+   chooser mints the token for, AND the audience Supabase checks the
+   token against — so it must be exactly this Web client, not the
+   Android client. While `google_client_id` is empty the button
+   falls back to the browser flow, so the game keeps working either
+   way; the native chooser only lights up once the id is filled in.
+   The plugin itself (`addons/googlesignin/`) must also be enabled in
+   `project.godot` and its `.aar` files built first — see
+   `addons/googlesignin/README.md`.
 
 ## 4. Copy the keys into the game
 
@@ -113,8 +129,13 @@ the agent cannot do this step (it needs a Supabase dashboard login).
 2. Open `backend_config.json` in the repo and fill in
    `supabase_url` + `supabase_anon_key`. See
    `backend_config.example.json` for the shape. (`google_client_id`
-   is NOT needed — the OAuth client lives server-side in Supabase;
-   the game never uses a client-side client ID.)
+   is the Web OAuth client ID from step 3.4 above — the SAME Web
+   client pasted into Supabase's Google provider. The browser flow
+   never needed it (the OAuth client lives server-side in Supabase),
+   but the v7 native in-app chooser mints its ID token for exactly
+   this client, so the native sign-in only lights up once it is
+   filled in. While it is empty the button falls back to the browser
+   flow.)
 3. Push that one-file change — the next build (v7.1) activates cloud
    accounts, friend search and invites. Nothing else in the code
    changes: the game already contains the full client.

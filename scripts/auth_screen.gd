@@ -25,9 +25,13 @@ extends Control
 ##   SIGN IN — Gmail -> SEND CODE -> 6-digit code -> VERIFY & SIGN IN.
 ##     Restores coins, level, XP, stats and shop ownership from the
 ##     cloud profile for that Gmail.
-##   CONTINUE WITH GOOGLE — one-tap (PKCE). Tap -> the system browser
-##     opens the Google account picker -> tap an account -> registered,
-##     nothing typed. The browser returns via the custom-scheme deep link
+##   CONTINUE WITH GOOGLE — one-tap. NATIVE first (v7): on Android
+##     the in-app Credential Manager account chooser opens (tap the
+##     Gmail icon, pick an account in the small window, done — no
+##     browser) and its ID token is exchanged with Supabase; while the
+##     plugin or the Web client id is missing, the button falls back
+##     to the BROWSER path (PKCE): the system browser opens the Google
+##     account picker, then returns via the custom-scheme deep link
 ##     on Android (v11 PRIMARY — intent filter + GodotApp.onNewIntent)
 ##     and via the 127.0.0.1 loopback listener on desktop/editor; a
 ##     paste-the-code row covers the case where the automatic return
@@ -35,12 +39,14 @@ extends Control
 ##     RETRY (open Google again) and CANCEL (back to Gmail + code), so
 ##     a failed or cancelled browser trip never leaves the player stuck
 ##     on "Signing in with Google…"; after ~60 s an explanatory message
-##     is added too. Every failure shows an error — never silently
-##     nothing. If the project's Google provider is ever OFF
-##     (google_enabled false in backend_config.json), the button is
-##     hidden and a note points at Gmail + code instead, so the player
-##     never lands on GoTrue's 400 "Unsupported provider" page — but
-##     Google is the normal path now (provider enabled, 2026-11-27).
+##     is added too. The paste row and the 60 s browser message are
+##     browser-only — a native chooser has no code to paste. Every
+##     failure shows an error — never silently nothing. If the
+##     project's Google provider is ever OFF (google_enabled false in
+##     backend_config.json), the button is hidden and a note points at
+##     Gmail + code instead, so the player never lands on GoTrue's 400
+##     "Unsupported provider" page — but Google is the normal path now
+##     (provider enabled, 2026-11-27).
 ##     The OTP email's "Sign in" link uses the same
 ##     platform return, so tapping it signs the player in — the 6-digit
 ##     code stays the primary path.
@@ -98,14 +104,16 @@ var _pending_gmail := ""
 var _pending_allow_create := false # the pending code was sent from the REGISTER tab (verify may create the cloud profile) or SIGN IN (must already exist) — tied to how the code was sent, not to the tab showing now
 var _busy := false
 var _google_pending := false
+var _google_native_pending := false # v7: the pending return is the in-app chooser, not a browser trip — no paste row, no 60 s browser message
 var _resend_timer: Timer
 var _resend_cooldown := 0
 
 ## v10 recovery: if a Google sign-in is still pending after ~60 s the
 ## browser probably did not come back — show RETRY + the paste row
 ## prominently instead of leaving the player on a dead screen.
+## Browser-only: a native chooser has no browser to come back from.
 func _process(_delta: float) -> void:
-	if _google_pending and not _recovery_shown and Accounts.google_pending_elapsed() > 60.0:
+	if _google_pending and not _google_native_pending and not _recovery_shown and Accounts.google_pending_elapsed() > 60.0:
 		show_recovery_ui()
 	if _scroll_to_recovery and _recovery_row and _recovery_row.visible:
 		_scroll_to_recovery = false
@@ -118,10 +126,15 @@ func show_recovery_ui() -> void:
 	_recovery_shown = true
 	# The paste row is part of the recovery: RETRY + the code row, both
 	# prominent, so the player is never stuck on a dead screen.
-	_set_google_pending(true)
+	# Native pending keeps its own (codeless) recovery: RETRY + CANCEL
+	# only, and a message that says nothing about a browser.
+	_set_google_pending(true, _google_native_pending)
 	if _recovery_row:
 		_recovery_row.visible = true
-	_set_message(_info_label, "Still waiting for Google? The browser sometimes doesn't come back to the game — tap RETRY below, or copy the code from your browser's address bar (the part after code=) and paste it here.")
+	if _google_native_pending:
+		_set_message(_info_label, "Still waiting for Google? Tap RETRY below to pick your account again, or CANCEL to use Gmail + code instead.")
+	else:
+		_set_message(_info_label, "Still waiting for Google? The browser sometimes doesn't come back to the game — tap RETRY below, or copy the code from your browser's address bar (the part after code=) and paste it here.")
 
 func _ready() -> void:
 	UiKit.full_rect(self)
@@ -450,11 +463,15 @@ func _set_mode(mode: String) -> void:
 	else:
 		_action_button.text = "SEND CODE"
 
-func _set_google_pending(pending: bool) -> void:
+func _set_google_pending(pending: bool, native: bool = false) -> void:
 	_google_pending = pending
+	_google_native_pending = pending and native
 	_google_button.disabled = pending
 	_google_button.text = "Signing in with Google…" if pending else "Continue with Google"
-	_paste_row.visible = pending
+	# The paste row is a browser-trip lifeline (a code from the browser
+	# address bar) — a native chooser has no code to paste, so it stays
+	# hidden while a native sign-in is pending.
+	_paste_row.visible = pending and not native
 	# The recovery row (RETRY + CANCEL) shows the moment a return is
 	# pending — not after 60 s: a failed or cancelled browser return
 	# must offer a way back at once, never a dead screen. The 60 s
@@ -469,6 +486,7 @@ func _set_google_pending(pending: bool) -> void:
 	if not pending:
 		_recovery_shown = false
 		_scroll_to_recovery = false
+		_google_native_pending = false
 
 func _start_resend_cooldown() -> void:
 	_resend_cooldown = 60
@@ -565,6 +583,13 @@ func _on_google_pressed() -> void:
 	_set_message(_error_label, "")
 	if not Supabase.configured:
 		_set_message(_error_label, "Google sign-in is not connected yet — register with your Gmail above.")
+		return
+	# v7: native first — the in-app account chooser (no browser). It
+	# refuses fast while the plugin or the Web client id is missing,
+	# and the browser path below runs then.
+	if Accounts.begin_native_google_sign_in():
+		_set_google_pending(true, true)
+		_set_message(_info_label, "Signing in with Google — pick your account, then you're in.")
 		return
 	if not Accounts.begin_google_sign_in():
 		_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")

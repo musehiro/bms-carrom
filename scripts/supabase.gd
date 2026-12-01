@@ -30,6 +30,7 @@ extends Node
 ##   POST /auth/v1/otp {email, create_user:true}    -> sends 6-digit code
 ##   POST /auth/v1/verify {email, token, type}      -> links Gmail, session
 ##   POST /auth/v1/token?grant_type=pkce            -> PKCE code exchange
+##   POST /auth/v1/token?grant_type=id_token        -> native Google ID token exchange (v7, Credential Manager)
 ##   POST /auth/v1/token?grant_type=refresh_token   -> restore a saved session
 ##   GET  /auth/v1/authorize?provider=google...     -> Google sign-in page
 ##
@@ -480,6 +481,42 @@ static func google_authorize_url(base: String, verifier: String, redirect_to: St
 func exchange_pkce_code(code: String, verifier: String) -> Dictionary:
 	var res := await _http(HTTPClient.METHOD_POST, "/auth/v1/token?grant_type=pkce",
 		{"auth_code": code, "code_verifier": verifier}, false)
+	if not bool(res["ok"]):
+		return res
+	_set_session(res["data"] if res["data"] is Dictionary else {})
+	if access_token == "" or user_id == "":
+		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google sign-in did not return a session."}
+	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
+
+## The id_token grant path (GoTrue). Pure — unit-tested.
+static func id_token_grant_path() -> String:
+	return "/auth/v1/token?grant_type=id_token"
+
+## The id_token grant body (GoTrue signInWithIdToken). Pure —
+## unit-tested. `nonce` is sent only when given (GoTrue only wants it
+## when the provider was configured with one).
+static func id_token_grant_body(id_token: String, nonce: String = "") -> Dictionary:
+	var body := {"provider": "google", "id_token": id_token}
+	if nonce != "":
+		body["nonce"] = nonce
+	return body
+
+## Native Google sign-in (v7): exchange a Google ID token minted by
+## the Android Credential Manager account chooser (see
+## scripts/google_signin.gd) for a Supabase session — GoTrue's
+## grant_type=id_token, the same endpoint the official clients'
+## signInWithIdToken uses. The token's audience MUST be the Web
+## OAuth client id configured in the Supabase dashboard's Google
+## provider, which is also the server client id handed to the
+## chooser (backend_config.json google_client_id) — a token minted
+## for any other client fails here with GoTrue's "Invalid ID token"
+## error, never silently. Returns the same {ok, status, data, error}
+## shape as exchange_pkce_code. Never throws.
+func sign_in_with_id_token(id_token: String, nonce: String = "") -> Dictionary:
+	if id_token == "":
+		return {"ok": false, "status": 0, "data": null, "error": "Google sign-in did not return an ID token."}
+	var res := await _http(HTTPClient.METHOD_POST, id_token_grant_path(),
+		id_token_grant_body(id_token, nonce), false)
 	if not bool(res["ok"]):
 		return res
 	_set_session(res["data"] if res["data"] is Dictionary else {})

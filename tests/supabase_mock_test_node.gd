@@ -46,6 +46,40 @@ var _count_server: TCPServer = null # retry test: accepts + instantly drops
 var _count_accepted := 0 # connections the counting server has taken
 var _counting := false # drain the counting server in _process while set
 
+## Mock native Google plugin (v7): stands in for the real
+## GodotGoogleSignIn plugin (same signIn + signals). The ID token is
+## "IDTOKEN-<email>" — the mock server accepts that as the id_token
+## grant. The token/email/name are configurable so the test can sign
+## in as the account that already has a cloud profile.
+class MockGooglePlugin:
+	extends RefCounted
+	signal signInSucceeded(id_token: String, email: String, display_name: String)
+	signal signInFailed(message: String)
+	signal signInCancelled
+	var mode := "success" # success | cancel | fail | deferred
+	var token := "IDTOKEN-google-user@gmail.com"
+	var email := "google-user@gmail.com"
+	var display_name := "Google User"
+	var last_client_id := ""
+	var calls := 0
+	func signIn(server_client_id: String) -> void:
+		calls += 1
+		last_client_id = server_client_id
+		match mode:
+			"success":
+				signInSucceeded.emit(token, email, display_name)
+			"cancel":
+				signInCancelled.emit()
+			"fail":
+				signInFailed.emit("No Google account on this device.")
+			"deferred":
+				# Answer on the next frame, like a real chooser the
+				# player takes a moment to pick from — the dedup test
+				# needs a window where the chooser is still showing.
+				call_deferred("_emit_success")
+	func _emit_success() -> void:
+		signInSucceeded.emit(token, email, display_name)
+
 func _ready() -> void:
 	_run()
 
@@ -508,6 +542,90 @@ func _run() -> void:
 	# --- Google paste with nothing pending is refused ---
 	var pasted5 := Accounts.finish_google_with_pasted_code("TESTCODE")
 	_check("mock: paste-code refused when nothing is pending", not pasted5)
+	# --- v7 native Google sign-in: the in-app chooser, no browser ---
+	# The mock plugin stands in for the real GodotGoogleSignIn plugin
+	# (same signIn + signals); the mock server accepts the test ID
+	# token "IDTOKEN-<email>" as the id_token grant. The native path
+	# must claim/restore exactly like the browser path — and must
+	# NEVER wipe the existing account: give the local profile NEWER
+	# progress first (coins 2500 > the cloud's 1000), sign in natively
+	# as the same Gmail, and prove the local progress wins and lands
+	# in the cloud (no reset to 1000, no sign-out anywhere).
+	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
+	var native_mock := MockGooglePlugin.new()
+	Accounts.set_google_signin_test_plugin(native_mock)
+	_check("mock: native chooser is available with a client id", Accounts.native_google_available())
+	# The id_token grant itself (Supabase client level): a good token
+	# returns a session, a bad one fails with a real error, an empty
+	# one refuses without any network.
+	var idtok := await Supabase.sign_in_with_id_token("IDTOKEN-google-user@gmail.com")
+	_check("mock: id_token grant returns a session", bool(idtok.get("ok", false)) and Supabase.user_id != "" and Supabase.access_token != "")
+	var idbad := await Supabase.sign_in_with_id_token("NOT-A-TOKEN")
+	_check("mock: bad ID token fails with a real error", not bool(idbad.get("ok", false)) and String(idbad.get("error", "")) != "")
+	var idempty := await Supabase.sign_in_with_id_token("")
+	_check("mock: empty ID token refuses fast", not bool(idempty.get("ok", false)))
+	# Local progress NEWER than the cloud: the native sign-in must
+	# keep it (last-write-wins) and push it up — the exact regression
+	# the user fears (coins wiped to 1000 on a new sign-in). The last
+	# sync is stamped a minute ago first: the F6 guard treats a save
+	# within 1 s of the last sync as the sync's own save (no new
+	# progress), and this test's sections run seconds apart — without
+	# the stamp the local row would carry no updated_at and the cloud
+	# would win by design, not by bug.
+	Save.account_synced_at = int(Time.get_unix_time_from_system()) - 60
+	Save.coins = 2500
+	Save.xp = 700
+	Save.save()
+	var nok := [false]
+	var nfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, nok)
+	_check("mock: native Google sign-in finished", nfired)
+	_check("mock: native Google sign-in succeeded", bool(nok[0]))
+	_check("mock: native plugin received the Web client id", native_mock.last_client_id == "test-web-client-id.apps.googleusercontent.com" and native_mock.calls == 1)
+	_check("mock: native Gmail linked", Save.account_gmail == "google-user@gmail.com" and Accounts.is_verified())
+	_check("mock: native sign-in kept the local progress (no wipe to 1000)", Save.coins == 2500 and Save.xp == 700)
+	var nrow := await Supabase.get_profile_by_gmail("google-user@gmail.com")
+	_check("mock: native sign-in pushed the newer local profile to the cloud", int((nrow.get("data", {}) as Dictionary).get("coins", 0)) == 2500)
+	_check("mock: native sign-in persisted the session", Save.session_refresh_token != "" and Supabase.refresh_token == Save.session_refresh_token)
+	# --- v7 native: a second begin while the chooser is showing does
+	# not restart it — one chooser, one plugin call, one finish. The
+	# mock answers on the next frame here (mode "deferred"): a
+	# synchronous mock would already have returned its token — and
+	# ended the pending state — before the second begin, so there
+	# would be no chooser-showing window to dedup against at all.
+	native_mock.mode = "deferred"
+	native_mock.calls = 0
+	var dd1 := Accounts.begin_native_google_sign_in()
+	var dd2 := Accounts.begin_native_google_sign_in()
+	_check("mock: second native begin while one is showing does not restart the chooser", dd1 and dd2 and native_mock.calls == 1, str(native_mock.calls))
+	var ddok := await _wait_for_signal(Accounts.google_finished, 5.0)
+	_check("mock: deduped native sign-in still finishes", ddok)
+	_check("mock: deduped native sign-in kept the account", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
+	native_mock.mode = "success"
+	# --- v7 native: unavailable without a client id, browser fallback intact ---
+	Supabase.set_config(MOCK_URL, "test-anon-key", "")
+	_check("mock: native chooser refuses without a client id", not Accounts.native_google_available() and not Accounts.begin_native_google_sign_in())
+	var fb_started := Accounts.begin_google_sign_in()
+	_check("mock: browser fallback still starts without a client id", fb_started)
+	if fb_started:
+		Accounts.cancel_pending_return()
+	# --- v7 native: cancel + failure surface, account untouched ---
+	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
+	native_mock.mode = "cancel"
+	var cok := [false]
+	var cfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, cok)
+	_check("mock: native cancel finishes the signal", cfired)
+	_check("mock: native cancel reports failure, not success", not bool(cok[0]))
+	_check("mock: native cancel leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500 and Accounts.is_verified())
+	native_mock.mode = "fail"
+	var fok := [false]
+	var ffired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, fok)
+	_check("mock: native failure finishes the signal", ffired)
+	_check("mock: native failure reports failure, not success", not bool(fok[0]))
+	_check("mock: native failure leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
+	native_mock.mode = "success"
+	Accounts.set_google_signin_test_plugin(null)
+	_check("mock: native chooser unavailable after the test plugin is cleared", not Accounts.native_google_available())
+	Supabase.set_config(MOCK_URL, "test-anon-key", "")
 	# --- v11 session restore: simulated restart (in-memory session
 	# cleared, saved tokens kept) -> restore brings it back, rotated ---
 	var saved_refresh := Save.session_refresh_token
@@ -614,6 +732,31 @@ func _wait_for_condition(cond: Callable, timeout_sec: float) -> bool:
 			return true
 		await get_tree().create_timer(0.1).timeout
 	return bool(cond.call())
+
+## v7 native Google: begin a native sign-in and wait for its
+## google_finished. Connects BEFORE the begin call: a cancel or a
+## plugin failure emits synchronously inside the begin (no HTTP in
+## between), so a wait that connects after would miss it and time
+## out. Returns true only when the begin started AND the signal
+## fired. `ok_seen` (a one-element Array) receives the signal's ok.
+func _begin_native_and_wait(begin_callable: Callable, timeout_sec: float, ok_seen: Array) -> bool:
+	_signal_seen = false
+	var set_flag := func(ok: bool, _msg: String = "") -> void:
+		_signal_seen = true
+		ok_seen[0] = ok
+	Accounts.google_finished.connect(set_flag)
+	var started: bool = begin_callable.call()
+	var fired := false
+	if started:
+		var deadline := Time.get_unix_time_from_system() + timeout_sec
+		while Time.get_unix_time_from_system() < deadline:
+			if _signal_seen:
+				fired = true
+				break
+			await get_tree().create_timer(0.1).timeout
+		fired = _signal_seen
+	Accounts.google_finished.disconnect(set_flag)
+	return started and fired
 
 func _finish() -> void:
 	# Restore the real save file (the test mutated coins/xp/name).
