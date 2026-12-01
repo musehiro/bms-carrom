@@ -20,6 +20,11 @@ extends RefCounted
 ##   {"type":"answer", "from":<uuid>, "sdp":<string>}  — higher seat only
 ##   {"type":"ice",    "from":<uuid>, "mid":<string>, "index":<int>, "sdp":<string>}
 ##   {"type":"bye",    "from":<uuid>}                  — "I gave up before connect"
+##   {"type":"hello",  "from":<uuid>}                  — relay transport only:
+##       "I joined the match channel" (see NetClient relay mode)
+##   {"type":"game",   "from":<uuid>, "data":{...}}    — relay transport only:
+##       one gameplay message (shot / state / forfeit / result /
+##       lobby_ready / ...) wrapped for the Broadcast channel
 
 ## Default ICE servers (plan §1.5): free Google STUN + the OpenRelay
 ## public demo TURN. The demo credentials are PUBLIC and shared with
@@ -56,6 +61,19 @@ static func ice_message(from_id: String, mid: String, index: int, sdp: String) -
 static func bye_message(from_id: String) -> Dictionary:
 	return {"type": "bye", "from": from_id}
 
+## Relay transport (v7 WebRTC fix, 2026-12-01): the match channel
+## doubles as the game transport when the native WebRTC plugin did
+## not load. A "hello" proves the peer joined the channel (Broadcast
+## only delivers to clients subscribed at send time, so hellos are
+## re-sent until every peer answered — the same race the offer retry
+## closes for WebRTC). A "game" message wraps one gameplay dict
+## (shot / state / forfeit / result / lobby_ready / ...) unchanged.
+static func hello_message(from_id: String) -> Dictionary:
+	return {"type": "hello", "from": from_id}
+
+static func game_message(from_id: String, data: Dictionary) -> Dictionary:
+	return {"type": "game", "from": from_id, "data": data}
+
 ## Validate an incoming signalling message. Returns the message with
 ## normalised types, or {} for anything malformed / from ourselves /
 ## of an unknown type. `my_id` is dropped so a client never acts on
@@ -65,7 +83,7 @@ static func parse_message(msg: Variant, my_id: String) -> Dictionary:
 	if not (msg is Dictionary):
 		return {}
 	var mtype := String(msg.get("type", ""))
-	if mtype != "offer" and mtype != "answer" and mtype != "ice" and mtype != "bye":
+	if mtype != "offer" and mtype != "answer" and mtype != "ice" and mtype != "bye" and mtype != "hello" and mtype != "game":
 		return {}
 	var from_id := String(msg.get("from", ""))
 	if from_id == "" or from_id == my_id:
@@ -74,12 +92,20 @@ static func parse_message(msg: Variant, my_id: String) -> Dictionary:
 		return {}
 	if mtype == "ice" and String(msg.get("sdp", "")) == "":
 		return {}
+	# v7 relay: a "game" message is only valid with a non-empty
+	# Dictionary payload — anything else is malformed, never a game.
+	var data := {}
+	if mtype == "game":
+		if not (msg.get("data", {}) is Dictionary) or (msg.get("data", {}) as Dictionary).is_empty():
+			return {}
+		data = msg.get("data", {})
 	return {
 		"type": mtype,
 		"from": from_id,
 		"sdp": String(msg.get("sdp", "")),
 		"mid": String(msg.get("mid", "")),
 		"index": int(msg.get("index", 0)),
+		"data": data,
 	}
 
 ## The breaker seat, derived deterministically from the match id so

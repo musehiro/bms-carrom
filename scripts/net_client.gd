@@ -12,6 +12,17 @@ extends Node
 ## scripts/supabase.gd). The high-level RPC layer (_relay: shot / state /
 ## forfeit) is transport-agnostic and unchanged; only _send() addressing
 ## changed (2p: rpc_id(opponent); 4p: loop over the other peers).
+## v7 RELAY FALLBACK (2026-12-01): the native WebRTC plugin never loads
+## on the real phone (packaged correctly — the .so is in the APK — but
+## the GDExtension fails to load at Android runtime, so
+## webrtc_available() is false and the old code fail-fasted the search
+## with "the WebRTC plugin did not load"). When the plugin is missing,
+## the match channel itself carries the game: _send() wraps each
+## gameplay message in a Broadcast "game" message and the peer
+## unwraps it into the same _handle_remote_message() the mesh RPC
+## uses — same signals, same match flow, no plugin needed. WebRTC
+## stays the preferred transport whenever it loads (lower latency);
+## the relay is automatic, silent, and needs no user choice.
 ## The transport switch below keeps the old ENet internet path behind
 ## TRANSPORT_LEGACY_ENET for one version (rollback); LAN hosting is
 ## untouched. Public interface UNCHANGED: same signals + methods.
@@ -70,6 +81,15 @@ signal shot_received(data: Dictionary)
 signal state_received(data: Dictionary)
 signal opponent_left
 signal queue_failed(message: String)
+## v7 relay fix: the peer's end-of-match report {type:"result",
+## outcome:"win"|"loss"|"draw"}. In P2P there is no server to settle
+## the pot — each side still credits its local Stakes math from the
+## synced final state — but the report must ARRIVE (before this fix
+## _relay dropped "result" and "forfeit" alike, so a forfeit never
+## reached the opponent and neither side ever saw the other's report).
+## Main does not consume this yet; it exists so the report is no
+## longer silently dropped, and so tests can prove it arrives.
+signal result_received(data: Dictionary)
 ## Non-fatal matchmaking notice (2026-11-28): a join/validation problem
 ## worth showing the player WITHOUT killing the search — Main toasts it
 ## and the search keeps polling. queue_failed is fatal (it closes the
@@ -165,6 +185,19 @@ static func webrtc_available() -> bool:
 	if not ClassDB.class_exists("WebRTCMultiplayerPeer"):
 		return false
 	return webrtc_impl_is_real(webrtc_impl_class_name())
+
+## v7 relay fix: true when a match must play over the Broadcast
+## relay instead of a WebRTC mesh — the plugin did not load (the
+## real-phone case: the extension is packaged but fails to load at
+## Android runtime), or the test/manual override forced the relay.
+func _p2p_use_relay() -> bool:
+	return _force_relay_transport or not webrtc_available()
+
+## True while the CURRENT match is playing over the Broadcast relay
+## (false on the mesh path and outside a match). Diagnostics +
+## tests; the UI never branches on it — the match plays the same.
+func using_relay_transport() -> bool:
+	return _relay_mode
 
 ## Rollback helper: force the legacy ENet internet path for this run.
 func use_legacy_enet() -> void:
@@ -263,6 +296,27 @@ var _p2p_players: Array = [] # seat-ordered [{id, name, level, stake, seat}]
 var _p2p_my_seat := 0
 var _p2p_my_id := ""
 var _p2p_failed := false
+## v7 RELAY TRANSPORT (2026-12-01): when the native WebRTC plugin did
+## not load, the match plays over the Supabase Broadcast channel
+## instead of a mesh. _relay_mode is set in _begin_p2p_match only
+## (never during search — the search is transport-agnostic); _send()
+## routes through it, _on_p2p_signal unwraps "hello"/"game", and the
+## 20 s match watchdog in _process bounds the hello exchange exactly
+## like it bounds the mesh connect. _force_relay_transport is the
+## test/manual override: it forces the relay even where the plugin
+## DOES load, so the relay path is provable headless (the sandbox
+## plugin loads, so without the override the relay could never be
+## exercised in tests). It is false in the shipped game.
+var _relay_mode := false
+var _force_relay_transport := false
+var _relay_helloed := {} # peer_id (int) -> true once that peer's hello arrived
+var _relay_hello_accum := 0.0 # time since the last hello (re-)send
+
+## Test seam (2026-12-01): a second NetClient in one tree needs its
+## OWN Supabase client (the real _sb() resolves the single
+## /root/Supabase node). Tests set this to their per-instance fake;
+## null in the shipped game, where _sb() resolves the autoload.
+var _sb_override: Node = null
 ## Cancel guards (2026-12-01, VS BACK button): a cancel must win
 ## cleanly over a match found at the same moment, and a fresh search
 ## after a cancel must work immediately.
@@ -309,6 +363,8 @@ static func _seat_of(players: Array, user_id: String) -> int:
 ## same reason MatchScreen cannot load in -s mode). At runtime Net is
 ## an autoload, so /root/Supabase always exists; null only in tests.
 func _sb() -> Node:
+	if _sb_override != null:
+		return _sb_override
 	if not is_inside_tree():
 		return null
 	var root := get_tree().root
@@ -395,6 +451,18 @@ func _process(delta: float) -> void:
 			_p2p_settle_tick()
 	if _mesh != null and not _p2p_all_connected and not _p2p_failed:
 		_p2p_poll_connections(delta)
+	# v7 relay: no mesh exists, so the hello exchange is polled here
+	# instead (same 2 s cadence as the offer retry — Broadcast only
+	# delivers to clients subscribed at send time, so the hello must
+	# be re-sent until the peer answers). The 20 s match watchdog
+	# below bounds it: a peer that never hellos fails the match
+	# exactly like a mesh that never connects.
+	if _relay_mode and not _p2p_all_connected and not _p2p_failed:
+		_relay_hello_accum += delta
+		if _relay_hello_accum >= P2P_OFFER_RETRY_INTERVAL:
+			_relay_hello_accum = 0.0
+			_send_relay_hello()
+		_relay_maybe_connected()
 	# Match-level watchdog (2026-11-30): the per-connection timer in
 	# _p2p_poll_connections only runs while the mesh exists, and the
 	# settle tick can migrate the match to a newer row. This timer
@@ -679,9 +747,17 @@ func _match_state() -> Node:
 func start_p2p_search(player_name: String, level: int, table: int, stake: int = 0, mode: String = "2p", widen: bool = false, strict: bool = false) -> void:
 	if _hosting:
 		return
-	if not webrtc_available():
-		queue_failed.emit("Online play is unavailable in this build — the WebRTC plugin did not load. Solo and NEARBY still work.")
-		return
+	# v7 relay fix: NO WebRTC gate here any more. The old fail-fast
+	# ("the WebRTC plugin did not load") killed the search on the
+	# real phone, where the extension is packaged but never loads at
+	# Android runtime — the green button did nothing. The search is
+	# transport-agnostic (queue + find_match need no plugin); the
+	# transport is chosen in _begin_p2p_match, which plays the match
+	# over the Broadcast relay when the plugin is missing, so the
+	# button always leads to a game. A search can still fail later
+	# (no sign-in, no opponent in 120 s, match channel rejected,
+	# relay hello never answered in 20 s) — those fail with their
+	# own real reasons, never with a plugin toast.
 	var sb := _sb()
 	if sb == null or not sb.configured or sb.user_id == "":
 		queue_failed.emit("Sign in to play online — random matches need your account.")
@@ -1213,9 +1289,9 @@ func start_p2p_invite(group_id: String, player_name: String, level: int, stake: 
 	if _hosting:
 		queue_failed.emit("Invite matches need the internet — use NEARBY to play together on the same Wi-Fi.")
 		return
-	if not webrtc_available():
-		queue_failed.emit("Online play is unavailable in this build — the WebRTC plugin did not load. Solo and NEARBY still work.")
-		return
+	# v7 relay fix: same as start_p2p_search — no WebRTC gate. The
+	# invite resolves transport-agnostically; _begin_p2p_match
+	# relays the match when the plugin is missing.
 	var sb5 := _sb()
 	if sb5 == null or not sb5.configured or sb5.user_id == "":
 		queue_failed.emit("Sign in to play online — invites need your account.")
@@ -1307,10 +1383,12 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=empty match or no players" % match_id)
 		_fail_p2p("The match could not start — no match was formed. Try searching again.")
 		return
-	if not webrtc_available():
-		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=webrtc unavailable" % match_id)
-		_fail_p2p("Online play is unavailable in this build — the WebRTC plugin did not load.")
-		return
+	# v7 relay fix: the old gate fail-fasted here when the plugin was
+	# missing ("Online play is unavailable — the WebRTC plugin did not
+	# load"), so a formed match died on the VS screen. The transport
+	# is chosen below, AFTER the match state is stored and the channel
+	# is joined: mesh when the plugin loaded, Broadcast relay when it
+	# did not. A missing plugin is no longer a failure at all.
 	_p2p_my_seat = _seat_of(players, _p2p_my_id)
 	if _p2p_my_seat < 0:
 		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=no seat for me in the roster" % match_id)
@@ -1358,10 +1436,23 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	# and the next search's upsert would 403 on it (pre-policy-fix).
 	if sb7 != null and _p2p_my_id != "":
 		sb7.queue_delete(_p2p_my_id)
+	# v7 relay transport: the native plugin did not load (or the
+	# test override forced the relay) — the match plays over the
+	# Broadcast channel this function already joined. No mesh, no
+	# offers, no ICE: a hello exchange proves the peer is on the
+	# channel, then `matched` fires exactly as on the mesh path.
+	# The 20 s match watchdog bounds the exchange (see _process).
+	if _p2p_use_relay():
+		_relay_mode = true
+		_relay_helloed.clear()
+		_relay_hello_accum = P2P_OFFER_RETRY_INTERVAL # hello on the first _process tick
+		print("[MATCH] P2P_BEGIN relay match=%s seat=%d impl=%s" % [match_id, _p2p_my_seat, webrtc_impl_class_name()])
+		_send_relay_hello()
+		return
 	_mesh = ClassDB.instantiate("WebRTCMultiplayerPeer")
 	if _mesh == null:
 		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=mesh class unavailable" % match_id)
-		_fail_p2p("Online play is unavailable in this build — the WebRTC plugin did not load.")
+		_fail_p2p("Could not start the online connection (mesh unavailable).")
 		return
 	var err: int = _mesh.create_mesh(_p2p_my_seat + 1)
 	if err != OK:
@@ -1639,6 +1730,21 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 				opponent_left.emit()
 			else:
 				_fail_p2p("The other player left before connecting.")
+		"hello":
+			# v7 relay: the peer joined the match channel. Only
+			# meaningful in relay mode — on the mesh path hellos are
+			# never sent, so this is a no-op there.
+			if _relay_mode:
+				_relay_helloed[peer_id] = true
+				_relay_maybe_connected()
+		"game":
+			# v7 relay: one gameplay message wrapped for Broadcast.
+			# Unwrap into the same handler the mesh RPC uses, with
+			# the sender's seat (a 4p forfeit needs to know WHO left).
+			if _relay_mode:
+				var gdata = msg.get("data", {})
+				if gdata is Dictionary and not (gdata as Dictionary).is_empty():
+					_handle_remote_message(gdata, seat)
 
 ## Apply buffered ICE candidates for a peer (after its remote
 ## description is set).
@@ -1691,6 +1797,33 @@ func _p2p_maybe_connected() -> void:
 		_p2p_all_connected = true
 		print("[Net] P2P connected — all %d peers" % expected.size())
 		matched.emit(p2p_matched_payload(_p2p_players, _p2p_my_seat, _p2p_match_id))
+
+## v7 relay: send one hello on the match Broadcast channel ("I am
+## here"). Returns false when there is no channel yet — the _process
+## retry re-sends it, so a single failed send is never fatal.
+func _send_relay_hello() -> bool:
+	var sb := _sb()
+	if sb == null or _p2p_my_id == "":
+		return false
+	return sb.send_broadcast(P2PSignalling.hello_message(_p2p_my_id))
+
+## v7 relay: all expected peers helloed? The mesh equivalent of
+## _p2p_maybe_connected — same epoch guard (a hello for a superseded
+## match must not open the board), same `matched` payload. Called
+## from the hello branch and from the _process hello poll, so a
+## hello that arrived before the last check still connects.
+func _relay_maybe_connected() -> void:
+	if _p2p_match_epoch >= 0 and _p2p_epoch != _p2p_match_epoch:
+		return
+	if _p2p_all_connected or _p2p_failed or not _relay_mode:
+		return
+	var expected := _p2p_opponent_peer_ids()
+	for pid in expected:
+		if not bool(_relay_helloed.get(pid, false)):
+			return
+	_p2p_all_connected = true
+	print("[Net] P2P connected via relay — all %d peers" % expected.size())
+	matched.emit(p2p_matched_payload(_p2p_players, _p2p_my_seat, _p2p_match_id))
 
 ## Per-frame P2P connection watch: timeout + failure states. Polls
 ## get_connection_state() (there is no connection_state_changed
@@ -1859,6 +1992,13 @@ func _clear_p2p() -> void:
 	_p2p_all_connected = false
 	_p2p_connect_elapsed = 0.0
 	_p2p_offer_retry_accum = 0.0
+	# v7 relay: a torn-down match is not a relay match any more —
+	# the next match re-decides its transport in _begin_p2p_match.
+	# (_force_relay_transport is a setting, not per-match state,
+	# so it is deliberately NOT cleared here.)
+	_relay_mode = false
+	_relay_helloed.clear()
+	_relay_hello_accum = 0.0
 	# R3: do NOT reset _p2p_match_watchdog_elapsed here, and do NOT
 	# clear _p2p_migrating either. _clear_p2p runs on settle migration
 	# too, and the watchdog is a MATCH-level 20 s budget (see
@@ -1976,6 +2116,17 @@ func send_result(outcome: String) -> void:
 	_send(msg)
 
 func _send(data: Dictionary) -> void:
+	# v7 relay: no mesh and no ENet peer — the match plays over the
+	# Broadcast channel _begin_p2p_match already joined. Each message
+	# is wrapped as a "game" message on that channel and unwrapped by
+	# the peer into _handle_remote_message — the same signals fire as
+	# on the mesh path. Best-effort (send_broadcast is false with no
+	# channel/socket); a message is all-or-nothing, never half-sent.
+	if _relay_mode:
+		var sbr := _sb()
+		if sbr != null and _p2p_match_id != "":
+			sbr.send_broadcast(P2PSignalling.game_message(_p2p_my_id, data))
+		return
 	if _peer == null and _mesh == null:
 		return
 	if _hosting:
@@ -2006,15 +2157,37 @@ func _relay(payload: String) -> void:
 	if _hosting:
 		_relay_as_host(data)
 		return
+	# Mesh peer ids are seat+1, so the sender's seat is id-1.
+	_handle_remote_message(data, multiplayer.get_remote_sender_id() - 1)
+
+## One gameplay message from a peer, on EITHER transport: the mesh
+## RPC (_relay above, sender seat from the mesh peer id) or the
+## Broadcast relay (_on_p2p_signal "game", sender seat from the
+## message's "from" user id). v7 fix: "forfeit", "result" and
+## "lobby_leave" used to be silently DROPPED here (no case matched)
+## — an opponent's forfeit never reached the other side, so their
+## game never ended, and neither side ever saw the other's
+## end-of-match report. "forfeit" now raises opponent_left exactly
+## like the LAN host path does; "result" emits result_received
+## (P2P settlement itself stays local — there is no server to settle
+## the pot — but the report must arrive, and tests prove it does).
+func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 	match String(data.get("type", "")):
 		"matched":
 			matched.emit(data)
 		"lobby_ready":
 			lobby_ready_received.emit(data)
+		"lobby_leave":
+			opponent_left.emit()
 		"shot":
 			shot_received.emit(data)
 		"state":
 			state_received.emit(data)
+		"forfeit":
+			last_opponent_left_seat = sender_seat
+			opponent_left.emit()
+		"result":
+			result_received.emit(data)
 		"opponent_left":
 			last_opponent_left_seat = int(data.get("seat", -1))
 			opponent_left.emit()
