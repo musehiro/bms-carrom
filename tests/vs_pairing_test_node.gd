@@ -404,14 +404,19 @@ func _run() -> void:
 
 	# C2: cancel-AFTER-match-found still escapes, and a late `matched`
 	# for the cancelled match opens neither the board nor the lobby.
-	# Net._p2p_match_id is set by hand to model the real post-found
-	# state (in the live flow join_match set it; here match_found is
-	# driven directly, so Net never saw the join).
-	Net._p2p_match_id = "match-vs-2p"
-	Net._p2p_searching = false
 	_main._start_matchmaking(100, "", 2)
 	await get_tree().create_timer(0.5).timeout
 	_check("vs C2: fourth search opens the VS screen", _main._vs_active)
+	# Net._p2p_match_id is set by hand AFTER the search starts to
+	# model the real post-found state (in the live flow the tick's
+	# join_match sets it during the search; here match_found is
+	# driven directly, so Net never saw the join). It must NOT be set
+	# before _start_matchmaking: v8 dedupe expires a match id held
+	# from a PREVIOUS finished match when a new search starts, so an
+	# id set before the search would be (correctly) expired, not
+	# recorded as the cancelled match.
+	Net._p2p_match_id = "match-vs-2p"
+	Net._p2p_searching = false
 	_main._on_match_found(_payload_2p())
 	_check("vs C2: match_found shows the opponent", _main._vs.opponent_names() == ["vishan"])
 	_check("vs C2: back button visible after match found",

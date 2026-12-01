@@ -482,6 +482,16 @@ func _test_timeout_after_real_play() -> void:
 	var won0 := Save.online_wins
 	# The opponent's real break shot, replayed onto this board.
 	ms._on_remote_shot({"sx": 360.0, "sy": 300.0, "seat": 1, "dx": 0.0, "dy": 1.0, "power": 0.6})
+	# v8 merge: motion glides the striker to (sx, sy) first (0.12 s),
+	# so the replay starts a few frames later, not synchronously —
+	# wait for the shot to start (bounded), then assert the same
+	# intent. The loop exits the frame the glide completes, while
+	# the shot is still in flight, so the manual resolve below is
+	# still the only resolve.
+	var _waited := 0
+	while ms.phase != "shooting" and _waited < 120:
+		await _frames(1)
+		_waited += 1
 	_check("gate g8: remote shot replays (a real shot was played)", ms.phase == "shooting" and ms.get("_any_real_shot") == true, "phase=%s any_shot=%s" % [ms.phase, str(ms.get("_any_real_shot"))])
 	ms.phase = "place"
 	ms._resolve_shot()

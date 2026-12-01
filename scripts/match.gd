@@ -1229,6 +1229,12 @@ func _cancel_unstarted_match() -> void:
 	# too, since no shot was played on either side).
 	if mode == "online" and net:
 		net.send_forfeit()
+		# v8 dedupe (2026-12-01 duplicate-match incident): a
+		# never-started match's row must die with the cancel — its
+		# row sits at 'waiting' forever otherwise, and the next
+		# search re-joins this dead row instead of finding a new
+		# opponent (or pairs the same two players a second time).
+		net.expire_current_match_row()
 	var refunded := Save.recover_pending_stake()
 	var lines: Array = ["Opponent didn't join."]
 	if refunded > 0:
@@ -1265,6 +1271,16 @@ func _show_result() -> void:
 	# reaches this point keeps Save.pending_stake set, and Save
 	# recovers it at the next launch.
 	Save.pending_stake = 0
+	# v8 dedupe (2026-12-01 duplicate-match incident): a finished
+	# match's row must die at the result — it sits at 'waiting'
+	# forever otherwise (nothing ever sets 'playing' / 'finished'),
+	# and the next search — mine or the PEER's — re-joins this dead
+	# row or pairs the same two players a second time. The peer is
+	# already connected (mesh/relay), so expiring the discovery row
+	# cannot disturb the game in progress; both sides expire it
+	# (idempotent PATCH) when their own result fires.
+	if mode == "online" and net != null:
+		net.expire_current_match_row()
 	# F5: a result must never leave the tree paused (e.g. an opponent
 	# leaving while the pause menu is open) — the result screen runs
 	# unpaused.

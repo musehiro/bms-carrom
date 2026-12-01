@@ -303,6 +303,14 @@ var _discovery_active := false # invite-match discovery poll (B3)
 var _discovery_group_id := "" # the invite group being waited on ("" = any)
 var _discovery_mode := "2p" # the mode the discovery prefers
 var _p2p_match_id := ""
+## v8 dedupe (2026-12-01 duplicate-match incident): match ids *I*
+## expired, as a set, for the whole session. A matches row is never
+## expired by the server when a match ends, so the client must — and
+## the server poll can still return an expired row until the PATCH
+## lands, so the row must ALSO be remembered locally as dead: every
+## later poll (search start, tick) skips it. A dead row stays dead
+## forever (expired on the server), so the set is append-only.
+var _p2p_dead_match_ids := {}
 var _p2p_players: Array = [] # seat-ordered [{id, name, level, stake, seat}]
 var _p2p_my_seat := 0
 var _p2p_my_id := ""
@@ -362,6 +370,44 @@ var _p2p_match_epoch := -1 # epoch the current match began under (-1 = none)
 ## while later matches still open normally.
 func p2p_match_id() -> String:
 	return _p2p_match_id
+
+## v8 dedupe (2026-12-01 duplicate-match incident): expire the
+## CURRENT match row on the server (status -> 'expired') and remember
+## its id as dead for this session (see _p2p_dead_match_ids). A
+## matches row is NEVER expired by the server when a match ends —
+## nothing ever sets status to 'playing' / 'finished' — so without
+## this call the row sits at 'waiting' until the 10-min cleanup, and
+## the next search's find_match pairs the same two players AGAIN
+## (Dec 1: rows 53f344a1 + 64f3aa75, 30 s apart). Best-effort and
+## fire-and-forget (the _fail_p2p pattern): the caller never waits on
+## it, and an expiry that never lands is still safe — the dead set
+## keeps every later poll from re-joining the row. Does NOT clear
+## _p2p_match_id: the caller decides the local state (cancel /
+## _clear_p2p clear it; the result paths leave the id for the
+## search-start cleanup to expire-then-clear).
+func expire_current_match_row() -> void:
+	if _p2p_match_id == "":
+		return
+	var mid := _p2p_match_id
+	var sb := _sb()
+	if sb == null:
+		return
+	_p2p_dead_match_ids[mid] = true
+	print("[MATCH] expiring match row %s (ended / never started — must never be re-paired)" % mid)
+	sb.expire_match(mid)
+
+## v8 dedupe: is this polled row joinable for the current RANDOM
+## search? Rejects rows I already expired (dead set — the server poll
+## can still return one until the PATCH lands) and rows of another
+## mode (pick_match_row's "newest row at all" fallback must never
+## pull a 4p row into a 2p search, or vice versa). Pure apart from
+## the dead set — unit-tested via the scene test.
+func _random_row_joinable(row: Dictionary, mode: String) -> bool:
+	if row.is_empty():
+		return false
+	if _p2p_dead_match_ids.has(String(row.get("id", ""))):
+		return false
+	return String(row.get("mode", "2p")) == mode
 
 ## Peer ids of the other players in this P2P match (seat+1, plan §1.5).
 func _p2p_opponent_peer_ids() -> Array:
@@ -828,6 +874,45 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	# (already >= interval) fires the next tick on the first frame
 	# after that, so nothing is lost.
 	_p2p_search_starting = true
+	# v8 dedupe (2026-12-01 duplicate-match incident, rows 53f344a1
+	# + 64f3aa75 30 s apart): two guards, in order.
+	# (A) A previous match may still be held locally: the
+	# result-screen HOME / REMATCH paths never tear Net down, so
+	# _p2p_match_id survives a finished match, and its row still
+	# sits at 'waiting' on the server (nothing ever expires it).
+	# Queueing again would let find_match pair the same two players
+	# a second time. Expire it first, then clear the local state —
+	# a search only ever starts from a menu, never from a live
+	# board, so nothing live is torn down here. The expiry is
+	# fire-and-forget; the dead set (not the PATCH landing) is what
+	# keeps the row out of the poll below.
+	if _p2p_match_id != "":
+		print("[MATCH] search starting with a previous match %s still held — expiring it first (its result already settled)" % _p2p_match_id)
+		expire_current_match_row()
+		_clear_p2p()
+		# R3: a match definitively ended — same fresh-budget reset
+		# as _fail_p2p / cancel / stop_all_net (see _clear_p2p: it
+		# must NOT reset these, or a settle migration would get a
+		# fresh budget too — but this is a new search, not a
+		# migration).
+		_p2p_migrating = false
+		_p2p_match_watchdog_elapsed = 0.0
+	# (B) A live match row containing me may ALREADY exist — the
+	# peer's find_match formed it while I was between searches, or
+	# a previous session died without expiring it. Join it instead
+	# of queueing: queueing again is exactly how the duplicate row
+	# was created. Same-mode only, never a dead row (see
+	# _random_row_joinable). One extra GET per search start.
+	var prows: Array = await sb.poll_matches_for_me(_p2p_my_id)
+	if not _p2p_search_starting:
+		return # cancelled while polling
+	var MatchStateScriptD: GDScript = load("res://scripts/match_state.gd")
+	var existing: Dictionary = MatchStateScriptD.pick_match_row(prows, _p2p_my_id, "", mode)
+	if _random_row_joinable(existing, mode):
+		print("[MATCH] search starting but a live match %s already exists — joining it instead of queueing (dedupe)" % String(existing.get("id", "")))
+		_p2p_search_starting = false
+		await join_match(String(existing.get("id", "")), existing, _p2p_epoch)
+		return
 	print("[MATCH] search starting player=%s mode=%s table=%s stake=%s widen=%s strict=%s — waiting for the queue insert before the first tick" % [
 		_p2p_my_id, mode, str(table), str(stake), str(widen), str(strict)])
 	# The first find_match tick fires ONLY once the queue insert is
@@ -1137,7 +1222,7 @@ func _p2p_tick() -> void:
 					return # cancelled while polling
 				var MatchStateScript0: GDScript = load("res://scripts/match_state.gd")
 				var prowl: Dictionary = MatchStateScript0.pick_match_row(prow, _p2p_my_id, "", String(_p2p_search.get("mode", "2p")))
-				if not prowl.is_empty():
+				if _random_row_joinable(prowl, String(_p2p_search.get("mode", "2p"))):
 					print("[MATCH] not-in-queue but a match already exists %s — joining it, no re-queue" % String(prowl.get("id", "")))
 					await join_match(String(prowl.get("id", "")), prowl, tick_epoch)
 					_p2p_poll_busy = false
@@ -1179,7 +1264,7 @@ func _p2p_tick() -> void:
 			return
 		var MatchStateScript: GDScript = load("res://scripts/match_state.gd")
 		var row: Dictionary = MatchStateScript.pick_match_row(rows, _p2p_my_id, "", String(_p2p_search.get("mode", "2p")))
-		if not row.is_empty():
+		if _random_row_joinable(row, String(_p2p_search.get("mode", "2p"))):
 			await join_match(String(row.get("id", "")), row, tick_epoch)
 			_p2p_poll_busy = false
 			return
@@ -1315,7 +1400,9 @@ func cancel_p2p_search(expire_match_row: bool = false) -> void:
 			if _p2p_match_id != "":
 				sb4.send_broadcast(P2PSignalling.bye_message(_p2p_my_id))
 				if expire_match_row:
-					sb4.expire_match(_p2p_match_id)
+					# v8 dedupe: one expiry path — records the id
+					# in the dead set too.
+					expire_current_match_row()
 	_clear_p2p()
 	# R3: search/match cancelled — same fresh-budget reset as _fail_p2p.
 	_p2p_migrating = false
@@ -2054,7 +2141,9 @@ func _fail_p2p(message: String) -> void:
 		var sb11 := _sb()
 		if sb11 != null:
 			sb11.send_broadcast(P2PSignalling.bye_message(_p2p_my_id))
-			sb11.expire_match(_p2p_match_id)
+		# v8 dedupe: one expiry path — records the id in the dead
+		# set too, so no later poll re-joins this row.
+		expire_current_match_row()
 	_clear_p2p()
 	# R3: the match is over — a fresh match starts a fresh 20 s
 	# budget (see _clear_p2p: it must NOT reset these, or a settle
