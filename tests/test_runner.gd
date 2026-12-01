@@ -1181,6 +1181,15 @@ func _test_v11_p2p() -> void:
 ## find_match p_strict body, queue-row user_id, Realtime join
 ## rejection surfacing. Pure — no network, no autoloads (the
 ## MatchState script is loaded directly, like Friends in p2p_test).
+##
+## V7 scale (2026-12-01): match-row fixtures use timestamps relative
+## to NOW — pick_match_row drops rows older than 10 min (Patch A), so
+## the old hardcoded 2026-11-28 dates would all read as stale and
+## the picking checks would fail. Offsets below preserve the
+## fixtures' relative order (oldest -> newest).
+static func _match_iso_now(offset_seconds: int) -> String:
+	return Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system()) + offset_seconds, true).replace(" ", "T") + "+00:00"
+
 func _test_match_fix() -> void:
 	var MatchStateScript: GDScript = load("res://scripts/match_state.gd")
 	var me := "uid-me"
@@ -1191,7 +1200,7 @@ func _test_match_fix() -> void:
 	]
 	var row_waiting := {"id": "m-1", "group_id": null, "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T01:00:00+00:00"}
+		"created_at": _match_iso_now(-120)}
 	# Validation: waiting/ready/playing join; 'started' never does.
 	var ok_waiting: Dictionary = MatchStateScript.validate_match_row(row_waiting, me)
 	_check("matchfix: waiting row validates, seat 0", bool(ok_waiting.get("ok", false)) and int(ok_waiting.get("my_seat", -1)) == 0)
@@ -1235,13 +1244,13 @@ func _test_match_fix() -> void:
 	# Discovery picking: group first, then mode, then newest.
 	var old_row := {"id": "m-old", "group_id": null, "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T01:00:00+00:00"}
+		"created_at": _match_iso_now(-120)}
 	var new_row := {"id": "m-new", "group_id": null, "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T01:05:00+00:00"}
+		"created_at": _match_iso_now(-60)}
 	var group_row := {"id": "m-group", "group_id": "grp-9", "mode": "4p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T00:00:00+00:00"}
+		"created_at": _match_iso_now(-300)}
 	_check("matchfix: pick takes the newest row", String(MatchStateScript.pick_match_row([old_row, new_row], me).get("id", "")) == "m-new")
 	_check("matchfix: pick prefers the invite group over newer rows", String(MatchStateScript.pick_match_row([new_row, group_row], me, "grp-9").get("id", "")) == "m-group")
 	_check("matchfix: pick prefers the wanted mode", String(MatchStateScript.pick_match_row([new_row, group_row], me, "", "4p").get("id", "")) == "m-group")
@@ -1293,29 +1302,31 @@ func _test_invite_join_fix() -> void:
 		{"id": opp, "name": "Opp", "level": 5, "stake": 100, "seat": 1},
 		{"id": "uid-third", "name": "Third", "level": 5, "stake": 100, "seat": 2},
 	]
+	var ts_older := _match_iso_now(-300)
+	var ts_a := _match_iso_now(-240)
 	var row_a := {"id": "m-a", "group_id": "grp-a", "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T04:28:51+00:00"}
+		"created_at": ts_a}
 	var row_b := {"id": "m-b", "group_id": "grp-b", "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T04:29:12+00:00"}
+		"created_at": _match_iso_now(-180)}
 	var row_older := {"id": "m-older", "group_id": "grp-old", "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "waiting",
-		"created_at": "2026-11-28T04:28:00+00:00"}
+		"created_at": ts_older}
 	var row_3p := {"id": "m-3p", "group_id": "grp-3p", "mode": "2p", "table": 0,
 		"player_ids": [me, opp, "uid-third"], "players": players3, "status": "waiting",
-		"created_at": "2026-11-28T04:30:00+00:00"}
+		"created_at": _match_iso_now(-120)}
 	var row_started := {"id": "m-started", "group_id": "grp-s", "mode": "2p", "table": 0,
 		"player_ids": [me, opp], "players": players2, "status": "started",
-		"created_at": "2026-11-28T04:31:00+00:00"}
+		"created_at": _match_iso_now(-60)}
 	# pick_newer_match: the newer same-players match wins.
-	_check("invitefix: newer same-players match is picked", String(MatchStateScript.pick_newer_match([row_b], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).get("id", "")) == "m-b")
-	_check("invitefix: newest of several newer rows wins", String(MatchStateScript.pick_newer_match([row_a, row_b], me, "m-older", "2026-11-28T04:28:00+00:00", [me, opp]).get("id", "")) == "m-b")
-	_check("invitefix: older row is never picked", MatchStateScript.pick_newer_match([row_older], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).is_empty())
-	_check("invitefix: same match id is never picked", MatchStateScript.pick_newer_match([row_a], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).is_empty())
-	_check("invitefix: different players are never picked", MatchStateScript.pick_newer_match([row_3p], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).is_empty())
-	_check("invitefix: invalid (started) row is never picked", MatchStateScript.pick_newer_match([row_started], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).is_empty())
-	_check("invitefix: no rows means no migration", MatchStateScript.pick_newer_match([], me, "m-a", "2026-11-28T04:28:51+00:00", [me, opp]).is_empty())
+	_check("invitefix: newer same-players match is picked", String(MatchStateScript.pick_newer_match([row_b], me, "m-a", ts_a, [me, opp]).get("id", "")) == "m-b")
+	_check("invitefix: newest of several newer rows wins", String(MatchStateScript.pick_newer_match([row_a, row_b], me, "m-older", ts_older, [me, opp]).get("id", "")) == "m-b")
+	_check("invitefix: older row is never picked", MatchStateScript.pick_newer_match([row_older], me, "m-a", ts_a, [me, opp]).is_empty())
+	_check("invitefix: same match id is never picked", MatchStateScript.pick_newer_match([row_a], me, "m-a", ts_a, [me, opp]).is_empty())
+	_check("invitefix: different players are never picked", MatchStateScript.pick_newer_match([row_3p], me, "m-a", ts_a, [me, opp]).is_empty())
+	_check("invitefix: invalid (started) row is never picked", MatchStateScript.pick_newer_match([row_started], me, "m-a", ts_a, [me, opp]).is_empty())
+	_check("invitefix: no rows means no migration", MatchStateScript.pick_newer_match([], me, "m-a", ts_a, [me, opp]).is_empty())
 	# pick_match_row already prefers the group; within one group the
 	# newest row wins (the second RPC for the same group returns the
 	# same match, so this is the discovery path's tiebreak).
