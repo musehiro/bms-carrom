@@ -89,6 +89,19 @@ var turn_time_left := 20.0
 var turn_time_max := 20.0
 var timeouts_in_a_row := 0
 var remote_timeouts := 0
+## v8 both-joined gate + phantom-win fix (2026-12-01): a match only
+## really starts when BOTH players are confirmed in AND at least one
+## real shot has been played. _both_joined comes from the `matched`
+## payload (Net only emits it after the join-confirm exchange);
+## _any_real_shot is set by _shoot (a local, remote or AI stroke — a
+## timeout resolve is NOT a shot). Until both hold, no timeout can
+## forfeit and no result screen can pay out: a match that never
+## started cancels with a stake refund instead of a phantom win.
+## _no_start_cancelled is true once that cancel has run (it also sets
+## result_shown, so a late _show_result can never fire afterwards).
+var _both_joined := false
+var _any_real_shot := false
+var _no_start_cancelled := false
 var local_covered_queen := false
 ## v11 match points (§4, per-coin formula): the LOCAL player's OWN
 ## pocketed coins, net of foul returns/dues — tracked shot by shot in
@@ -186,7 +199,7 @@ func _pick_breaker() -> int:
 		return _breaker_override
 	return randi() % player_count
 
-func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false) -> void:
+func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false) -> void:
 	mode = p_mode
 	difficulty = p_difficulty
 	table = p_table
@@ -197,6 +210,12 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 	your_stake = p_your_stake
 	opp_stake = p_opp_stake
 	practice = p_practice
+	# v8: the board is only ever built from a `matched` payload, and
+	# Net only emits it after the both-joined exchange — so an online
+	# board built through Main always carries true here. Direct
+	# construction (tests, solo/tour) leaves it false, and the
+	# timeout gates treat that board as unconfirmed.
+	_both_joined = p_both_joined
 	_lock_entry_stake()
 	# Refresh the HUD now that the opponent name/level are known —
 	# _ready() built the panels with the default "Computer" before
@@ -212,7 +231,7 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 ## 4-player doubles setup (v6): p_players is seat-ordered
 ## [{name, level, stake, seat}]; p_your_seat is the local player's seat;
 ## p_breaker_seat is the seat that breaks (their team plays white).
-func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient) -> void:
+func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient, p_both_joined: bool = false) -> void:
 	mode = "online"
 	player_count = 4
 	players4 = p_players
@@ -224,6 +243,7 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 	your_stake = int(stakes4[p_your_seat]) if p_your_seat < stakes4.size() else 0
 	opp_stake = 0 # 2p field unused in 4p; the pot is Stakes.pot_4p(stakes4)
 	net = p_net
+	_both_joined = p_both_joined # v8: see setup() — same proof.
 	# Opponent panel header shows the partner (seat+2) — set in _update_hud.
 	opponent_name = String(p_players[(p_your_seat + 2) % 4].get("name", "Partner")) + " (partner)"
 	opponent_level = int(p_players[(p_your_seat + 2) % 4].get("level", 1))
@@ -618,6 +638,10 @@ func _lined_up_pocket(dir: Vector2) -> int:
 func _shoot(dir: Vector2, power: float, by_local: bool) -> void:
 	if phase != "place":
 		return
+	# v8: any real stroke — local, remote (via _on_remote_shot) or AI —
+	# marks the match really started. A timeout resolve is NOT a shot
+	# and never sets this (see _resolve_shot(true)).
+	_any_real_shot = true
 	phase = "shooting"
 	_refresh_slider_state()
 	_striker["vel"] = dir * power * ShopData.max_speed(Save.equipped_striker)
@@ -909,9 +933,21 @@ func _tick_timer(delta: float) -> void:
 	if turn_time_left <= 0.0:
 		turn_time_left = turn_time_max
 		if int(rules_state["turn"]) == local_seat:
-			timeouts_in_a_row += 1
+			# v8: the timeout counter only accumulates once both
+			# players are confirmed in — a board that opened before
+			# the peer joined must never forfeit on its timer. The
+			# turn still passes below (via _resolve_shot(true)).
+			if _both_joined:
+				timeouts_in_a_row += 1
 			_show_message("Time out! Turn passes.", 2.0)
-			if mode == "online" and timeouts_in_a_row >= 2:
+			if mode == "online" and _both_joined and timeouts_in_a_row >= 2:
+				# v8: two timeouts with no shot ever played is a
+				# match that never started — cancel with a refund,
+				# never a forfeit loss (and never a phantom win for
+				# the other side).
+				if not _any_real_shot:
+					_cancel_unstarted_match()
+					return
 				_show_message("2 time-outs — you forfeit.", 2.5)
 				rules_state["over"] = true
 				# Winner is a seat on the opposing team (2p: 1 - local).
@@ -919,14 +955,21 @@ func _tick_timer(delta: float) -> void:
 				_show_result()
 				return
 		else:
-			remote_timeouts += 1
+			if _both_joined:
+				remote_timeouts += 1
 			var timed_out: int = rules_state["turn"]
 			var my_team := CarromRules.team_of(rules_state, local_seat)
 			if player_count == 4 and CarromRules.team_of(rules_state, timed_out) == my_team:
 				_show_message("Your partner timed out.", 2.0)
 			else:
 				_show_message("Opponent timed out.", 2.0)
-			if mode == "online" and remote_timeouts >= 2:
+			if mode == "online" and _both_joined and remote_timeouts >= 2:
+				# v8: same no-shot cancel as the local branch — the
+				# Dec 1 phantom win was exactly this path (two
+				# remote timeouts, nobody ever played a shot).
+				if not _any_real_shot:
+					_cancel_unstarted_match()
+					return
 				rules_state["over"] = true
 				# If the timed-out player is on MY team, my team loses;
 				# otherwise my team wins (2p: always the opponent).
@@ -970,8 +1013,54 @@ func _update_timer_bar() -> void:
 
 # -------------------------------------------------------------------- result
 
+## v8 phantom-win fix: cancel a match that never really started (no
+## real shot by either side) WITHOUT a result screen — no winner, no
+## coins, no XP, no match points, no level-up, no result reported to
+## the server, no match counted. My locked stake is refunded in full;
+## the peer is told (forfeit) so their side cancels the same way
+## instead of sitting on a dead board. The screen says the opponent
+## didn't join, and HOME returns home.
+func _cancel_unstarted_match() -> void:
+	if _no_start_cancelled or result_shown:
+		return
+	_no_start_cancelled = true
+	result_shown = true # block any later _show_result (e.g. a late opponent_left)
+	phase = "over"
+	# F5: a result must never leave the tree paused — the cancel
+	# screen runs unpaused, like the result screen.
+	get_tree().paused = false
+	# Tell the peer first: their board cancels the same way (their
+	# _show_result gate converts the forfeit into a no-start cancel
+	# too, since no shot was played on either side).
+	if mode == "online" and net:
+		net.send_forfeit()
+	var refunded := Save.recover_pending_stake()
+	var lines: Array = ["Opponent didn't join."]
+	if refunded > 0:
+		lines.append("Your stake ◉ %d refunded." % refunded)
+	else:
+		lines.append("No stake was taken.")
+	var pop: Dictionary = UiKit.popup_window("Opponent didn't join", Vector2(560, 420))
+	_hud.add_child(pop["dim"])
+	var box: VBoxContainer = pop["box"]
+	box.add_child(UiKit.body_label("\n".join(lines), 24))
+	var home := UiKit.dark_button("HOME", 26)
+	box.add_child(home)
+	pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
+	home.pressed.connect(func() -> void: exit_to_home.emit())
+
 func _show_result() -> void:
 	if result_shown:
+		return
+	# v8 phantom-win fix: an online result with no real shot ever
+	# played is a match that never started (opponent never joined /
+	# never moved, forfeit before the first stroke, opponent left
+	# during the first turn). It pays NOTHING — no winner screen, no
+	# coins, no XP, no match points, no level-up — and refunds the
+	# stake instead (see _cancel_unstarted_match). A match that really
+	# started (any real shot by either side) is unaffected.
+	if mode == "online" and not _any_real_shot:
+		_cancel_unstarted_match()
 		return
 	result_shown = true
 	phase = "over"

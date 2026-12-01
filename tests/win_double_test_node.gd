@@ -107,6 +107,15 @@ func _force_online_win(your_stake: int, opp_stake: int, lose_reason: String = ""
 	m.mode = "online"
 	m.your_stake = your_stake
 	m.opp_stake = opp_stake
+	# v8 gate: an online win screen needs at least one real shot
+	# played — a no-shot "win" is the Dec 1 phantom win (it cancels
+	# with a refund instead of showing a winner). Play one real
+	# stroke first, so the forced win is a win of a match that really
+	# started; the win-screen assertions below are unchanged.
+	m._shoot(Vector2(0, -1), 0.6, true)
+	m.phase = "place"
+	m._resolve_shot()
+	await _frames(2)
 	m.rules_state["over"] = true
 	m.rules_state["winner"] = 0
 	m.rules_state["lose_reason"] = lose_reason

@@ -1558,7 +1558,7 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 		var roster: Array = data["players"]
 		var your_seat := int(data.get("your_seat", 0))
 		var breaker_seat := int(data.get("breaker_seat", 0))
-		_match.setup_4p(roster, your_seat, breaker_seat, Net)
+		_match.setup_4p(roster, your_seat, breaker_seat, Net, bool(data.get("both_joined", false)))
 		_match.stakes_verified = bool(data.get("verified_stakes", false))
 	else:
 		var opp_name := String(data.get("opponent", "Player"))
@@ -1572,7 +1572,7 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 		var stakes := Settlement.apply_verified_stakes(_search_stake, opp_stake,
 			int(data.get("your_stake", _search_stake)), opp_stake,
 			bool(data.get("verified_stakes", false)))
-		_match.setup("online", 0, _search_table, opp_name, opp_level, Net, 0 if you_break else 1, int(stakes["your_stake"]), int(stakes["opp_stake"]))
+		_match.setup("online", 0, _search_table, opp_name, opp_level, Net, 0 if you_break else 1, int(stakes["your_stake"]), int(stakes["opp_stake"]), false, bool(data.get("both_joined", false)))
 		_match.stakes_verified = bool(stakes["verified"])
 	# VS pairing pot pill: the pooled pot carries into the board top
 	# bar (set before add_child so _ready()'s HUD build sees it).
