@@ -1224,6 +1224,7 @@ func _open_aim_assist() -> void:
 	else:
 		box.add_child(UiKit.body_label("For 1 hour: a longer, exact aim line (with 1 cushion bounce), a glowing pocket when lined up, and +5 s per shot. It never auto-aims — you still take the shot.", 22))
 	var buy := UiKit.gold_button("BUY 1 HOUR — ◉ 2,000", 24)
+	buy.custom_minimum_size = Vector2(0, 72)
 	buy.pressed.connect(func() -> void:
 		if Save.spend_coins(AdsConfig.AIM_ASSIST_COINS_PRICE):
 			Save.grant_aim_assist(1.0)
@@ -1234,6 +1235,7 @@ func _open_aim_assist() -> void:
 			_toast("Not enough coins — win matches or watch ads."))
 	box.add_child(buy)
 	var ads := UiKit.dark_button("WATCH 2 ADS — 1 HOUR  (%d/2 watched)" % Save.aim_assist_ads_progress, 22)
+	ads.custom_minimum_size = Vector2(0, 68)
 	ads.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		Ads.show_rewarded("aim_assist"))
@@ -1887,6 +1889,7 @@ func _show_ladder_panel() -> void:
 		else:
 			watch_text = "WATCH %d %s — +%d COINS" % [remaining, "AD" if remaining == 1 else "ADS", amount]
 	var watch := UiKit.gold_button(watch_text, 24)
+	watch.custom_minimum_size = Vector2(0, 72)
 	if capped:
 		watch.disabled = true
 	watch.pressed.connect(func() -> void:

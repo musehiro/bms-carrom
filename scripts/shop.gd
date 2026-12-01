@@ -10,6 +10,10 @@ signal closed
 var _coins_label: Label
 var _list: VBoxContainer
 var _tab := "boards"
+# v8 home audit: the tab buttons, so the active tab can be styled to
+# match the tab shown (Equipment -> boards, Store -> strikers).
+var _boards_tab: Button = null
+var _strikers_tab: Button = null
 ## Which tab the shop opens on — the home bottom nav lands
 ## Equipment on "boards" and Store on "strikers" (one shop screen,
 ## two sections). Main sets this before add_child.
@@ -40,19 +44,24 @@ func _ready() -> void:
 	_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	top.add_child(_coins_label)
 	var back := UiKit.dark_button("BACK", 22)
+	back.custom_minimum_size = Vector2(0, 68)
 	back.pressed.connect(func() -> void: closed.emit())
 	top.add_child(back)
 	root.add_child(top)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 12)
 	var b_tab := UiKit.gold_button("BOARDS", 24)
+	b_tab.custom_minimum_size = Vector2(0, 72)
 	b_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_tab.pressed.connect(func() -> void: _set_tab("boards"))
 	tabs.add_child(b_tab)
 	var s_tab := UiKit.dark_button("STRIKERS", 24)
+	s_tab.custom_minimum_size = Vector2(0, 72)
 	s_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_tab.pressed.connect(func() -> void: _set_tab("strikers"))
 	tabs.add_child(s_tab)
+	_boards_tab = b_tab
+	_strikers_tab = s_tab
 	root.add_child(tabs)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -71,7 +80,28 @@ func _set_tab(t: String) -> void:
 	_tab = t
 	_refresh()
 
+## v8 home audit: the active tab reads active — gold with dark text —
+## and the other tab reads inactive (dark blue, white text). Before
+## this, opening via Store landed on the strikers list while BOARDS
+## still looked like the active tab.
+func _style_tabs() -> void:
+	if _boards_tab == null or _strikers_tab == null:
+		return
+	var gold_top: Color = UiKit.TILE_GOLD["top"]
+	var gold_bottom: Color = UiKit.TILE_GOLD["bottom"]
+	var gold_lip: Color = UiKit.TILE_GOLD["lip"]
+	var blue_top: Color = UiKit.TILE_BLUE["top"]
+	var blue_bottom: Color = UiKit.TILE_BLUE["bottom"]
+	var blue_lip: Color = UiKit.TILE_BLUE["lip"]
+	if _tab == "boards":
+		_boards_tab.set_colors(gold_top, gold_bottom, gold_lip, UiKit.DARK_TEXT)
+		_strikers_tab.set_colors(blue_top, blue_bottom, blue_lip, Color.WHITE)
+	else:
+		_boards_tab.set_colors(blue_top, blue_bottom, blue_lip, Color.WHITE)
+		_strikers_tab.set_colors(gold_top, gold_bottom, gold_lip, UiKit.DARK_TEXT)
+
 func _refresh() -> void:
+	_style_tabs()
 	_coins_label.text = "◉ %d" % Save.coins
 	for c in _list.get_children():
 		c.queue_free()
