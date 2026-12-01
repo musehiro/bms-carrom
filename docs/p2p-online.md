@@ -123,7 +123,7 @@ Proven by `tests/p2p_test.gd` ("3p guard" checks).
 | `supabase/schema-p2p.sql` | Queue + matches + presence tables, RLS, `find_match`, `create_match_from_invites`, Realtime publication |
 | `tests/p2p_test.gd` | 69 headless checks (signalling, breaker, ICE, points, transport, broadcast, presence) |
 | `tests/mock_supabase.py` | Mock gains queue/match RPCs, presence, and a fake Broadcast channel |
-| `addons/webrtc_native/` | webrtc-native 1.2.2 GDExtension (Linux .so only in-repo; Android is a CI fetch — see below) |
+| `addons/webrtc_native/` | webrtc-native 1.2.2 GDExtension. The Android arm64 `.so` IS in-repo (`addons/webrtc_native/lib/`) and IS shipped in the v6 APK (verified: `lib/arm64-v8a/libwebrtc_native.android.template_release.arm64.so`, byte-identical to the repo file) — no CI fetch is needed. No arm32 build exists, so arm32 still degrades (see below). |
 
 ## Setup (parent / dashboard steps — NOT done in the repo)
 
@@ -132,27 +132,59 @@ Proven by `tests/p2p_test.gd` ("3p guard" checks).
    It creates `matchmaking_queue`, `matches`, `presence`, the two
    RPCs, RLS, and adds `matches` + `presence` to the Realtime
    publication. `profiles.match_points` is added too.
-2. **CI: fetch the Android webrtc-native build.** The release
-   (webrtc-native 1.2.2) ships `libwebrtc_native.android.arm64.so`
-   (and arm32 is **not** in the release — there is no armeabi-v7a
-   build, so ONLINE must degrade gracefully on arm32 devices; the
-   startup guard below covers it). The CI workflow
-   (`.github/workflows/android.yml`) needs a step that downloads the
-   release zip, verifies its checksum, and places the Android `.so`
-   under `addons/webrtc_native/lib/`. Workflow files change only via
-   the GitHub web UI — this is a parent action, not a repo edit.
+2. **Android `.so`: already in-repo — nothing to fetch.** The
+   release `.so` lives under `addons/webrtc_native/lib/` and the CI
+   export ships it (v6 APK verified). NOTE (v7, 2026-12-01): even
+   though the `.so` ships, the plugin still does NOT load at runtime
+   on the user's phone (moto g06 power, Android 15) — every static
+   check passes (`.so` present, page-aligned, exports
+   `webrtc_extension_init`, interface strings identical to Linux),
+   yet `webrtc_available()` is false on the phone and the exact
+   Android dlopen/init failure is unproven without the phone's
+   logcat. The v7 relay transport (below) is what makes the online
+   button work despite that.
 3. **Live proof (T1/T2).** The sandbox cannot prove a WebRTC data
-   channel (UDP is blocked). Two-real-phones test is still needed:
+   channel (UDP is blocked — proven 2026-12-01: UDP loopback
+   packets never arrive). Two-real-phones test is still needed:
    T1 two phones on the same Wi-Fi (LAN-like path), T2 two phones on
-   different networks (real STUN/TURN traversal).
+   different networks (real STUN/TURN traversal). The relay path
+   (below) is proven headless end-to-end; its two-phone behaviour
+   still needs the same T1/T2 check.
 
-## Startup guard / degradation
+## Transport: WebRTC mesh first, Supabase Broadcast relay fallback (v7)
 
 `NetClient.webrtc_available()` checks
-`ClassDB.class_exists("WebRTCPeerConnection")`. If the plugin is
-missing (e.g. arm32 build, or the addon not installed), ONLINE
-degrades gracefully — it never crashes. `use_legacy_enet()` switches
-the transport back to the frozen ENet relay for one version.
+`ClassDB.class_exists("WebRTCPeerConnection")` and that the loaded
+implementation is real (not the engine's `WebRTCPeerConnectionExtension`
+stub, whose methods return OK but do nothing). The transport is chosen
+in `_begin_p2p_match`, AFTER the match is found:
+
+- **Plugin loaded → WebRTC mesh** (as before): the two phones open a
+  data channel; shots/state/forfeit/result flow as RPCs. `poll()` is
+  what drives the native plugin — the engine auto-polls the mesh once
+  it is assigned as `multiplayer_peer` (proven headless 2026-12-01:
+  without a poll the offer's `session_description_created` never
+  fires; with it, a 445-byte offer SDP appears in under 3 s).
+- **Plugin missing → Broadcast relay** (v7, 2026-12-01): the match
+  plays over the Supabase Realtime Broadcast channel the match
+  already joined. Each side sends a `hello` (re-sent every 2 s until
+  every peer answered — the same race the offer retry closes for
+  WebRTC) and then wraps every game message as
+  `{"type":"game","from":id,"data":{...}}`. The peer unwraps it into
+  the same handler the mesh RPC uses, so the same signals fire
+  (matched / shot / state / forfeit → opponent_left /
+  result / settlement). Search and invites start with NO plugin
+  check — the old v6 fail-fast toast ("Online play is unavailable
+  in this build — the WebRTC plugin did not load") is GONE; it made
+  the green online button dead on phones where the plugin never
+  loads. The 120 s search timeout and the 20 s match watchdog bound
+  the relay hello exchange exactly as they bound the offer exchange.
+  The ICE diagnostics still run on the mesh path. P2P settlement
+  stays local (each side computes the payout from the synced final
+  state with `Stakes.payout`); the relay only carries the messages.
+  On arm32 (no `.so` exists) the relay is the only online path.
+  `NetClient.using_relay_transport()` reports which transport a
+  match is on (diagnostics / tests).
 
 ## Troubleshooting
 

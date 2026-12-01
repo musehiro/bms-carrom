@@ -1160,9 +1160,12 @@ func _handle_realtime_text(text: String) -> void:
 			print("[MATCH] Realtime match channel join rejected: %s" % mreason)
 			match_channel_failed.emit(mreason)
 		"broadcast":
-			# v11 P2P: a signalling message on the match channel.
-			# Validated here (own echoes + malformed messages dropped)
-			# so Net only ever sees well-formed peer messages.
+			# v11 P2P: a signalling message on the match channel
+			# (offer / answer / ice / bye); v7 relay: also the
+			# "hello" / "game" messages that carry a match when the
+			# WebRTC plugin did not load. Validated here (own echoes
+			# + malformed messages dropped) so Net only ever sees
+			# well-formed peer messages.
 			var msg := P2PSignalling.parse_message(parsed.get("record", {}), user_id)
 			if not msg.is_empty():
 				broadcast_received.emit(msg)

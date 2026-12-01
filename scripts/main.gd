@@ -575,10 +575,14 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 		_home.add_child(_searching)
 	else:
 		add_child(_searching)
-	if Net.transport == NetClient.TRANSPORT_P2P and NetClient.webrtc_available():
+	if Net.transport == NetClient.TRANSPORT_P2P:
 		# v11 P2P: no server room — both sides resolve the match via
 		# create_match_from_invites, then connect phone-to-phone.
-		# Net emits `matched` when the mesh is up; the lobby runs as usual.
+		# Net emits `matched` when the connection is up (mesh, or
+		# Broadcast relay when the WebRTC plugin did not load);
+		# the lobby runs as usual. (v7: the old
+		# `and NetClient.webrtc_available()` gate sent invites to
+		# the dead legacy server on phones without the plugin.)
 		print("[MATCH] INVITE_P2P_START group=%s mode=%s stake=%s is_inviter=%s" % [group_id, mode, str(stake), str(is_inviter)])
 		Net.start_p2p_invite(group_id, Save.player_name, Save.level(), stake, mode, _search_table, is_inviter)
 	elif Net.is_connected_to_server():
@@ -1252,17 +1256,19 @@ func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, wide
 		else:
 			add_child(_searching)
 	# V6 pairing: a RANDOM search (host_ip == "") takes the P2P branch
-	# even when WebRTC is unavailable — Net.start_p2p_search owns the
-	# fail-fast and emits queue_failed ("plugin did not load"), which
-	# closes the VS screen with the real reason. The old gate fell
-	# through to the dead legacy ENet server instead, whose failure
-	# toast blamed the connection. A LAN join (host_ip != "") keeps
-	# the old behaviour: it still needs WebRTC here, else it falls
-	# to the connect_to_server(host_ip) branch below.
+	# — Net.start_p2p_search starts it with no plugin gate (v7: the
+	# old round-4 fail-fast is gone; a missing plugin means the match
+	# plays over the Broadcast relay, so the search always starts).
+	# The old gate fell through to the dead legacy ENet server
+	# instead, whose failure toast blamed the connection. A LAN join
+	# (host_ip != "") keeps the old behaviour: it still needs WebRTC
+	# here, else it falls to the connect_to_server(host_ip) branch
+	# below. (That LAN routing is untouched by the v7 relay fix.)
 	if Net.transport == NetClient.TRANSPORT_P2P and (host_ip == "" or NetClient.webrtc_available()):
 		# v11 P2P: no server — queue in Supabase, pair via find_match,
-		# connect phone-to-phone. Net emits `matched` when the mesh is
-		# up, and the lobby flow below runs unchanged.
+		# connect phone-to-phone. Net emits `matched` when the
+		# connection is up (mesh, or Broadcast relay when the WebRTC
+		# plugin did not load), and the lobby flow below runs unchanged.
 		Net.start_p2p_search(Save.player_name, Save.level(), _search_table, _search_stake, "4p" if _search_players == 4 else "2p", _search_widened, _search_strict)
 	elif Net.is_connected_to_server():
 		# F13 Phase 2: Supabase identity rides with the queue request
