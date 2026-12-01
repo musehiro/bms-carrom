@@ -49,6 +49,17 @@ extends Node
 ##   S->C {"type":"state", ...}                  (relayed)
 ##   C->S {"type":"forfeit"}  /  S->C {"type":"opponent_left"}
 ##   S->C {"type":"error","message":str}
+## v8 BOTH-JOINED GATE (2026-12-01): the board opens ONLY when BOTH
+##   phones confirmed they joined the match. A relay "hello" proves a
+##   peer is on the channel; a game-level {"type":"join"} proves the
+##   peer heard MY hello and is ready. `matched` fires only when every
+##   expected peer is transport-present AND join-confirmed (see
+##   _p2p_check_both_joined) — a one-sided board is impossible, and a
+##   peer that never joins fails cleanly at the 20 s watchdog with
+##   "Opponent didn't join — stake refunded". The hello/join exchange
+##   is re-sent every 2 s until the gate completes on BOTH sides (the
+##   v7 hello loop stopped the moment ONE side connected, stranding a
+##   peer that subscribed a moment later — the Dec 1 one-sided match).
 ## F13 Phase 2 (v11): when signed in, queue / invite_join ALSO carry
 ##   "account_id" (Supabase user id) + "access_token" (Supabase JWT).
 ##   A verifying server checks the token against Supabase, uses the
@@ -311,6 +322,18 @@ var _relay_mode := false
 var _force_relay_transport := false
 var _relay_helloed := {} # peer_id (int) -> true once that peer's hello arrived
 var _relay_hello_accum := 0.0 # time since the last hello (re-)send
+## v8 both-joined gate (2026-12-01): the board opens ONLY when BOTH
+## phones confirmed they joined the match. _p2p_peer_joined is
+## peer_id -> true once that peer's join-confirm arrived (either
+## transport — the mesh RPC and the relay "game" wrap both land in
+## _handle_remote_message). _p2p_join_sent is peer_id -> true once I
+## sent my join-confirm to that peer (mesh: once, the RPC is
+## reliable; relay: re-sent every 2 s with the hellos, because
+## Broadcast drops to non-subscribers). _relay_join_accum is the
+## time since the last join (re-)send.
+var _p2p_peer_joined := {}
+var _p2p_join_sent := {}
+var _relay_join_accum := 0.0
 
 ## Test seam (2026-12-01): a second NetClient in one tree needs its
 ## OWN Supabase client (the real _sb() resolves the single
@@ -457,12 +480,25 @@ func _process(delta: float) -> void:
 	# be re-sent until the peer answers). The 20 s match watchdog
 	# below bounds it: a peer that never hellos fails the match
 	# exactly like a mesh that never connects.
+	# v8 gate: the join-confirm is re-sent on the same cadence, and
+	# ONLY until the gate completes — a join sent before the peer
+	# subscribed is lost the same way a hello is, and the peer needs
+	# one to complete ITS gate (the v7 loop stopped the moment ONE
+	# side connected, stranding a peer that subscribed a moment
+	# later). A hello that arrives after my gate completed still
+	# gets an immediate join reply (see the "hello" branch), so a
+	# late peer always converges within one retry.
 	if _relay_mode and not _p2p_all_connected and not _p2p_failed:
 		_relay_hello_accum += delta
 		if _relay_hello_accum >= P2P_OFFER_RETRY_INTERVAL:
 			_relay_hello_accum = 0.0
 			_send_relay_hello()
-		_relay_maybe_connected()
+		if not _relay_helloed.is_empty():
+			_relay_join_accum += delta
+			if _relay_join_accum >= P2P_OFFER_RETRY_INTERVAL:
+				_relay_join_accum = 0.0
+				_send({"type": "join"})
+		_p2p_check_both_joined()
 	# Match-level watchdog (2026-11-30): the per-connection timer in
 	# _p2p_poll_connections only runs while the mesh exists, and the
 	# settle tick can migrate the match to a newer row. This timer
@@ -473,8 +509,12 @@ func _process(delta: float) -> void:
 	if _p2p_match_id != "" and not _p2p_all_connected and not _p2p_failed:
 		_p2p_match_watchdog_elapsed += delta
 		if _p2p_match_watchdog_elapsed >= P2P_CONNECT_TIMEOUT:
-			# R4: carry the ICE summary (see _p2p_poll_connections).
-			_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
+			# v8: the peer never joined — say so plainly, with the
+			# refund (a stake is only ever locked at board open, so
+			# a match that never opened the board took nothing; see
+			# _fail_p2p's defensive refund). Keeps "20 seconds" for
+			# the relay watchdog test.
+			_fail_p2p("Opponent didn't join in 20 seconds — stake refunded.")
 
 func is_hosting() -> bool:
 	return _hosting
@@ -1339,9 +1379,12 @@ func start_p2p_invite(group_id: String, player_name: String, level: int, stake: 
 static func p2p_matched_payload(players: Array, my_seat: int, match_id: String) -> Dictionary:
 	var player_count := players.size()
 	var breaker := P2PSignalling.breaker_seat_for_match(match_id, maxi(2, player_count))
+	# v8 gate: `matched` only fires after the both-joined exchange,
+	# so the payload carries the proof — MatchScreen gates its
+	# timeout counters on it.
 	if player_count >= 4:
 		return {"mode": "4p", "players": players, "your_seat": my_seat,
-			"breaker_seat": breaker, "match_id": match_id}
+			"breaker_seat": breaker, "match_id": match_id, "both_joined": true}
 	var opp := {}
 	for p in players:
 		if int(p.get("seat", 0)) != my_seat:
@@ -1358,7 +1401,7 @@ static func p2p_matched_payload(players: Array, my_seat: int, match_id: String) 
 		"you_break": breaker == my_seat,
 		"opp_stake": int(opp.get("stake", 0)),
 		"your_seat": my_seat,
-		"match_id": match_id, "players": players}
+		"match_id": match_id, "players": players, "both_joined": true}
 
 ## Start the mesh for a formed match: join the Broadcast channel,
 ## create the mesh (own id = seat+1), offer to every higher seat.
@@ -1495,6 +1538,13 @@ func _p2p_settle_tick() -> void:
 		return
 	if _p2p_match_id == "" or _p2p_all_connected or _p2p_failed or _p2p_joining:
 		return
+	# v8 gate: the peer has proven it is on THIS match channel (its
+	# hello arrived, its join-confirm arrived, or the mesh peer
+	# connected) — migrating away now would strand a half-connected
+	# peer on a board that can never form. Stay on this match; the
+	# both-joined gate converges here instead.
+	if not _relay_helloed.is_empty() or not _p2p_peer_joined.is_empty() or not _p2p_connected_peers.is_empty():
+		return
 	_p2p_settle_busy = true
 	var settle_epoch := _p2p_epoch
 	var sb := _sb()
@@ -1516,6 +1566,13 @@ func _p2p_settle_tick() -> void:
 	var from_id := _p2p_match_id
 	var to_id := String(newer.get("id", ""))
 	print("[MATCH] SETTLE_MIGRATE from=%s to=%s — newer match with the same players" % [from_id, to_id])
+	# v8 gate: tell the peer on the old channel that I am leaving it
+	# (best-effort, before _clear_p2p leaves the channel) — a
+	# half-connected peer gets a clean "opponent didn't join" failure
+	# instead of sitting on a one-sided board until its watchdog fires.
+	var sb_mig := _sb()
+	if sb_mig != null and _p2p_my_id != "":
+		sb_mig.send_broadcast(P2PSignalling.bye_message(_p2p_my_id))
 	# Match-level watchdog (2026-11-30): a migration keeps the running
 	# 20 s budget — _begin_p2p_match only resets it for a fresh match.
 	_p2p_migrating = true
@@ -1729,14 +1786,22 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 			if _p2p_all_connected:
 				opponent_left.emit()
 			else:
-				_fail_p2p("The other player left before connecting.")
+				# v8: the match never started — the peer left (or
+				# migrated away) before both sides joined. Say so
+				# plainly, with the refund.
+				_fail_p2p("Opponent didn't join — stake refunded.")
 		"hello":
-			# v7 relay: the peer joined the match channel. Only
-			# meaningful in relay mode — on the mesh path hellos are
-			# never sent, so this is a no-op there.
+			# v7 relay: the peer joined the match channel. A hello is
+			# NOT a connect by itself any more (v8 gate): answer it
+			# with my join-confirm at once — the peer needs one to
+			# complete ITS gate — then let the shared gate decide.
+			# (The reply also heals a late join: a hello that arrives
+			# after my gate completed still gets a fresh join, so a
+			# peer that subscribed late converges within one retry.)
 			if _relay_mode:
 				_relay_helloed[peer_id] = true
-				_relay_maybe_connected()
+				_send({"type": "join"})
+				_p2p_check_both_joined()
 		"game":
 			# v7 relay: one gameplay message wrapped for Broadcast.
 			# Unwrap into the same handler the mesh RPC uses, with
@@ -1794,9 +1859,15 @@ func _p2p_maybe_connected() -> void:
 		if conn == null or int(conn.get_connection_state()) != 2: # 2 = CONNECTED
 			via_states = false
 	if via_mesh or via_states:
-		_p2p_all_connected = true
-		print("[Net] P2P connected — all %d peers" % expected.size())
-		matched.emit(p2p_matched_payload(_p2p_players, _p2p_my_seat, _p2p_match_id))
+		# v8 gate: the TRANSPORT is up, but the board opens only
+		# after the peer confirms it joined too. Send my
+		# join-confirm (once — the mesh RPC is reliable) and let
+		# the shared gate decide.
+		if _p2p_join_sent.is_empty():
+			_send({"type": "join"})
+			for pid in expected:
+				_p2p_join_sent[pid] = true
+		_p2p_check_both_joined()
 
 ## v7 relay: send one hello on the match Broadcast channel ("I am
 ## here"). Returns false when there is no channel yet — the _process
@@ -1807,23 +1878,44 @@ func _send_relay_hello() -> bool:
 		return false
 	return sb.send_broadcast(P2PSignalling.hello_message(_p2p_my_id))
 
-## v7 relay: all expected peers helloed? The mesh equivalent of
-## _p2p_maybe_connected — same epoch guard (a hello for a superseded
-## match must not open the board), same `matched` payload. Called
-## from the hello branch and from the _process hello poll, so a
-## hello that arrived before the last check still connects.
-func _relay_maybe_connected() -> void:
+## v8 both-joined gate: the board opens ONLY when every expected peer
+## has BOTH proven transport presence (relay hello / mesh CONNECTED)
+## AND confirmed it joined (game-level "join" — a peer sends it only
+## after hearing MY hello, so receiving it proves the peer heard me
+## too). One-sided `matched` is impossible: a peer that never hears
+## my hello never joins, and I never open the board without its join.
+## Called from the hello/join handlers and from the _process resend
+## poll, so a hello/join that arrived before the last check still
+## connects. Emits `matched` exactly once, with the both_joined proof
+## in the payload for MatchScreen.
+func _p2p_check_both_joined() -> void:
 	if _p2p_match_epoch >= 0 and _p2p_epoch != _p2p_match_epoch:
 		return
-	if _p2p_all_connected or _p2p_failed or not _relay_mode:
+	if _p2p_all_connected or _p2p_failed or _p2p_match_id == "":
 		return
 	var expected := _p2p_opponent_peer_ids()
+	if expected.is_empty():
+		return
 	for pid in expected:
-		if not bool(_relay_helloed.get(pid, false)):
+		if not _p2p_transport_ready_for(pid):
+			return
+		if not bool(_p2p_peer_joined.get(pid, false)):
 			return
 	_p2p_all_connected = true
-	print("[Net] P2P connected via relay — all %d peers" % expected.size())
+	print("[Net] P2P both joined — all %d peers" % expected.size())
 	matched.emit(p2p_matched_payload(_p2p_players, _p2p_my_seat, _p2p_match_id))
+
+## Transport presence for one peer: a relay hello, or a mesh peer
+## connected / connection CONNECTED. Presence alone never opens the
+## board — the join-confirm in _p2p_check_both_joined is the second
+## half of the gate.
+func _p2p_transport_ready_for(peer_id: int) -> bool:
+	if _relay_mode:
+		return bool(_relay_helloed.get(peer_id, false))
+	if bool(_p2p_connected_peers.get(peer_id, false)):
+		return true
+	var conn = _p2p_conns.get(peer_id)
+	return conn != null and int(conn.get_connection_state()) == 2
 
 ## Per-frame P2P connection watch: timeout + failure states. Polls
 ## get_connection_state() (there is no connection_state_changed
@@ -1850,7 +1942,9 @@ func _p2p_poll_connections(delta: float) -> void:
 		_p2p_retry_offers()
 	_p2p_maybe_connected()
 	if not _p2p_all_connected and _p2p_connect_elapsed >= P2P_CONNECT_TIMEOUT:
-		_fail_p2p("Could not connect to the other player in 20 seconds — try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
+		# v8: the peer never joined — say so plainly, with the refund.
+		# R4: carry the ICE summary (see _p2p_poll_connections).
+		_fail_p2p("Opponent didn't join in 20 seconds — stake refunded. (candidates: %s)" % p2p_ice_summary())
 
 ## Re-issue my offer to every peer that has not answered yet
 ## (2026-11-28 match-start fix — the root cause of the 18:36 retest
@@ -1940,6 +2034,14 @@ func _fail_p2p(message: String) -> void:
 	_p2p_searching = false
 	_p2p_invite_searching = false
 	_discovery_active = false
+	# v8 gate: a match that never opened the board never locked a
+	# stake — but refund defensively anyway (a stale pending stake
+	# from an earlier crashed match must not survive a failed
+	# pairing). Save is an autoload; resolve it through the tree so
+	# headless -s runs without autoloads never touch it.
+	var save_node := get_node_or_null("/root/Save")
+	if save_node != null and save_node.has_method("recover_pending_stake"):
+		save_node.recover_pending_stake()
 	# A failed search must not leave a stale queue row behind: the
 	# next search upserts it (on_conflict=id -> UPDATE) and a stale
 	# row is what 403'd the upsert before the policy fix. Best-effort
@@ -1999,6 +2101,10 @@ func _clear_p2p() -> void:
 	_relay_mode = false
 	_relay_helloed.clear()
 	_relay_hello_accum = 0.0
+	# v8 gate: the join-confirm state belongs to the torn-down match.
+	_p2p_peer_joined.clear()
+	_p2p_join_sent.clear()
+	_relay_join_accum = 0.0
 	# R3: do NOT reset _p2p_match_watchdog_elapsed here, and do NOT
 	# clear _p2p_migrating either. _clear_p2p runs on settle migration
 	# too, and the watchdog is a MATCH-level 20 s budget (see
@@ -2175,6 +2281,15 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 	match String(data.get("type", "")):
 		"matched":
 			matched.emit(data)
+		"join":
+			# v8 both-joined gate: the peer heard my hello and
+			# confirms it joined this match (mesh RPC or relay
+			# "game" wrap — both land here). The board opens only
+			# when every expected peer has joined (see
+			# _p2p_check_both_joined).
+			if sender_seat >= 0:
+				_p2p_peer_joined[sender_seat + 1] = true
+				_p2p_check_both_joined()
 		"lobby_ready":
 			lobby_ready_received.emit(data)
 		"lobby_leave":

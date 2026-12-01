@@ -275,6 +275,14 @@ func _test_relay_connect() -> void:
 	_check("relay r2: both sides joined the match channel", _stub_a.channels_joined.has(MATCH_ID) and _stub_b.channels_joined.has(MATCH_ID))
 	_pump()
 	await _frames(3)
+	# v8 both-joined gate: the hello round above makes each side
+	# answer with a join-confirm, and that join is a SECOND bus
+	# round — it is only sent while the first _pump() is already
+	# draining the other direction, so one pump can never deliver
+	# both joins (A's join lands in the stub after the A->B drain).
+	# The live Broadcast bus delivers continuously, so pump again.
+	_pump()
+	await _frames(3)
 	_check("relay r2: matched fires on A", _matched.has("NetA"), str(_matched.get("NetA", {})))
 	_check("relay r2: matched fires on B", _matched.has("NetB"), str(_matched.get("NetB", {})))
 	if _matched.has("NetA"):
@@ -340,6 +348,10 @@ func _test_hello_retry() -> void:
 	_check("relay r5: B got nothing before joining", not _matched.has("NetB") and _count_sent(_stub_a, "hello", USER_A) >= 1)
 	_net_b._begin_p2p_match(MATCH_ID, _players)
 	await get_tree().create_timer(3.0).timeout
+	_pump()
+	await _frames(3)
+	# v8 gate: same second bus round as r2 — the joins sent in
+	# answer to the hellos above need one more pump to land.
 	_pump()
 	await _frames(3)
 	_check("relay r5: A re-sent its hello (retry fired)", _count_sent(_stub_a, "hello", USER_A) >= 2, "hellos=%d" % _count_sent(_stub_a, "hello", USER_A))
