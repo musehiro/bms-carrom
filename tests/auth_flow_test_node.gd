@@ -3,7 +3,10 @@ extends Node
 ## Auth-flow + invite-box UI test (v9). Drives the REAL Main scene:
 ##   A1: with no account, Main opens the register/login screen FIRST
 ##       (registration is mandatory — no guest mode, no "Play as guest").
-##   A2: no button anywhere offers guest play.
+##       v8: the first-launch register prompt sits on top of it (Google
+##       / Gmail / Maybe later) — the auth screen underneath is unchanged.
+##   A2: no button anywhere offers guest play — the v8 prompt's
+##       "Maybe later" is a dismissal to local play, not a GUEST button.
 ##   A4: the Google button is Google-styled (white, "Continue with
 ##       Google") and tapping it with no backend shows an error — never
 ##       silently nothing.
@@ -36,6 +39,10 @@ func _ready() -> void:
 	Save.account_created_at = ""
 	Save.account_synced_at = 0
 	Save.player_name = "Player"
+	# v8: reset the first-launch prompt dismissal too — otherwise a
+	# previous run's Maybe later would hide the prompt and this test
+	# would not exercise the first-launch state it asserts.
+	Save.register_prompt_dismissed = false
 	Save.save()
 	# A leftover pending browser return (e.g. the --shot=googlepending
 	# run quits without cancelling it) would make _ready() show the

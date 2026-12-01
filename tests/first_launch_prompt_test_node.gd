@@ -173,11 +173,12 @@ func _run() -> void:
 	Save.register_prompt_dismissed = false
 	Save.save()
 	await _relaunch_main()
-	# The loading path restores the (empty) session, then shows home.
-	var waited := 0
-	while _main._home == null and waited < 120:
+	# The loading path restores the (empty) session, then shows home —
+	# the bar alone needs ~1.5 s of real time, so wait on the clock,
+	# not on a frame count (headless frames run faster than real time).
+	var home_deadline := Time.get_unix_time_from_system() + 15.0
+	while _main._home == null and Time.get_unix_time_from_system() < home_deadline:
 		await _frames(5)
-		waited += 5
 	_check("prompt: no prompt when an account exists", _prompt() == null)
 	_check("prompt: home shown for an existing account", _main._home != null)
 	# --- F2: prompt Google -> native chooser, exact shipped client id, no browser ---
@@ -203,12 +204,15 @@ func _run() -> void:
 	_check("prompt: Google button found in the window", pgoogle != null)
 	if pgoogle != null:
 		pgoogle.pressed.emit()
+		# The native-pending state is transient when the exchange fails
+		# fast (dummy backend) — read it in the SAME frame as the tap,
+		# before the await below lets the flow finish and clear it.
+		_check("prompt: auth screen shows the NATIVE pending state", _main._auth != null and _main._auth._google_native_pending)
+		_check("prompt: paste-code row stays hidden (no browser trip)", _main._auth != null and not _main._auth._paste_row.is_visible_in_tree())
 	await _frames(5)
 	_check("prompt: Google tap hides the window", _prompt() == null)
 	_check("prompt: native chooser called once", mock.calls == 1, str(mock.calls))
 	_check("prompt: chooser got the exact shipped client id", mock.last_client_id == shipped_id, mock.last_client_id)
-	_check("prompt: auth screen shows the NATIVE pending state", _main._auth != null and _main._auth._google_native_pending)
-	_check("prompt: paste-code row stays hidden (no browser trip)", _main._auth != null and not _main._auth._paste_row.is_visible_in_tree())
 	# The exchange against the dummy URL fails — wait for the finish
 	# signal so the pending state is fully resolved, not left hanging.
 	var deadline := Time.get_unix_time_from_system() + 15.0
