@@ -9,6 +9,11 @@ extends SceneTree
 ## standalone to prove the patch:
 ##   godot --headless --path . -s tests/scale_v7_patch_gated_test.gd
 ## Exit 0 = patch applied and working, 1 = guard missing / broken.
+## NOTE: the existing matchfix/invitefix fixtures in test_runner.gd
+## are ALREADY relative to now (v7 commit 2) — they pass with and
+## without the patch, so the merge worker only needs Patch A itself
+## plus wiring this file's checks into the runner (or running it
+## standalone as the gate).
 ##
 ## WHY: a 'waiting'/'playing' matches row older than 10 minutes is
 ## stale — the opponent crashed before connecting, or cleanup has not
