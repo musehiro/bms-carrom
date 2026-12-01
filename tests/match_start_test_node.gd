@@ -238,6 +238,15 @@ func _ice_counts(net: Node, peer_id: int) -> Dictionary:
 		return ((types as Dictionary).get(peer_id, {}) as Dictionary).duplicate()
 	return {"host": 0, "srflx": 0, "relay": 0, "other": 0}
 
+## V7 scale (2026-12-01, merge): the live-row fixture uses a timestamp
+## relative to NOW — pick_match_row drops rows older than 10 min
+## (Patch A), so the old hardcoded 2026-11-28 date read as stale and
+## the t1 loser-tick checks failed. Same pattern as the scale worker's
+## test_runner fixtures (commit 405a9e9). The row is the exact 18:36
+## live shape; only its age is "just now", as the test intends.
+static func _match_iso_now(offset_seconds: int) -> String:
+	return Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system()) + offset_seconds, true).replace(" ", "T") + "+00:00"
+
 func _live_row_dict() -> Dictionary:	# The exact 18:36 live row shape: group_id NULL, status waiting,
 	# player_ids + players with stakes 100 each, seats 0/1. No "stake"
 	# key — the matches.stake column is 0 and nothing reads it.
@@ -245,7 +254,7 @@ func _live_row_dict() -> Dictionary:	# The exact 18:36 live row shape: group_id 
 		"mode": "2p", "table": 0, "player_ids": ["id-me", "id-opp"],
 		"players": [{"id": "id-me", "name": "Bm", "level": 2, "stake": 100, "seat": 0},
 			{"id": "id-opp", "name": "vishan", "level": 1, "stake": 100, "seat": 1}],
-		"status": "waiting", "created_at": "2026-11-28T13:06:28+00:00"}
+		"status": "waiting", "created_at": _match_iso_now(-120)}
 
 func _run() -> void:
 	_live_row = _live_row_dict()

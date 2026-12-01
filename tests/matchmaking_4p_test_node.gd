@@ -79,6 +79,13 @@ func _run() -> void:
 	_check("4p HUD: row 2 shows Dave Lv 7", String(row2_lv.text) == "Lv 7", row2_lv.text)
 	# --- §4 live match points: the PointsLine is visible in an online
 	# match and starts at 0 (10 pts per own coin, +25 covered queen).
+	# Gold-check P1 (2026-12-01, merge): at match start the mode hint
+	# shows for 5 s INSTEAD of the points line (hard swap); the line
+	# appears once the hint expires. Pin both halves of the swap.
+	_check("4p points: mode hint shows at match start", m._mode_hint_label != null and m._mode_hint_label.visible)
+	_check("4p points: live line hidden while hint shows", m._points_label != null and not m._points_label.visible)
+	m._hint_timer = 0.0
+	m._update_hud()
 	_check("4p points: live line visible in online mode", m._points_label != null and m._points_label.visible)
 	_check("4p points: live line starts at Points: 0", m._points_label != null and String(m._points_label.text) == "Points: 0", "" if m._points_label == null else m._points_label.text)
 	m.queue_free()
@@ -92,6 +99,12 @@ func _run() -> void:
 	var opp_lv: Label = m2._opp_panel.get_node("OppBox/OppTop/OppLevel")
 	_check("2p HUD: opponent name shown", String(opp_name.text) == "Zara", opp_name.text)
 	_check("2p HUD: opponent level shown", String(opp_lv.text) == "Lv 9", opp_lv.text)
+	# Gold-check P1 (2026-12-01, merge): mode hint first 5 s, points
+	# line after — same swap as the 4p checks above.
+	_check("2p points: mode hint shows at match start", m2._mode_hint_label != null and m2._mode_hint_label.visible)
+	_check("2p points: live line hidden while hint shows", m2._points_label != null and not m2._points_label.visible)
+	m2._hint_timer = 0.0
+	m2._update_hud()
 	_check("2p points: live line visible in online mode", m2._points_label != null and m2._points_label.visible)
 	_check("2p points: live line starts at Points: 0", m2._points_label != null and String(m2._points_label.text) == "Points: 0", "" if m2._points_label == null else m2._points_label.text)
 	m2.queue_free()
