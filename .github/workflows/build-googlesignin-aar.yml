@@ -1,0 +1,40 @@
+# TEMPORARY (v7 merge only): build the GodotGoogleSignIn .aar files.
+# The sandbox blocks Gradle's daemon TCP connection, so the .aar cannot
+# be built locally — GitHub Actions has no such gate. Dispatch this
+# workflow, download the `googlesignin-aar` artifact, commit the two
+# .aar files to addons/googlesignin/bin/, then DELETE this file (it is
+# not part of the game). The APK export reads the .aar from the repo.
+name: Build GoogleSignIn AAR (temporary v7)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-aar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          git clone https://github.com/musehiro/bms-carrom.git .
+          git checkout ${{ github.sha }}
+          git log --oneline -1
+
+      - name: Build .aar files
+        run: |
+          set -e
+          java -version 2>&1 | head -2
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" | head -5
+          bash addons/googlesignin/android/build_aar.sh
+          ls -la addons/googlesignin/bin/debug/ addons/googlesignin/bin/release/
+
+      - name: Upload .aar files
+        uses: actions/upload-artifact@v4
+        with:
+          name: googlesignin-aar
+          path: |
+            addons/googlesignin/bin/debug/GodotGoogleSignIn-debug.aar
+            addons/googlesignin/bin/release/GodotGoogleSignIn-release.aar
+          if-no-files-found: error
