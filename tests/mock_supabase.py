@@ -537,6 +537,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/auth/v1/token":
             qs = parse_qs(parsed.query)
             grant = qs.get("grant_type", [""])[0]
+            if grant == "id_token":
+                # v7 native Google sign-in: the ID token is
+                # "IDTOKEN-<email>" (test stand-in for a real Google
+                # ID token minted by the Credential Manager chooser
+                # for the project's Web OAuth client). Anything else
+                # is rejected like GoTrue rejects a token whose
+                # audience is not the project's Web client.
+                if body.get("provider", "") != "google" or not str(body.get("id_token", "")).startswith("IDTOKEN-"):
+                    self._json(400, {"error_description": "Invalid ID token."})
+                    return
+                email = str(body.get("id_token", ""))[len("IDTOKEN-"):]
+                uid = STATE.email_to_id.get(email)
+                if uid is None:
+                    uid = STATE.new_user(email)
+                self._json(200, STATE.session(uid))
+                return
             if grant == "refresh_token":
                 # v11 session restore: "ref-<uid>" (or the rotated
                 # "ref-refreshed-<uid>") -> a ROTATED session for the

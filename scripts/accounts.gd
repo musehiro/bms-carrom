@@ -23,13 +23,20 @@ extends Node
 ##     Gmail -> verify -> fetch the cloud profile -> apply it
 ##     (resolve_profile: last write wins). No cloud profile yet means
 ##     the player must register first.
-##   Google one-tap: PKCE (v11) — on Android the browser returns via
-##     the custom-scheme deep link com.musehiro.carrom://auth-callback
-##     (intent filter in android/build/AndroidManifest.xml +
-##     GodotApp.onNewIntent writes the URI to user://auth_callback.txt,
-##     which Accounts polls while a return is pending); on
-##     desktop/editor it returns via the 127.0.0.1 loopback listener.
-##     The Supabase dashboard must allow-list BOTH redirect URLs (see
+##   Google one-tap: NATIVE first (v7) — the Android Credential
+##     Manager account chooser opens IN the app (tap the Gmail icon,
+##     pick an account in the small window, done; no browser) and its
+##     ID token is exchanged with Supabase (signInWithIdToken). Needs
+##     the GodotGoogleSignIn plugin + the Web OAuth client id
+##     (backend_config.json google_client_id); while either is missing
+##     the button falls back to the BROWSER path below (PKCE, v11) —
+##     on Android the browser returns via the custom-scheme deep link
+##     com.musehiro.carrom://auth-callback (intent filter in
+##     android/build/AndroidManifest.xml + GodotApp.onNewIntent
+##     writes the URI to user://auth_callback.txt, which Accounts
+##     polls while a return is pending); on desktop/editor it returns
+##     via the 127.0.0.1 loopback listener. The Supabase dashboard
+##     must allow-list BOTH redirect URLs (see
 ##     docs/supabase-setup.md). Needs the Google provider enabled in
 ##     Supabase (a Google Cloud OAuth client — no card); until then
 ##     the button explains that Gmail + code is the way in. If the
@@ -77,9 +84,19 @@ var _loopback_done := false
 var _loopback_error := ""
 var _google_pending := false # a browser return is in flight (Google or OTP link)
 var _google_deadline := 0.0 # unix time the pending return times out
-var _return_kind := "" # "google" | "otp_link" — which return is pending
+var _return_kind := "" # "google" | "google_native" | "otp_link" — which return is pending
 var _google_started_at := 0.0 # unix time the pending return started; 0 = resumed after a cold start (elapsed unknown)
 var _file_poll_accum := 0.0 # throttle for the deep-link file poll
+## v7 native Google sign-in: the Credential Manager chooser
+## (scripts/google_signin.gd). Owned here so the auth screen talks to
+## one object for both Google paths; created in _ready.
+var _google_signin: GoogleSignIn = null
+## v7: generation of the in-flight native sign-in. Bumped every time
+## a pending return ends (cancel, timeout, finish) — a native runner
+## that returns after its generation changed was cancelled or timed
+## out meanwhile, so it must stay silent instead of emitting a second
+## google_finished or completing a sign-in nobody is waiting for.
+var _native_run_id := 0
 ## Session persistence (v11): true when a saved session existed but its
 ## refresh failed — the player must sign in again. The lobby reads this
 ## (session_needs_sign_in) and says so instead of a silent empty list.
@@ -87,6 +104,10 @@ var _file_poll_accum := 0.0 # throttle for the deep-link file poll
 var session_refresh_failed := false
 
 func _ready() -> void:
+	# v7 native Google sign-in: the wrapper around the
+	# GodotGoogleSignIn plugin (no-op where the plugin is absent).
+	_google_signin = GoogleSignIn.new()
+	add_child(_google_signin)
 	# Scale hardening (2026-11-28): every successful refresh — the
 	# startup restore, the proactive mid-session check below, or the
 	# 401-retry inside Supabase._http — rotates BOTH tokens, so the
@@ -202,9 +223,14 @@ func _emit_return_finished(ok: bool, message: String, kind: String) -> void:
 ## back with (com.musehiro.carrom://auth-callback?code=...) to
 ## user://auth_callback.txt. Poll for it while a return is pending and
 ## consume it exactly once. Also accepts an implicit-flow URI
-## (...#access_token=...&refresh_token=...) via tokens.
+## (...#access_token=...&refresh_token=...) via tokens. Never runs for
+## a native return (kind "google_native") — the chooser answers on a
+## signal, and a stale callback file from an abandoned browser trip
+## must never complete a native sign-in.
 func _check_pending_callback_file() -> void:
 	if not _google_pending:
+		return
+	if _return_kind == "google_native":
 		return
 	if not FileAccess.file_exists(Supabase.AUTH_CALLBACK_FILE):
 		return
@@ -223,6 +249,7 @@ func _end_google_pending() -> void:
 	_return_kind = ""
 	_loopback_verifier = ""
 	_loopback_error = ""
+	_native_run_id += 1 # v7: invalidate any native runner still awaiting the chooser
 	_stop_loopback()
 	Save.google_pkce_verifier = ""
 	Save.google_pkce_deadline = 0
@@ -232,7 +259,7 @@ func _end_google_pending() -> void:
 	Save.save()
 
 func is_google_pending() -> bool:
-	return _google_pending and _return_kind == "google"
+	return _google_pending and (_return_kind == "google" or _return_kind == "google_native")
 
 func is_return_pending() -> bool:
 	return _google_pending
@@ -728,6 +755,111 @@ static func _local_has_progress() -> bool:
 		or (Save.owned_strikers as Array).size() > 1
 
 # --------------------------------------------------------- Google one-tap
+# v7: TWO paths, one button. The NATIVE path is first: the Android
+# Credential Manager account chooser opens IN the app (the other
+# apps' pattern — tap the Gmail icon, pick an account in the small
+# window, done; no browser). It needs the GodotGoogleSignIn plugin
+# (addons/googlesignin/) AND the Web OAuth client id
+# (backend_config.json google_client_id — the same Web client already
+# configured in Supabase Auth -> Providers -> Google). While either
+# is missing, the native path refuses fast and the BROWSER path below
+# (PKCE + deep link) runs instead — the button never dies, it just
+# signs in the old way. Desktop/editor have no plugin, so the browser
+# path is the only one there. The token exchange (id_token grant)
+# reuses the same profile claim/restore tail as the browser path
+# (_complete_sign_in), so an existing account restores exactly the
+# same way on either path — and neither path ever signs out.
+
+## True when the native in-app chooser can run: backend configured,
+## Google provider on, a Web client id present, and the plugin
+## available (Android + singleton, or a test plugin injected).
+func native_google_available() -> bool:
+	if not Supabase.configured or not Supabase.google_enabled:
+		return false
+	if Supabase.google_client_id == "":
+		return false
+	return _google_signin != null and _google_signin.is_available()
+
+## Test seam: inject a mock native plugin (same signIn + signals as
+## the real GodotGoogleSignIn plugin) so the native path runs
+## headless. Forwards to the wrapper; pass null to clear it.
+func set_google_signin_test_plugin(plugin: Object) -> void:
+	if _google_signin != null:
+		_google_signin.set_test_plugin(plugin)
+
+## Start the NATIVE Google sign-in (in-app account chooser). Returns
+## false immediately when the native path cannot run — the caller
+## falls back to begin_google_sign_in() (browser). Returns true once
+## the chooser is showing; google_finished fires when it resolves
+## (success, cancel, failure, timeout). Never fails silently.
+func begin_native_google_sign_in() -> bool:
+	if not native_google_available():
+		return false
+	if _google_pending:
+		if _return_kind == "google_native":
+			return true # a native chooser is already showing — don't restart it
+		# An OTP-link return is pending and the player switched to
+		# Google. One pending return at a time: cancel the OTP one
+		# first (same rule as the browser path below).
+		_end_google_pending()
+	# Native pending is in-memory only: the chooser is gone after a
+	# cold start, so there is nothing to resume — no Save slot, no
+	# loopback listener, no PKCE verifier. A stale callback file from
+	# an abandoned browser trip is dropped so the file poll can only
+	# ever pick up a code for a real browser return.
+	_loopback_verifier = ""
+	_loopback_done = false
+	_loopback_error = ""
+	_return_kind = "google_native"
+	_google_pending = true
+	_google_deadline = Time.get_unix_time_from_system() + 300.0
+	_google_started_at = Time.get_unix_time_from_system()
+	if FileAccess.file_exists(Supabase.AUTH_CALLBACK_FILE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Supabase.AUTH_CALLBACK_FILE))
+	_run_native_google_sign_in()
+	return true
+
+## The native runner (fire-and-forget from begin_native_google_sign_in):
+## show the chooser, exchange its ID token with Supabase, then claim
+## or restore the cloud profile exactly like the browser path. The
+## generation check after the chooser await is the cancel/timeout
+## guard — _end_google_pending() (cancel button, 300 s deadline)
+## bumps it, so a runner that returns late stays silent instead of
+## emitting a second google_finished. Never calls sign_out().
+func _run_native_google_sign_in() -> void:
+	var run_id := _native_run_id
+	# F6: capture the local profile row BEFORE anything saves (the
+	# chooser itself saves nothing, but the rule is the rule).
+	var local_row := local_profile_row()
+	var res := await _google_signin.sign_in(Supabase.google_client_id)
+	if run_id != _native_run_id:
+		return # cancelled or timed out while the chooser was open
+	var kind := _return_kind
+	_end_google_pending()
+	if not bool(res.get("ok", false)):
+		_emit_return_finished(false, String(res.get("error", "Google sign-in failed.")), kind)
+		return
+	var ex := await Supabase.sign_in_with_id_token(String(res.get("id_token", "")))
+	if not bool(ex.get("ok", false)):
+		_emit_return_finished(false, String(ex.get("error", "Google sign-in failed.")), kind)
+		return
+	# The exchange won — persist the session now, so a restart restores
+	# the sign-in instead of losing it (v11 session persistence).
+	_persist_session()
+	var user: Dictionary = (ex.get("data", {}) as Dictionary).get("user", {})
+	var gmail := String(user.get("email", "")).strip_edges().to_lower()
+	if gmail == "":
+		# The chooser knows the account even when the session's user
+		# record carries no email — fall back to its report.
+		gmail = String(res.get("email", "")).strip_edges().to_lower()
+	if gmail == "":
+		_emit_return_finished(false, "Sign-in did not return an email address.", kind)
+		return
+	var meta: Dictionary = user.get("user_metadata", {})
+	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
+	if gname == "":
+		gname = String(res.get("display_name", "")).strip_edges()
+	await _complete_sign_in(gmail, gname, "google", local_row)
 
 ## Start Google sign-in (PKCE). Opens the Supabase authorize page in the
 ## browser; the reply comes back via the platform return path (v11):

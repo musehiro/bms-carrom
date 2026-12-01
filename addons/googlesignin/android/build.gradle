@@ -1,0 +1,45 @@
+// GodotGoogleSignIn — Android library module (Godot 4.3 plugin v2).
+// Builds addons/googlesignin/bin/{debug,release}/GodotGoogleSignIn-{debug,release}.aar
+// via addons/googlesignin/android/build_aar.sh (or ./gradlew in this dir).
+// The Godot Android library (org.godotengine:godot) comes from
+// Maven Central — same dependency the official plugin template uses.
+
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'org.musehiro.carrom.googlesignin'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 21
+        // The .aar is built twice (debug + release) — the consumer
+        // (Godot export) picks the matching one; no BuildConfig fields.
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Godot Android library (GodotPlugin base class) — Maven Central.
+    implementation 'org.godotengine:godot:4.3.0.stable' // NOTE: Maven Central lists 4.3.0.stable (4.3.stable does not exist there)
+    // Credential Manager (the in-app Google account chooser) +
+    // the Google ID token credential type it returns.
+    implementation 'androidx.credentials:credentials:1.3.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}

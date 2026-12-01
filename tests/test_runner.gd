@@ -67,6 +67,7 @@ func _initialize() -> void:
 	_test_queue_insert_fix()
 	_test_auth_fix_loading()
 	_test_google_signin_deep_link()
+	_test_google_signin_native()
 	_test_coin_colours_literal()
 	_test_ad_ladder_multi_ad()
 	_test_perf_fixes()
@@ -1500,6 +1501,14 @@ func _test_google_signin_deep_link() -> void:
 	_check("googlesignin: transparent splash drawable exists", FileAccess.file_exists("res://android/build/res/drawable/splash_icon_transparent.xml"))
 	var drawable := _read_text_file("res://android/build/res/drawable/splash_icon_transparent.xml")
 	_check("googlesignin: transparent splash drawable is transparent", drawable.contains("transparent"))
+
+# ------------------------------------------------- v7 native Google sign-in
+## The in-app Credential Manager chooser (no browser): the standalone
+## suite drives the wrapper against a mock plugin + pins the plugin
+## packaging in place. The real end-to-end (token -> session ->
+## profile claim) lives in the mock scene test.
+func _test_google_signin_native() -> void:
+	_run_suite("google signin native", "tests/google_signin_native_test.gd")
 
 func _write_text_file(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
