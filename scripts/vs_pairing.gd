@@ -9,12 +9,16 @@ extends Control
 ## theirs is copied: no green felt, no SYDNEY banner, no faces):
 ##   SEARCHING — own card left, gold VS centre, opponent slot right
 ##     cycling our own grey placeholder silhouette ~1.2 s (slot-machine
-##     style). Only control: a small back-arrow (cancels the search).
-##     No timer, no seconds counter, no stake shown yet, no bot offer.
+##     style). Only control: a big labelled BACK button, bottom-left
+##     (cancels the search). No timer, no seconds counter, no stake
+##     shown yet, no bot offer.
 ##   FOUND — on Net.match_found: the right slot snaps to the real
 ##     opponent (name + level); both cards hold still ~0.3 s. No
-##     "found!" text, no accept button. The back arrow hides: once the
-##     opponent is set, the flow commits (no decline).
+##     "found!" text, no accept button. The BACK button STAYS visible
+##     through FOUND and the coin-drop (BURST/RAIN/PILE) until the
+##     board opens: cancelling after the match is found must still
+##     escape cleanly (2026-12-01: the button used to hide here and
+##     the player had to force-kill the app + log in again).
 ##   BURST (~1.4 s) — ~20 gold coins (our own code-drawn coin art)
 ##     erupt from BOTH avatar frames, outward/upward, spinning, plus
 ##     gold sparkles; the pooled-total label fades in at bottom centre.
@@ -292,22 +296,18 @@ func _build() -> void:
 	_pot_label.offset_top = -150
 	_pot_label.offset_bottom = -96
 	add_child(_pot_label)
-	# Back arrow — the ONLY control during search, bottom-left.
-	_back_button = Button.new()
+	# BACK button — the ONLY control on this screen, in BOTH states
+	# (searching AND match-found, through the coin-drop, until the
+	# board opens). A big labelled gold pill, bottom-left: the old
+	# 72 px "←" arrow was easy to miss, and it hid once the match
+	# was found, leaving no escape at all. Position: bottom-left,
+	# below the pot label (pot sits at vp.y-150..vp.y-96, this at
+	# vp.y-96..vp.y-24) and clear of the VS row (ends ~vp.y*0.38+340)
+	# and the coin pile (vp.y*0.74); the home ad banner is hidden
+	# while this screen is up (Main._clear), so nothing sits under it.
+	_back_button = UiKit.gold_button("← BACK", 28)
 	_back_button.name = "BackButton"
-	_back_button.text = "←"
-	_back_button.add_theme_font_size_override("font_size", 38)
-	_back_button.add_theme_color_override("font_color", Color(0.10, 0.08, 0.05))
-	var bs := StyleBoxFlat.new()
-	bs.bg_color = UiKit.GOLD
-	bs.set_corner_radius_all(14)
-	bs.border_color = UiKit.GOLD_LIGHT
-	bs.set_border_width_all(2)
-	_back_button.add_theme_stylebox_override("normal", bs)
-	_back_button.add_theme_stylebox_override("hover", bs)
-	_back_button.add_theme_stylebox_override("pressed", bs)
-	_back_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	_back_button.custom_minimum_size = Vector2(72, 72)
+	_back_button.custom_minimum_size = Vector2(220, 72)
 	_back_button.position = Vector2(24, 0) # y set in _layout()
 	_back_button.pressed.connect(func() -> void: back_pressed.emit())
 	add_child(_back_button)
@@ -351,6 +351,14 @@ func _layout() -> void:
 	_row.size = Vector2(row_w, 340.0)
 	if _back_button != null:
 		_back_button.position = Vector2(24, vp.y - 96)
+		# Explicit size: the old arrow never set one, so its rect
+		# came out as whatever the Button minimum worked out to
+		# ((72,118) headless — 22 px past the bottom edge on a 1280
+		# screen) instead of the intended 72x72. Pin the rect here so
+		# the button is exactly where the test asserts it.
+		# The max() keeps the ThreeDButton minimum (font 28 -> 84 px
+		# tall) instead of squeezing the label into 72 px.
+		_back_button.size = Vector2(220, 72).max(_back_button.get_combined_minimum_size())
 	if _coin_layer != null:
 		_coin_layer.pile_point = Vector2(vp.x * 0.5, vp.y * 0.74)
 
@@ -401,7 +409,10 @@ func _refresh_cards() -> void:
 		av2.set_placeholder(placeholder_index, int(card["seat"]))
 		nm2.text = "Searching"
 	if _back_button != null:
-		_back_button.visible = state == State.SEARCHING
+		# The BACK button never hides while this screen is up — the
+		# player can cancel in SEARCHING and after the match is
+		# found alike (see the header: hiding it stranded the player).
+		_back_button.visible = true
 
 ## Opponent found — snap the right slot(s) to the real player(s).
 ## `payload` is the Net.match_found payload: 2p {opponent, opp_level,
@@ -442,7 +453,9 @@ func show_found(payload: Dictionary) -> void:
 	state = State.FOUND
 	state_t = 0.0
 	if _back_button != null:
-		_back_button.visible = false
+		# Stays visible: cancelling after the match is found is
+		# exactly the escape the 2026-12-01 report was missing.
+		_back_button.visible = true
 	queue_redraw()
 
 ## My own stake when the payload carries no players array (legacy
