@@ -48,6 +48,14 @@ var online_draws: int = 0 # v11: online draws (each pays +1 match point)
 # F9 (match.gd): a win pot held on the win screen, persisted so killing
 # the app there does not lose it; cleared once credited/collected.
 var pending_pot: int = 0
+# V6 pairing (2026-12-01): a stake locked for a match that never
+# finished, persisted so killing the app mid-match does not lose it;
+# cleared once the result settles it, recovered at the next launch.
+# (The Dec 1 coin loss: 8x100 locked on Sulaga, no match ever finished
+# — and the same unexplained 100/player loss from the Nov 28 stake
+# tests.) Only ever one stake: a new match cannot start until the old
+# screen is gone, and _show_result clears it.
+var pending_stake: int = 0
 var owned_boards: Array = ["classic"]
 var owned_strikers: Array = ["classic"]
 var equipped_board: String = "classic"
@@ -114,6 +122,10 @@ var _cfg := ConfigFile.new()
 
 func _ready() -> void:
 	load_save()
+	# V6 pairing: a stake left over from a match that never finished
+	# (app killed mid-match) is refunded now — a launch never resumes
+	# a match, so any pending stake is by definition unsettled.
+	recover_pending_stake()
 
 ## Ads-policy migration (v9) — pure, unit-tested. A save written by an
 ## older policy version resets the interstitial counter, so a player who
@@ -143,6 +155,7 @@ func load_save() -> void:
 	online_draws = int(_cfg.get_value("player", "online_draws", 0))
 	total_coins_pocketed = int(_cfg.get_value("player", "total_coins_pocketed", 0))
 	pending_pot = int(_cfg.get_value("player", "pending_pot", 0))
+	pending_stake = int(_cfg.get_value("player", "pending_stake", 0))
 	owned_boards = _cfg.get_value("shop", "owned_boards", ["classic"])
 	owned_strikers = _cfg.get_value("shop", "owned_strikers", ["classic"])
 	equipped_board = String(_cfg.get_value("shop", "equipped_board", "classic"))
@@ -195,6 +208,7 @@ func save() -> void:
 	_cfg.set_value("player", "online_draws", online_draws)
 	_cfg.set_value("player", "total_coins_pocketed", total_coins_pocketed)
 	_cfg.set_value("player", "pending_pot", pending_pot)
+	_cfg.set_value("player", "pending_stake", pending_stake)
 	_cfg.set_value("shop", "owned_boards", owned_boards)
 	_cfg.set_value("shop", "owned_strikers", owned_strikers)
 	_cfg.set_value("shop", "equipped_board", equipped_board)
@@ -267,6 +281,24 @@ func spend_coins(n: int) -> bool:
 	coins -= n
 	save()
 	return true
+
+## Refund a stake locked for a match that never finished (V6 pairing,
+## 2026-12-01): the app was killed / force-closed after _lock_entry_stake
+## deducted it, so no result ever settled it. Returns the refunded
+## amount (0 when nothing was held). Called once at launch from _ready
+## — a launch never resumes a match, so any pending stake is by
+## definition unsettled. Mirrors the F9 pending_pot recovery (win pots),
+## which lives in MatchScreen._ready because a pot is only set AFTER a
+## result; a stake is set BEFORE one, so its recovery cannot live there
+## (setup runs before _ready and would refund the fresh stake at once).
+func recover_pending_stake() -> int:
+	if pending_stake <= 0:
+		return 0
+	var amount := pending_stake
+	pending_stake = 0
+	add_coins(amount)
+	print("[Save] Recovered ◉ %d stake from an unfinished match." % amount)
+	return amount
 
 ## Returns the new level when the player levels up (0 otherwise).
 ## v5: level-ups pay NO coins — rank only. (Paying coins here would let a

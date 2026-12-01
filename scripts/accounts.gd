@@ -991,6 +991,7 @@ func sign_out() -> void:
 	Save.aim_assist_ads_progress = 0
 	Save.interstitial_counter = 0
 	Save.pending_pot = 0 # F9: a win pot held on the win screen belongs to this player
+	Save.pending_stake = 0 # V6 pairing: same rule for an unsettled stake
 	# v11 session persistence: sign-out clears the saved session too,
 	# or the next launch would silently restore the old account.
 	Save.session_access_token = ""

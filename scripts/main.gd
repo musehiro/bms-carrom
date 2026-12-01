@@ -1238,7 +1238,15 @@ func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, wide
 			_home.add_child(_searching)
 		else:
 			add_child(_searching)
-	if Net.transport == NetClient.TRANSPORT_P2P and NetClient.webrtc_available():
+	# V6 pairing: a RANDOM search (host_ip == "") takes the P2P branch
+	# even when WebRTC is unavailable — Net.start_p2p_search owns the
+	# fail-fast and emits queue_failed ("plugin did not load"), which
+	# closes the VS screen with the real reason. The old gate fell
+	# through to the dead legacy ENet server instead, whose failure
+	# toast blamed the connection. A LAN join (host_ip != "") keeps
+	# the old behaviour: it still needs WebRTC here, else it falls
+	# to the connect_to_server(host_ip) branch below.
+	if Net.transport == NetClient.TRANSPORT_P2P and (host_ip == "" or NetClient.webrtc_available()):
 		# v11 P2P: no server — queue in Supabase, pair via find_match,
 		# connect phone-to-phone. Net emits `matched` when the mesh is
 		# up, and the lobby flow below runs unchanged.
