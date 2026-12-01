@@ -35,7 +35,7 @@ import java.util.concurrent.Executors;
  *
  * That chooser is Android's Credential Manager bottom sheet
  * (GetGoogleIdOption). This plugin shows it, mints a Google ID token
- * for the Web OAuth client id (the server client id — NOT an Android
+ * for the Web OAuth client id (the server client id -- NOT an Android
  * client id) and hands it back to GDScript on its signals; the game
  * then exchanges the token with Supabase (signInWithIdToken, see
  * scripts/google_signin.gd + scripts/accounts.gd).
@@ -48,7 +48,7 @@ import java.util.concurrent.Executors;
  *   plugin.signIn(serverClientId)
  *
  * The server client id comes from backend_config.json google_client_id
- * at runtime — the SAME Web OAuth client already configured in
+ * at runtime -- the SAME Web OAuth client already configured in
  * Supabase Auth -> Providers -> Google. A token minted for any other
  * client id fails the Supabase exchange, so the id must match the
  * dashboard exactly (see addons/googlesignin/README.md).
@@ -96,7 +96,7 @@ public class GodotGoogleSignIn extends GodotPlugin {
             return;
         }
         // The Credential Manager launches the chooser UI from the
-        // activity, so the request must start on the UI thread —
+        // activity, so the request must start on the UI thread --
         // Godot calls plugin methods on its own thread.
         activity.runOnUiThread(new Runnable() {
             @Override
@@ -114,7 +114,7 @@ public class GodotGoogleSignIn extends GodotPlugin {
         signInInFlight = true;
         GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
                 // Show ALL device accounts (plus "Add account"), not
-                // only accounts this app has used before — the player
+                // only accounts this app has used before -- the player
                 // picks any of their Gmails, exactly like the other
                 // apps. Auto-select is off so the chooser always
                 // shows (the player must pick an account).
@@ -127,7 +127,11 @@ public class GodotGoogleSignIn extends GodotPlugin {
                 .build();
         CredentialManager credentialManager = CredentialManager.create(activity);
         CancellationSignal cancellationSignal = new CancellationSignal();
-        credentialManager.getCredential(activity, request, cancellationSignal, callbackExecutor,
+        // NOTE: the Java callback API is getCredentialAsync (credentials
+        // 1.3.0) -- getCredential is the Kotlin suspend function only.
+        // The Activity is passed as the Context; Credential Manager
+        // launches the chooser UI from it.
+        credentialManager.getCredentialAsync(activity, request, cancellationSignal, callbackExecutor,
                 new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                     @Override
                     public void onResult(GetCredentialResponse response) {
@@ -141,7 +145,7 @@ public class GodotGoogleSignIn extends GodotPlugin {
                         if (e instanceof GetCredentialCancellationException) {
                             emitSignal("signInCancelled");
                         } else if (e instanceof NoCredentialException) {
-                            emitSignal("signInFailed", "No Google account on this device — add a Google account in Settings, then try again.");
+                            emitSignal("signInFailed", "No Google account on this device. Add a Google account in Settings, then try again.");
                         } else {
                             String msg = e.getMessage();
                             emitSignal("signInFailed", msg != null && !msg.isEmpty() ? msg : "Google sign-in failed.");

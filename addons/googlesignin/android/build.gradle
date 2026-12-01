@@ -36,7 +36,7 @@ android {
 
 dependencies {
     // Godot Android library (GodotPlugin base class) — Maven Central.
-    implementation 'org.godotengine:godot:4.3.stable'
+    implementation 'org.godotengine:godot:4.3.0.stable' // NOTE: Maven Central lists 4.3.0.stable (4.3.stable does not exist there)
     // Credential Manager (the in-app Google account chooser) +
     // the Google ID token credential type it returns.
     implementation 'androidx.credentials:credentials:1.3.0'
