@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarrom relaymotion"]
+
+[ext_resource type="Script" path="res://tests/relay_motion_test_node.gd" id="1"]
+
+[node name="RelayMotionTest" type="Node"]
+script = ExtResource("1")

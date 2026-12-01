@@ -407,8 +407,15 @@ func _test_board_opens() -> void:
 	_check("relay r7: board has 20 pieces (19 coins + striker)", ms.pieces.size() == 20, str(ms.pieces.size()))
 	_check("relay r7: board starts in place phase", ms.phase == "place", ms.phase)
 	# A remote shot from the breaker replays on this board.
+	# (v8 motion: the striker GLIDES to the shot spot over 0.12 s,
+	# so the shot is asserted after driving _process through the
+	# glide — with physics held off so the shot, once started, does
+	# not move the striker off its start spot before the assert.)
+	ms.set_physics_process(false)
 	var before: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"]
 	ms._on_remote_shot({"sx": 360.0, "sy": 300.0, "seat": 1, "dx": 0.0, "dy": 1.0, "power": 0.6})
+	for i in range(12):
+		ms._process(1.0 / 60.0)
 	_check("relay r7: remote shot places the striker + starts the shot", ms.phase == "shooting" and ((ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"] as Vector2).distance_to(Vector2(360.0, 300.0)) < 1.0, "phase=%s striker=%s (was %s)" % [ms.phase, str((ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"]), str(before)])
 	# A remote state snapshot resyncs the board.
 	var snap_pieces: Array = []
@@ -423,6 +430,10 @@ func _test_board_opens() -> void:
 	# no resync mid-shot) — model the shot having settled first.
 	ms.phase = "place"
 	ms._on_remote_state({"pieces": snap_pieces, "rules": snap_rules, "is_break": false})
+	# (v8 motion: the snapshot EASES in over 0.2 s — drive _process
+	# through the ease before asserting the resynced position.)
+	for i in range(15):
+		ms._process(1.0 / 60.0)
 	_check("relay r7: remote state resyncs turn + pieces", int(ms.rules_state.get("turn", -1)) == 0 and absf(float(((ms.pieces[0] as Dictionary)["pos"] as Vector2).x) - 300.0) < 0.5, "turn=%s x=%s" % [str(ms.rules_state.get("turn", -1)), str((ms.pieces[0] as Dictionary)["pos"])])
 	ms.queue_free()
 	await _frames(2)
