@@ -83,6 +83,11 @@ signal invite_send_chosen(player: Dictionary)
 signal group_invite_send_chosen(players: Array)
 
 var _coins_label: Label
+# v8 home audit: the content scrolls (see _ready) — the root VBox
+# keeps a viewport-height minimum so the hero still centres in the
+# slack on tall screens.
+var _scroll: ScrollContainer = null
+var _root: VBoxContainer = null
 # v7 home logo board: the small code-drawn carrom board behind the
 # BMS CARROM logo (see the hero section in _ready).
 var _logo_board: HomeLogoBoard
@@ -110,6 +115,9 @@ var _invite_content: VBoxContainer = null
 var _invite_body: VBoxContainer = null
 var _search_edit: LineEdit = null
 var _search_results: Array = []
+# v8 home audit: the last friend-search error, shown in the invite
+# box so a failed search never looks like a dead tap.
+var _search_error := ""
 var _selected_4p: Dictionary = {} # player id -> {id, name, level}
 
 func _ready() -> void:
@@ -121,14 +129,37 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(bg)
 	add_child(bg)
+	# ---- Scrollable content (v8 home audit) ----
+	# The home must fit its 720x1280 design viewport, but the two
+	# temporary banners (VERIFY GMAIL + OUT OF COINS) add ~310 px:
+	# with both visible the bottom nav sat 64-148 px below the
+	# viewport and was untappable. The content now scrolls vertically
+	# instead (horizontal scrolling disabled): when everything fits
+	# nothing scrolls and the layout is unchanged; when a banner
+	# shows, the player scrolls a little and every tab stays
+	# reachable. The root VBox keeps a minimum height of the viewport
+	# (see _fit_root_height) so the hero still takes the leftover
+	# height on tall screens and the logo centres in the slack
+	# exactly as before. The 20/14 px margins live on the SCROLL
+	# container, not the VBox: a ScrollContainer sizes its child
+	# from the child's minimum size / expand flags and ignores the
+	# child's anchors and offsets, so margins on the VBox would
+	# silently vanish and the content would touch the screen edges.
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UiKit.full_rect(_scroll)
+	_scroll.offset_left = 20
+	_scroll.offset_right = -20
+	_scroll.offset_top = 14
+	_scroll.offset_bottom = -14
+	add_child(_scroll)
 	var root := VBoxContainer.new()
-	UiKit.full_rect(root)
-	root.offset_left = 20
-	root.offset_right = -20
-	root.offset_top = 14
-	root.offset_bottom = -14
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 8)
-	add_child(root)
+	_scroll.add_child(root)
+	_root = root
+	_fit_root_height()
+	resized.connect(_fit_root_height)
 	# ---- Top bar: avatar + level star, name, coins + shop, gear ----
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
@@ -240,6 +271,7 @@ func _ready() -> void:
 	ver_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ver_v.add_child(ver_body)
 	var ver_btn := UiKit.gold_button("VERIFY GMAIL", 22)
+	ver_btn.custom_minimum_size = Vector2(0, 68)
 	ver_btn.pressed.connect(_open_verify_popup)
 	ver_v.add_child(ver_btn)
 	# ---- OUT OF COINS banner (only at zero — points at the ad ladder) ----
@@ -257,11 +289,13 @@ func _ready() -> void:
 	out_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	out_v.add_child(out_body)
 	var out_ad := UiKit.gold_button("WATCH AD — EARN COINS", 22)
+	out_ad.custom_minimum_size = Vector2(0, 68)
 	out_ad.pressed.connect(func() -> void: watch_ad_coins.emit())
 	out_v.add_child(out_ad)
 	# v11 coin loop: broke-state entry point — free bot match, same
 	# banner as the ad, so the player is never stuck with one option.
 	var out_bot := UiKit.dark_button("PLAY vs BOT — FREE", 22)
+	out_bot.custom_minimum_size = Vector2(0, 68)
 	out_bot.pressed.connect(func() -> void: play_broke_bot.emit())
 	out_v.add_child(out_bot)
 	# ---- Hero: crown logo flanked by the reward / help icons ----
@@ -443,6 +477,19 @@ func _ready() -> void:
 	banner_v.add_child(ad_sub)
 	refresh()
 
+## v8 home audit: the root VBox is at least as tall as the viewport
+## (minus its own offsets), so on tall screens the hero still grows
+## into the slack instead of leaving a dead band at the bottom — and
+## when the banners push the content taller, the ScrollContainer
+## takes over instead of clipping the nav.
+func _fit_root_height() -> void:
+	if _root == null:
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 28.0))
+
 func refresh() -> void:
 	_coins_label.text = _fmt(Save.coins)
 	_level_label.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
@@ -509,6 +556,7 @@ func _open_verify_popup() -> void:
 	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(err)
 	var send := UiKit.dark_button("SEND CODE", 22)
+	send.custom_minimum_size = Vector2(0, 68)
 	send.pressed.connect(func() -> void:
 		var res := await Accounts.request_login_code(Save.account_gmail)
 		if not bool(res.get("ok", false)):
@@ -518,6 +566,7 @@ func _open_verify_popup() -> void:
 			code_edit.grab_focus())
 	box.add_child(send)
 	var verify := UiKit.gold_button("VERIFY", 24)
+	verify.custom_minimum_size = Vector2(0, 72)
 	verify.pressed.connect(func() -> void:
 		var res := await Accounts.verify_code_and_login(Save.account_gmail, code_edit.text, true)
 		if not bool(res.get("ok", false)):
@@ -637,6 +686,7 @@ func _refresh_invite_box() -> void:
 			row.add_theme_constant_override("separation", 10)
 			vb.add_child(row)
 			var accept := UiKit.gold_button("ACCEPT", 22)
+			accept.custom_minimum_size = Vector2(0, 68)
 			accept.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var inv_copy: Dictionary = inv
 			accept.pressed.connect(func() -> void:
@@ -644,6 +694,7 @@ func _refresh_invite_box() -> void:
 				invite_accept_chosen.emit(inv_copy))
 			row.add_child(accept)
 			var decline := UiKit.dark_button("DECLINE", 22)
+			decline.custom_minimum_size = Vector2(0, 68)
 			decline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			decline.pressed.connect(func() -> void:
 				var res := await Friends.decline_invite(inv_copy)
@@ -681,7 +732,7 @@ func _refresh_invite_box() -> void:
 			grow.add_child(glabel)
 			var first_row: Dictionary = rows[0]
 			var cancel := UiKit.dark_button("CANCEL", 18)
-			cancel.custom_minimum_size = Vector2(110, 0)
+			cancel.custom_minimum_size = Vector2(110, 60)
 			cancel.pressed.connect(func() -> void:
 				var res := await Friends.cancel_invite(first_row)
 				if not bool(res.get("ok", false)):
@@ -700,9 +751,15 @@ func _refresh_invite_box() -> void:
 	_search_edit.custom_minimum_size = Vector2(0, 56)
 	srow.add_child(_search_edit)
 	var search_btn := UiKit.dark_button("SEARCH", 22)
-	search_btn.custom_minimum_size = Vector2(130, 56)
+	search_btn.custom_minimum_size = Vector2(130, 68)
 	search_btn.pressed.connect(_on_search_pressed)
 	srow.add_child(search_btn)
+	# v8 home audit: a failed search says why, right under the search
+	# row — tapping SEARCH must never look like a dead tap.
+	if _search_error != "":
+		var search_err := UiKit.body_label(_search_error, 17)
+		search_err.add_theme_color_override("font_color", UiKit.RED)
+		body.add_child(search_err)
 	for player in _search_results:
 		var pcard := PanelContainer.new()
 		pcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.83, 0.69, 0.22, 0.35), 12, 1))
@@ -716,7 +773,7 @@ func _refresh_invite_box() -> void:
 		var pid := String(player.get("id", ""))
 		var selected := _selected_4p.has(pid)
 		var sel_btn := UiKit.dark_button("4P ✓" if selected else "4P", 18)
-		sel_btn.custom_minimum_size = Vector2(76, 0)
+		sel_btn.custom_minimum_size = Vector2(76, 60)
 		sel_btn.pressed.connect(func() -> void:
 			if _selected_4p.has(pid):
 				_selected_4p.erase(pid)
@@ -725,6 +782,7 @@ func _refresh_invite_box() -> void:
 			_refresh_invite_box())
 		prow.add_child(sel_btn)
 		var inv_btn := UiKit.gold_button("INVITE", 20)
+		inv_btn.custom_minimum_size = Vector2(0, 64)
 		inv_btn.pressed.connect(func() -> void: _show_count_choice(player))
 		prow.add_child(inv_btn)
 	if not _selected_4p.is_empty():
@@ -735,6 +793,7 @@ func _refresh_invite_box() -> void:
 		# rejects a 2-pick group as well (defence in depth).
 		var picked_n := _selected_4p.size()
 		var send4 := UiKit.gold_button("SEND 4-PLAYER INVITE (%d)" % picked_n, 20)
+		send4.custom_minimum_size = Vector2(0, 64)
 		if picked_n == 2:
 			send4.disabled = true
 			send4.text = "PICK 1 MORE FRIEND (OR REMOVE 1)"
@@ -763,9 +822,11 @@ func _on_search_pressed() -> void:
 		return
 	var res := await Friends.search(_search_edit.text)
 	if not bool(res.get("ok", false)):
+		_search_error = String(res.get("error", "Search failed."))
 		_search_results = []
 		_refresh_invite_box()
 		return
+	_search_error = ""
 	_search_results = res.get("results", [])
 	_refresh_invite_box()
 
@@ -1022,16 +1083,19 @@ func _open_settings_popup() -> void:
 	add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sound_btn := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 22)
+	sound_btn.custom_minimum_size = Vector2(0, 68)
 	sound_btn.pressed.connect(func() -> void:
 		_on_sound_pressed()
 		sound_btn.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF")
 	box.add_child(sound_btn)
 	var howto := UiKit.gold_button("HOW TO PLAY", 22)
+	howto.custom_minimum_size = Vector2(0, 68)
 	howto.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		open_howto.emit())
 	box.add_child(howto)
 	var ach := UiKit.dark_button("ACHIEVEMENTS", 22)
+	ach.custom_minimum_size = Vector2(0, 68)
 	ach.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		achievements_chosen.emit())

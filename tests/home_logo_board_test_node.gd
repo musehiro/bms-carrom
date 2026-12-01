@@ -33,6 +33,11 @@ var _orig_ad_progress_tier := 0
 var _orig_ad_date := ""
 var _orig_aim_until := 0
 var _orig_aim_ads := 0
+# The verify banner also shapes the layout: when the disk save holds
+# an unverified account it shows above the hero and shifts every pin
+# below by its height. The pins are a no-banner layout, so force the
+# backend off for the baseline (same in-memory-only pattern).
+var _orig_supabase_configured := false
 
 func _ready() -> void:
 	_orig_name = Save.player_name
@@ -47,6 +52,7 @@ func _ready() -> void:
 	_orig_ad_date = Save.ad_date
 	_orig_aim_until = Save.aim_assist_until
 	_orig_aim_ads = Save.aim_assist_ads_progress
+	_orig_supabase_configured = Supabase.configured
 	Save.player_name = "Test Player"
 	Save.coins = 5432
 	Save.xp = 1200
@@ -59,6 +65,7 @@ func _ready() -> void:
 	Save.ad_date = ""
 	Save.aim_assist_until = 0
 	Save.aim_assist_ads_progress = 0
+	Supabase.configured = false
 	_run()
 
 func _process(delta: float) -> void:
@@ -145,6 +152,7 @@ func _restore() -> void:
 	Save.ad_date = _orig_ad_date
 	Save.aim_assist_until = _orig_aim_until
 	Save.aim_assist_ads_progress = _orig_aim_ads
+	Supabase.configured = _orig_supabase_configured
 
 func _run() -> void:
 	# ---- Build the real home ----
@@ -235,6 +243,12 @@ func _run() -> void:
 	# (headless viewport 1280x1280): the mode buttons and bottom nav
 	# sit exactly where they sat before the board was added, the logo
 	# itself has not moved, and the hero still fits its own height.
+	# v8 home audit: the logo's x pin is 383, not the pre-scroll 387
+	# — the ScrollContainer reserves 8 px for its vertical scrollbar
+	# (headless content always overflows: inflated font metrics), so
+	# the centred logo sits 4 px further left. On a real display with
+	# no banners the content fits, there is no scrollbar, and the
+	# logo is exactly where it was.
 	var carrom_btn := _find_button(home, "Carrom")
 	if carrom_btn != null:
 		_check("logo: Carrom mode button unmoved", absf(carrom_btn.get_global_rect().position.y - 637.0) <= 1.0, str(carrom_btn.get_global_rect()))
@@ -250,7 +264,7 @@ func _run() -> void:
 		_check("logo: bottom-nav Home tab found for its position check", false)
 	if logo != null:
 		var lg := logo.get_global_rect()
-		_check("logo: logo itself unmoved", absf(lg.position.x - 387.0) <= 1.0 and absf(lg.position.y - 305.0) <= 1.0 and absf(lg.size.x - 506.0) <= 1.0 and absf(lg.size.y - 170.0) <= 1.0, str(lg))
+		_check("logo: logo itself unmoved", absf(lg.position.x - 383.0) <= 1.0 and absf(lg.position.y - 305.0) <= 1.0 and absf(lg.size.x - 506.0) <= 1.0 and absf(lg.size.y - 170.0) <= 1.0, str(lg))
 		var hero: Control = logo
 		while hero != null and not (hero is HBoxContainer):
 			hero = hero.get_parent()
@@ -258,10 +272,14 @@ func _run() -> void:
 	else:
 		_check("logo: logo itself unmoved (needs the logo)", false)
 		_check("logo: hero row height unchanged (needs the logo)", false)
+	# v8 home audit: the root VBox lives inside the home's
+	# ScrollContainer now, not directly under the home.
 	var root_vbox: VBoxContainer = null
 	for c in home.get_children():
-		if c is VBoxContainer:
-			root_vbox = c
+		if c is ScrollContainer:
+			for sub in (c as ScrollContainer).get_children():
+				if sub is VBoxContainer:
+					root_vbox = sub as VBoxContainer
 	if root_vbox != null and root_vbox.get_child_count() > 0:
 		var banner: Control = root_vbox.get_child(root_vbox.get_child_count() - 1)
 		var banner_bottom := banner.get_global_rect().position.y + banner.get_global_rect().size.y
