@@ -360,6 +360,18 @@ func _place_striker_for_turn() -> void:
 	_striker["pos"] = CarromPhysics.baseline_pos(seat)
 	board_view.aim_visible = false
 	_sync_slider_to_striker()
+	# v6 slider fix (user 2026-12-01: the track showed but never
+	# responded to touch): the slider's live/disabled state must
+	# refresh HERE, when a fresh placement begins. _resolve_shot
+	# refreshes it (via _update_hud) while the phase is still
+	# "settling" — _is_local_turn() is false then, so that refresh
+	# DISABLES the slider — and nothing refreshed it again once the
+	# phase came back to "place", so in solo/bot matches it stayed
+	# dead for the rest of the match (and dead from the start when
+	# the bot broke). Every turn setup funnels through here, so this
+	# one refresh covers every path (shot resolves, timeouts,
+	# remote state, re-derives).
+	_refresh_slider_state()
 
 ## Slide the striker to fraction t (0..1) along the local seat's
 ## baseline — the ONE positioning path shared by the board drag and
