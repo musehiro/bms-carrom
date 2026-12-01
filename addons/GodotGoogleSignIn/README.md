@@ -28,7 +28,7 @@ Supabase (`signInWithIdToken`, `grant_type=id_token`) — see
    button falls back to the browser flow — the game still works, it
    just signs in the old way. No card is needed for any of this.
 2. **The plugin enabled** — the merge worker adds
-   `"res://addons/googlesignin/plugin.cfg"` to the `enabled` list in
+   `"res://addons/GodotGoogleSignIn/plugin.cfg"` to the `enabled` list in
    `project.godot` `[editor_plugins]` (the v7 worker does not edit
    `project.godot` itself). The `.aar` files below must exist first.
 3. **Google provider enabled in Supabase** (already done — the
@@ -38,7 +38,7 @@ Supabase (`signInWithIdToken`, `grant_type=id_token`) — see
 ## Building the .aar (needed before export)
 
 ```sh
-bash addons/googlesignin/android/build_aar.sh
+bash addons/GodotGoogleSignIn/android/build_aar.sh
 ```
 
 Needs JDK 17 + the Android SDK (`ANDROID_HOME`, or `~/Android/Sdk`).

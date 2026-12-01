@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build the GodotGoogleSignIn .aar files (debug + release) into
-# addons/googlesignin/bin/ — the files the Godot Android export
+# addons/GodotGoogleSignIn/bin/ — the files the Godot Android export
 # packages into the APK (see export_plugin.gd).
 #
 # Run from the repo root (or anywhere — it finds its own dir):
-#   bash addons/googlesignin/android/build_aar.sh
+#   bash addons/GodotGoogleSignIn/android/build_aar.sh
 #
 # Needs: JDK 17 (java on PATH or JAVA_HOME) + the Android SDK
 # (ANDROID_HOME or ANDROID_SDK_ROOT, or ~/Android/Sdk). Gradle is

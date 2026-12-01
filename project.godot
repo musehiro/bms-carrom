@@ -58,4 +58,4 @@ PlayGames="*res://scripts/play_games.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_decode/plugin.cfg", "res://addons/GodotPlayGameServices/plugin.cfg", "res://addons/googlesignin/plugin.cfg")
+enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_decode/plugin.cfg", "res://addons/GodotPlayGameServices/plugin.cfg", "res://addons/GodotGoogleSignIn/plugin.cfg")

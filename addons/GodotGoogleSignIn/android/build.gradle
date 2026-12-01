@@ -1,6 +1,6 @@
 // GodotGoogleSignIn — Android library module (Godot 4.3 plugin v2).
-// Builds addons/googlesignin/bin/{debug,release}/GodotGoogleSignIn-{debug,release}.aar
-// via addons/googlesignin/android/build_aar.sh (or ./gradlew in this dir).
+// Builds addons/GodotGoogleSignIn/bin/{debug,release}/GodotGoogleSignIn-{debug,release}.aar
+// via addons/GodotGoogleSignIn/android/build_aar.sh (or ./gradlew in this dir).
 // The Godot Android library (org.godotengine:godot) comes from
 // Maven Central — same dependency the official plugin template uses.
 

@@ -159,27 +159,34 @@ func _test_wrapper() -> void:
 
 # ------------------------------------------------------- 3. packaging
 func _test_packaging() -> void:
-	_check("native: plugin.cfg exists", FileAccess.file_exists("res://addons/googlesignin/plugin.cfg"))
-	var cfg := FileAccess.get_file_as_string("res://addons/googlesignin/plugin.cfg")
+	_check("native: plugin.cfg exists", FileAccess.file_exists("res://addons/GodotGoogleSignIn/plugin.cfg"))
+	var cfg := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/plugin.cfg")
 	_check("native: plugin.cfg names the plugin", cfg.contains("name=\"GodotGoogleSignIn\""))
 	_check("native: plugin.cfg points at the export plugin", cfg.contains("script=\"export_plugin.gd\""))
-	_check("native: export_plugin.gd exists", FileAccess.file_exists("res://addons/googlesignin/export_plugin.gd"))
-	var exp := FileAccess.get_file_as_string("res://addons/googlesignin/export_plugin.gd")
-	_check("native: export packages the debug .aar", exp.contains("GodotGoogleSignIn-debug.aar"))
-	_check("native: export packages the release .aar", exp.contains("GodotGoogleSignIn-release.aar"))
+	_check("native: export_plugin.gd exists", FileAccess.file_exists("res://addons/GodotGoogleSignIn/export_plugin.gd"))
+	var exp := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/export_plugin.gd")
+	# (2026-12-01, v7 merge fix): the plugin builds the .aar filename
+	# from _plugin_name (same as GodotPlayGameServices), so the literal
+	# "GodotGoogleSignIn-debug.aar" never appears in this file — the
+	# old contains() check was red from birth (03368b2). Assert the
+	# real packaging: the bin/debug|release path + the -debug|-release
+	# suffix. CI run 46585974212 proved the export packages the file
+	# (JetifyTransform ran on it; only the directory was wrong).
+	_check("native: export packages the debug .aar", exp.contains("/bin/debug/") and exp.contains("-debug.aar"))
+	_check("native: export packages the release .aar", exp.contains("/bin/release/") and exp.contains("-release.aar"))
 	_check("native: export declares the credentials dependency", exp.contains("androidx.credentials:credentials:1.3.0"))
 	_check("native: export declares the play-services-auth dependency", exp.contains("androidx.credentials:credentials-play-services-auth:1.3.0"))
 	_check("native: export declares the googleid dependency", exp.contains("com.google.android.libraries.identity.googleid:googleid:1.1.1"))
-	_check("native: debug .aar exists", FileAccess.file_exists("res://addons/googlesignin/bin/debug/GodotGoogleSignIn-debug.aar"))
-	_check("native: release .aar exists", FileAccess.file_exists("res://addons/googlesignin/bin/release/GodotGoogleSignIn-release.aar"))
-	_check("native: Java plugin exists", FileAccess.file_exists("res://addons/googlesignin/android/src/main/java/org/musehiro/carrom/googlesignin/GodotGoogleSignIn.java"))
-	var java := FileAccess.get_file_as_string("res://addons/googlesignin/android/src/main/java/org/musehiro/carrom/googlesignin/GodotGoogleSignIn.java")
+	_check("native: debug .aar exists", FileAccess.file_exists("res://addons/GodotGoogleSignIn/bin/debug/GodotGoogleSignIn-debug.aar"))
+	_check("native: release .aar exists", FileAccess.file_exists("res://addons/GodotGoogleSignIn/bin/release/GodotGoogleSignIn-release.aar"))
+	_check("native: Java plugin exists", FileAccess.file_exists("res://addons/GodotGoogleSignIn/android/src/main/java/org/musehiro/carrom/googlesignin/GodotGoogleSignIn.java"))
+	var java := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/android/src/main/java/org/musehiro/carrom/googlesignin/GodotGoogleSignIn.java")
 	_check("native: Java uses the Credential Manager chooser", java.contains("GetGoogleIdOption") and java.contains("GetCredentialRequest"))
 	_check("native: Java shows all device accounts, never auto-selects", java.contains("setFilterByAuthorizedAccounts(false)") and java.contains("setAutoSelectEnabled(false)"))
 	_check("native: Java takes the server client id", java.contains("setServerClientId(serverClientId)"))
 	_check("native: Java declares the three signals", java.contains("\"signInSucceeded\"") and java.contains("\"signInFailed\"") and java.contains("\"signInCancelled\""))
 	_check("native: Java names the plugin", java.contains("return \"GodotGoogleSignIn\""))
-	var manifest := FileAccess.get_file_as_string("res://addons/googlesignin/android/src/main/AndroidManifest.xml")
+	var manifest := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/android/src/main/AndroidManifest.xml")
 	_check("native: manifest has the v2 plugin meta-data", manifest.contains("org.godotengine.plugin.v2.GodotGoogleSignIn") and manifest.contains("org.musehiro.carrom.googlesignin.GodotGoogleSignIn"))
 	_check("native: Accounts wires the native path", FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("begin_native_google_sign_in") and FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("sign_in_with_id_token"))
 	_check("native: auth screen tries native first", FileAccess.get_file_as_string("res://scripts/auth_screen.gd").contains("begin_native_google_sign_in()"))

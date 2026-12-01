@@ -115,9 +115,9 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    Android client. While `google_client_id` is empty the button
    falls back to the browser flow, so the game keeps working either
    way; the native chooser only lights up once the id is filled in.
-   The plugin itself (`addons/googlesignin/`) must also be enabled in
+   The plugin itself (`addons/GodotGoogleSignIn/`) must also be enabled in
    `project.godot` and its `.aar` files built first — see
-   `addons/googlesignin/README.md`.
+   `addons/GodotGoogleSignIn/README.md`.
 
 ## 4. Copy the keys into the game
 

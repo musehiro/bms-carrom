@@ -9,7 +9,7 @@ extends Node
 ##
 ## That chooser is Android's Credential Manager bottom sheet
 ## (GetGoogleIdOption), exposed to GDScript by the
-## GodotGoogleSignIn Android plugin (addons/googlesignin/ — a v2
+## GodotGoogleSignIn Android plugin (addons/GodotGoogleSignIn/ — a v2
 ## plugin, same packaging as GodotPlayGameServices). The plugin mints
 ## a Google ID token for the Web OAuth client id (the server client
 ## id) and hands it back on its signals; this wrapper exchanges the

@@ -51,7 +51,7 @@ import java.util.concurrent.Executors;
  * at runtime -- the SAME Web OAuth client already configured in
  * Supabase Auth -> Providers -> Google. A token minted for any other
  * client id fails the Supabase exchange, so the id must match the
- * dashboard exactly (see addons/googlesignin/README.md).
+ * dashboard exactly (see addons/GodotGoogleSignIn/README.md).
  */
 public class GodotGoogleSignIn extends GodotPlugin {
 

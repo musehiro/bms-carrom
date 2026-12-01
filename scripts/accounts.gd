@@ -759,7 +759,7 @@ static func _local_has_progress() -> bool:
 # Credential Manager account chooser opens IN the app (the other
 # apps' pattern — tap the Gmail icon, pick an account in the small
 # window, done; no browser). It needs the GodotGoogleSignIn plugin
-# (addons/googlesignin/) AND the Web OAuth client id
+# (addons/GodotGoogleSignIn/) AND the Web OAuth client id
 # (backend_config.json google_client_id — the same Web client already
 # configured in Supabase Auth -> Providers -> Google). While either
 # is missing, the native path refuses fast and the BROWSER path below

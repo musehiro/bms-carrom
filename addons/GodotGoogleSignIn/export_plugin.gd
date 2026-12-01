@@ -3,10 +3,10 @@ extends EditorPlugin
 
 ## GodotGoogleSignIn — native Google sign-in (v7).
 ## Editor side: registers the Android export plugin, which packages
-## the prebuilt .aar (addons/googlesignin/bin/) + the Credential
+## the prebuilt .aar (addons/GodotGoogleSignIn/bin/) + the Credential
 ## Manager Maven dependencies into the APK. The .aar is built by
-## addons/googlesignin/android/build_aar.sh — it MUST exist before
-## export (see addons/googlesignin/README.md). No export options:
+## addons/GodotGoogleSignIn/android/build_aar.sh — it MUST exist before
+## export (see addons/GodotGoogleSignIn/README.md). No export options:
 ## the Web client id comes from backend_config.json at runtime, not
 ## from the export. No autoload: scripts/google_signin.gd talks to
 ## the Engine singleton directly (owned by Accounts).

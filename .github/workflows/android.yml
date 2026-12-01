@@ -281,31 +281,6 @@ jobs:
           test -f android/build/res/drawable/splash_icon_transparent.xml || { echo "ERROR: transparent splash drawable missing"; exit 1; }
           echo "Android customizations restored (intent filter + onNewIntent + dark splash theme present)."
 
-      # TEMPORARY (v7 merge only): build the GodotGoogleSignIn .aar in
-      # this job, because the sandbox blocks Gradle's daemon TCP
-      # connection and the .aar cannot be built locally. The export
-      # below reads the .aar from the repo, so it must exist before
-      # the export runs. The built files are also uploaded as an
-      # artifact so they can be committed to the branch; this step
-      # (and the artifact upload below) are deleted once the .aar
-      # files are committed. JDK/SDK come from the locate step above
-      # (GITHUB_ENV); build_aar.sh downloads Gradle 8.5 itself.
-      - name: Build GoogleSignIn .aar (temporary v7)
-        run: |
-          set -e
-          export JAVA_HOME="$JDK" ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-          bash addons/googlesignin/android/build_aar.sh
-          ls -lh addons/googlesignin/bin/debug/ addons/googlesignin/bin/release/
-
-      - name: Upload GoogleSignIn .aar (temporary v7)
-        uses: actions/upload-artifact@v4
-        with:
-          name: googlesignin-aar
-          path: |
-            addons/googlesignin/bin/debug/GodotGoogleSignIn-debug.aar
-            addons/googlesignin/bin/release/GodotGoogleSignIn-release.aar
-          if-no-files-found: error
-
       - name: Export release APK
         run: |
           mkdir -p build
