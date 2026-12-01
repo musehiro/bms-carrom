@@ -83,6 +83,9 @@ signal invite_send_chosen(player: Dictionary)
 signal group_invite_send_chosen(players: Array)
 
 var _coins_label: Label
+# v7 home logo board: the small code-drawn carrom board behind the
+# BMS CARROM logo (see the hero section in _ready).
+var _logo_board: HomeLogoBoard
 var _level_label: Label
 var _level_star_label: Label
 var _xp_bar: ProgressBar
@@ -268,6 +271,12 @@ func _ready() -> void:
 	# the reference has no board on the home (the board lives in
 	# HOW TO PLAY and in matches). The logo is our own code-drawn
 	# PlayLogo (crown + BMS CARROM ribbon), never the reference art.
+	# v7 (user request): the name alone sat in empty space, so a
+	# SMALL code-drawn carrom board (HomeLogoBoard, same style as
+	# the match board) now sits BEHIND the logo — the board is added
+	# first, the logo second, inside one 506x300 wrap. The wrap is
+	# shorter than the hero's own height (the side icon columns set
+	# it), so the mode buttons and bottom nav do not move.
 	# The hero takes leftover height on tall screens, so the logo
 	# centres in the slack instead of leaving empty space below.
 	var hero := HBoxContainer.new()
@@ -292,11 +301,25 @@ func _ready() -> void:
 	logo_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	logo_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(logo_center)
-	var logo := PlayLogo.new()
+	var logo_wrap := Control.new()
 	# PlayLogo draws at fixed pixels (ribbon + tails = 506 wide);
-	# give it that minimum size so the CenterContainer centres it.
+	# give the wrap that width and 300 height: the board draws as a
+	# 300x300 square centred in it, the 170-tall logo on top.
+	logo_wrap.custom_minimum_size = Vector2(506, 300)
+	logo_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo_center.add_child(logo_wrap)
+	_logo_board = HomeLogoBoard.new()
+	_logo_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.full_rect(_logo_board)
+	logo_wrap.add_child(_logo_board)
+	var logo := PlayLogo.new()
 	logo.custom_minimum_size = Vector2(506, 170)
-	logo_center.add_child(logo)
+	logo.anchor_right = 1.0
+	logo.anchor_top = 0.5
+	logo.anchor_bottom = 0.5
+	logo.offset_top = -85.0
+	logo.offset_bottom = 85.0
+	logo_wrap.add_child(logo)
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.alignment = BoxContainer.ALIGNMENT_CENTER

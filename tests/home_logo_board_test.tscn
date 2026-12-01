@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://c8v7homelogo9x"]
+
+[ext_resource type="Script" path="res://tests/home_logo_board_test_node.gd" id="1"]
+
+[node name="HomeLogoBoardTest" type="Node"]
+script = ExtResource("1")
