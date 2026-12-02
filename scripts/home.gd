@@ -11,6 +11,11 @@ extends Control
 ## NEARBY in a second row, the ad-ladder strip, level bar, version +
 ## sign out, a bottom nav (Friends / Leaderboard / Home / Equipment /
 ## Store), and a banner-ad slot at the very bottom.
+## v8.5: the background + crown logo are the user's own home-page
+## image (art/bg_home_user.jpg) — its baked-in buttons and dynamic
+## text blanked out with wood cloned from the image itself, so every
+## live value (coins, level, ladder progress, sign-in state) is the
+## live UI, never baked paint.
 ##
 ## Deliberately OMITTED from the reference (no fakes): gems (our game
 ## has coins only) and chest slots (we have no chests — the ad ladder
@@ -95,9 +100,6 @@ var _coins_label: Label
 # slack on tall screens.
 var _scroll: ScrollContainer = null
 var _root: VBoxContainer = null
-# v7 home logo board: the small code-drawn carrom board behind the
-# BMS CARROM logo (see the hero section in _ready).
-var _logo_board: HomeLogoBoard
 var _level_label: Label
 var _level_star_label: Label
 var _xp_bar: ProgressBar
@@ -134,12 +136,33 @@ var _selected_4p: Dictionary = {} # player id -> {id, name, level}
 func _ready() -> void:
 	UiKit.full_rect(self)
 	var bg := TextureRect.new()
-	bg.texture = preload("res://art/bg_home_wood.jpg")
+	# v8.5 home art: the background is the user's own home-page image
+	# (art/bg_home_user.jpg, 720x1280). It was built from his 830x1895
+	# mock with PIL: cover-cropped (y0=140, scale 0.8675) so nothing
+	# stretches, then every baked-in button / tile / ladder / nav /
+	# sign-in / banner region was blanked out with wood cloned from
+	# the image itself (donor band y 705-800, its caption text cleaned
+	# per-column) — the crown + BMS CARROM board, lantern and plant
+	# are the real art, kept. The live top bar, mode buttons, ladder,
+	# nav and banners sit on the plain wood exactly where they sat on
+	# bg_home_wood.jpg — the old wood stays the backdrop for the
+	# loading screen, matches and VS pairing.
+	bg.name = "HomeArt"
+	bg.texture = preload("res://art/bg_home_user.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_SCALE
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(bg)
 	add_child(bg)
+	# v8.5 ambience (user request): the painted lantern flame flickers,
+	# the side leaves sway and two ants walk the wood below the board
+	# (HomeAmbient — code-drawn, one _draw, no textures or particles).
+	# It sits above the background and below every live control, and
+	# never eats taps.
+	var ambient := HomeAmbient.new()
+	ambient.name = "HomeAmbient"
+	UiKit.full_rect(ambient)
+	add_child(ambient)
 	# ---- Scrollable content (v8 home audit) ----
 	# The home must fit its 720x1280 design viewport, but the two
 	# temporary banners (VERIFY GMAIL + OUT OF COINS) add ~310 px:
@@ -320,16 +343,22 @@ func _ready() -> void:
 	# ---- Hero: crown logo flanked by the reward / help icons ----
 	# The reference home has the big logo in the centre with icon
 	# buttons down both sides — gift + watch-ad on the left, aim
-	# assist + how to play on the right. The old hero board is gone:
-	# the reference has no board on the home (the board lives in
-	# HOW TO PLAY and in matches). The logo is our own code-drawn
-	# PlayLogo (crown + BMS CARROM ribbon), never the reference art.
-	# v7 (user request): the name alone sat in empty space, so a
-	# SMALL code-drawn carrom board (HomeLogoBoard, same style as
-	# the match board) now sits BEHIND the logo — the board is added
-	# first, the logo second, inside one 506x300 wrap. The wrap is
-	# shorter than the hero's own height (the side icon columns set
-	# it), so the mode buttons and bottom nav do not move.
+	# assist + how to play on the right.
+	# v8.5 (user's own art): the crown + BMS CARROM board are BAKED
+	# INTO the background now (art/bg_home_user.jpg — the user's own
+	# home-page image, its baked-in buttons and dynamic text blanked
+	# out with wood cloned from the image itself). The code-drawn
+	# PlayLogo + HomeLogoBoard are gone from this screen — keeping
+	# them would double the logo — but the classes stay: PlayLogo is
+	# still used by the play menu, and HomeLogoBoard's geometry is
+	# still pinned by the test runner's pure checks.
+	# The centre of the hero is now an EMPTY 506x300 wrap, exactly
+	# the size the old logo wrap was: the baked board sits behind it
+	# in the background, and the hero height, the mode buttons and
+	# the bottom nav do not move (the home_logo_board pins measure
+	# them). The wrap stays mouse-transparent so taps pass through
+	# to nothing — the side icon columns are the only live controls
+	# in the hero row.
 	# The hero takes leftover height on tall screens, so the logo
 	# centres in the slack instead of leaving empty space below.
 	var hero := HBoxContainer.new()
@@ -355,24 +384,12 @@ func _ready() -> void:
 	logo_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(logo_center)
 	var logo_wrap := Control.new()
-	# PlayLogo draws at fixed pixels (ribbon + tails = 506 wide);
-	# give the wrap that width and 300 height: the board draws as a
-	# 300x300 square centred in it, the 170-tall logo on top.
+	# Empty spacer, exactly the old logo wrap's size (506x300): the
+	# baked board in the background fills this space, and the hero
+	# keeps its height so nothing below moves.
 	logo_wrap.custom_minimum_size = Vector2(506, 300)
 	logo_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	logo_center.add_child(logo_wrap)
-	_logo_board = HomeLogoBoard.new()
-	_logo_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiKit.full_rect(_logo_board)
-	logo_wrap.add_child(_logo_board)
-	var logo := PlayLogo.new()
-	logo.custom_minimum_size = Vector2(506, 170)
-	logo.anchor_right = 1.0
-	logo.anchor_top = 0.5
-	logo.anchor_bottom = 0.5
-	logo.offset_top = -85.0
-	logo.offset_bottom = 85.0
-	logo_wrap.add_child(logo)
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.alignment = BoxContainer.ALIGNMENT_CENTER

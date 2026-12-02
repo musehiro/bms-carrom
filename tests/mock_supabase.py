@@ -18,7 +18,10 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
   v11 P2P: GET/POST/DELETE /rest/v1/matchmaking_queue (upsert by id)
            GET/PATCH /rest/v1/matches (filters: player_ids cs.{id}, group_id, status)
            POST /rest/v1/rpc/find_match {p_mode, p_widen} (atomic pairing,
-             ±2 / ±4 window, stake validated against profiles.coins;
+             ±2 / ±4 window, stake validated against profiles.coins, and
+             v8.5 (2026-12-02): only opponents who staked the EXACT same
+             amount are paired, mirroring
+             supabase/migrations/2026-12-02-find-match-equal-stake.sql;
              the whole read+insert holds the state lock, mirroring the
              SQL FOR UPDATE + FOR UPDATE SKIP LOCKED in
              supabase/migrations/2026-11-28-find-match-lock.sql, as
@@ -258,13 +261,17 @@ def find_match_impl(mode, widen, caller_id=None):
     """Mirror of the FIXED find_match
     (supabase/migrations/2026-11-28-find-match-lock.sql as corrected
     by ...-find-match-composite-fix.sql, plus the v7 changes in
-    supabase/migrations/2026-12-01-find-match-level-range.sql): the
+    supabase/migrations/2026-12-01-find-match-level-range.sql, plus
+    the v8.5 equal-stake rule in
+    supabase/migrations/2026-12-02-find-match-equal-stake.sql): the
     whole read+insert runs under one lock, mirroring the SQL FOR UPDATE
     on the caller's row + FOR UPDATE SKIP LOCKED on the opponents — two
     concurrent calls can never pair the same players. The level window
     is written as a BETWEEN range (identical to abs() for integer
     levels) and opponents older than 10 minutes are never paired
-    (ghost rows — the caller's own row is never age-filtered). The
+    (ghost rows — the caller's own row is never age-filtered). Only
+    opponents who staked the EXACT same amount are paired (the stake
+    filter never widens — a 250-staker meets only 250-stakers). The
     mock has no auth, so the caller is the oldest queue row unless
     caller_id names a queued row (MOCK-ONLY seam p_caller_id, never
     sent by the client); the tests call it per-player via the queue
@@ -283,6 +290,7 @@ def find_match_impl(mode, widen, caller_id=None):
         others = [r for r in rows
                   if r["id"] != me["id"]
                   and r["mode"] == mode and r["table"] == me["table"]
+                  and r["stake"] == me["stake"]
                   and me["level"] - window <= r["level"] <= me["level"] + window
                   and _fresh_queue_row(r, now)]
         others.sort(key=lambda r: r["created_at"])

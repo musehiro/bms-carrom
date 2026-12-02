@@ -25,6 +25,13 @@ Claims covered:
       schedules it server-side (no uncommented cron.schedule).
   (d) Presence is bounded: the constants are 50 rows / 90 s fresh /
       level band +-4, and the query carries all three.
+  (e) v8.5 equal-stake pairing (2026-12-02, fault 5): the migration
+      2026-12-02-find-match-equal-stake.sql carries the stake
+      predicate (q.stake = me.stake), keeps the v3 BETWEEN level range
+      + ghost filter + locks + fixed DELETE, keeps the dedupe
+      pre-check from the guard file, and defines the companion index
+      CONCURRENTLY; it is a pure ADDITION over the v7 body (nothing
+      removed); and the mock mirrors the stake predicate.
 
 Run: python3 tests/scale_v7_sql_text_test.py
 Prints PASS/FAIL per check. Exits non-zero on any failure.
@@ -219,6 +226,60 @@ def main():
     check("(a) send_shot/send_state/send_result all go through _send",
           all("_send(" in _func_body_gd(net_client, "send_%s" % k)
               for k in ("shot", "state", "result")))
+
+    # ------------------------------------------------- (e) v8.5 equal stake
+    v85_rel = "supabase/migrations/2026-12-02-find-match-equal-stake.sql"
+    check("(e) v8.5 migration file exists: %s" % v85_rel, exists(v85_rel))
+    if exists(v85_rel):
+        v85 = read(v85_rel)
+        v85_low = v85.lower()
+        v85_body = func_body(v85, "v8.5").lower()
+        check("(e) v8.5 find_match: equal-stake predicate present",
+              "and q.stake = me.stake" in v85_body)
+        check("(e) v8.5 find_match: BETWEEN level range kept",
+              "q.level between me.level - window_size and me.level + window_size" in v85_body)
+        check("(e) v8.5 find_match: ghost-row freshness filter kept",
+              "q.created_at > now() - interval '10 minutes'" in v85_body)
+        check("(e) v8.5 find_match: abs() level predicate is gone",
+              "abs(q.level" not in v85_body)
+        check("(e) v8.5 find_match: locks + fixed DELETE kept",
+              "where id = auth.uid() for update" in v85_body
+              and "for update skip locked" in v85_body
+              and "where id = any (select p.id from unnest(all_players) as p)" in v85_body)
+        check("(e) v8.5 find_match: dedupe pre-check kept (existing live match wins)",
+              "select * into existing" in v85_body
+              and "auth.uid() = any (player_ids)" in v85_body
+              and "status in ('waiting', 'ready', 'playing')" in v85_body)
+        check("(e) v8.5 find_match: same signature as v7",
+              "create or replace function public.find_match(p_mode text, p_widen boolean default false, p_strict boolean default false)" in v85)
+        old_lines = [ln.strip() for ln in func_body(v7, "v7").splitlines()]
+        new_lines = [ln.strip() for ln in func_body(v85, "v8.5").splitlines()]
+        diff = list(difflib.unified_diff(old_lines, new_lines, lineterm=""))
+        removed = [ln[1:] for ln in diff if ln.startswith("-") and not ln.startswith("---")]
+        added = [ln[1:] for ln in diff if ln.startswith("+") and not ln.startswith("+++")]
+        check("(e) v8.5 find_match: pure addition over the v7 body (nothing removed)",
+              removed == [], "removed=%s" % removed)
+        check("(e) v8.5 find_match: diff is exactly the stake predicate + dedupe pre-check (26 added lines)",
+              len(added) == 26
+              and "and q.stake = me.stake" in added
+              and "select * into existing" in added
+              and "and auth.uid() = any (player_ids)" in added,
+              "added=%s" % added)
+        check("(e) v8.5 companion index defined: matchmaking_queue_stake_pairing_idx",
+              "matchmaking_queue_stake_pairing_idx" in v85)
+        check("(e) v8.5 companion index: (mode, table, stake, level, created_at)",
+              'ON public.matchmaking_queue (mode, "table", stake, level, created_at)' in v85)
+        check("(e) v8.5 companion index: built CONCURRENTLY IF NOT EXISTS",
+              "create index concurrently if not exists matchmaking_queue_stake_pairing_idx" in v85_low)
+        check("(e) v8.5 migration: live project is qigrifiqtarjgklfxmfg (never the dead one)",
+              "qigrifiqtarjgklfxmfg" in v85 and "hyhlhngybzwnungnshff" in v85)
+        check("(e) v8.5 migration: legacy fix-5a columns untouched (no player1_id/player2_id in the body)",
+              "player1_id" not in v85_body and "player2_id" not in v85_body)
+        mock = read("tests/mock_supabase.py")
+        check("(e) mock mirrors the equal-stake filter (find_match_impl)",
+              'r["stake"] == me["stake"]' in mock)
+        check("(e) mock docstring names the v8.5 migration",
+              "2026-12-02-find-match-equal-stake.sql" in mock)
 
     if FAILURES:
         print("FAILURES: %d — %s" % (len(FAILURES), FAILURES))

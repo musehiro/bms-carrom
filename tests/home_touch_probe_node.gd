@@ -252,6 +252,18 @@ func _run() -> void:
 	btn2.pressed.connect(func() -> void: _s2_pressed += 1)
 	btn2.button_down.connect(func() -> void: _s2_down += 1)
 	await _tap(r4.get_center())
+	# v8.5 fault 5: the tap opens the stake picker FIRST — the VS
+	# screen only opens once a stake is chosen and confirmed. Pick
+	# the 100 quick amount, then FIND OPPONENT, with real touches.
+	var picker_open := await _wait_for_condition(func() -> bool: return _main != null and _find_button(_main, "FIND OPPONENT") != null, 5.0)
+	_check("probe s2: named + linked tap opens the stake picker", picker_open, "toast=%s" % _toast_text())
+	if picker_open:
+		var quick100 := _find_button(_main, "100")
+		if quick100 != null:
+			await _tap((await _stable_rect(quick100)).get_center())
+		var find_btn := _find_button(_main, "FIND OPPONENT")
+		if find_btn != null:
+			await _tap((await _stable_rect(find_btn)).get_center())
 	var vs_open := await _wait_for_condition(func() -> bool: return _main != null and _main._vs != null, 5.0)
 	_check("probe s2: real touch fires Carrom pressed", _s2_pressed >= 1, "pressed=%d" % _s2_pressed)
 	_check("probe s2: real touch fires Carrom button_down", _s2_down >= 1, "button_down=%d" % _s2_down)

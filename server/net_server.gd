@@ -1,8 +1,9 @@
 extends Node
 
 ## BMS Carrom server — matchmaking + relay (NOT a physics authority).
-## The server matches players of similar level on the same table, then
-## only relays their shot/state messages. Both clients simulate the same
+## The server matches players of similar level on the same table AND
+## the exact same stake (v8.5 equal-stake rule), then only relays
+## their shot/state messages. Both clients simulate the same
 ## physics from the same inputs, with a full state snapshot after each shot
 ## to resync. This keeps the server tiny and cheap to host.
 ##
@@ -439,9 +440,12 @@ static func relay_rate_check(state: Dictionary, now: float) -> Dictionary:
 		"state": {"window_start": window_start, "count": count, "violations": violations}}
 
 ## Pair up waiting players. 2p: two players, same mode+table, levels
-## within ±2 (±4 after 30 s). 4p: four players on the same mode+table
-## whose levels are all within the window of the first player's level.
-## Runs on queue/disconnect events + once a second (widening only).
+## within ±2 (±4 after 30 s), and — v8.5 equal-stake rule (user
+## 2026-12-02) — the EXACT same stake (never widened: a player who
+## staked 250 meets only 250-stakers, never 100 or 300). 4p: four
+## players on the same mode+table+stake whose levels are all within
+## the window of the first player's level. Runs on queue/disconnect
+## events + once a second (widening only).
 func _try_match() -> void:
 	var now := Time.get_unix_time_from_system()
 	var i := 0
@@ -470,6 +474,8 @@ func _try_match() -> void:
 					continue
 				if int(a["table"]) != int(b["table"]):
 					continue
+				if int(a.get("stake", 0)) != int(b.get("stake", 0)):
+					continue # v8.5: equal stakes only, never widened
 				var wait_b: float = now - float(b["at"])
 				var w := window
 				if wait_b >= WIDEN_AFTER_SEC:
@@ -483,8 +489,10 @@ func _try_match() -> void:
 			if not matched:
 				i += 1
 
-## Collect up to 4 queue entries for a 4p group: same mode+table, levels
-## within `window` of the anchor's level. Returns the group (may be < 4).
+## Collect up to 4 queue entries for a 4p group: same mode+table,
+## levels within `window` of the anchor's level, and the EXACT same
+## stake as the anchor (v8.5 equal-stake rule — never widened).
+## Returns the group (may be < 4).
 func _collect_group(anchor: Dictionary, window: int, now: float) -> Array:
 	var group: Array = [anchor]
 	for e in _queue:
@@ -496,6 +504,8 @@ func _collect_group(anchor: Dictionary, window: int, now: float) -> Array:
 			continue
 		if int(e["table"]) != int(anchor["table"]):
 			continue
+		if int(e.get("stake", 0)) != int(anchor.get("stake", 0)):
+			continue # v8.5: equal stakes only, never widened
 		var wait_e: float = now - float(e["at"])
 		var w := window
 		if wait_e >= WIDEN_AFTER_SEC:

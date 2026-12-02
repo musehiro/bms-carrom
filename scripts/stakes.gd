@@ -32,6 +32,24 @@ static func band_for_stake(stake: int) -> int:
 static func valid_stake(stake: int, balance: int) -> bool:
 	return stake >= 0 and stake <= balance
 
+## v8.5 equal-stake random matchmaking (user rule, 2026-12-02): a
+## random 2P/4P search pairs ONLY with players who staked the EXACT
+## same amount — if the other side put less or more, they do NOT get
+## matched. `players` is a matched payload's seat-ordered roster
+## ([{..., "stake": int, ...}]); every stake must equal
+## `expected_stake` (the stake I queued with). A roster entry with no
+## stake field cannot be judged and is skipped — the server-side
+## find_match filter is the real guarantee; this helper is the
+## client-side guard, which only refuses what it can see. Invite
+## matches are NOT covered: each player chooses their own stake there
+## by design (see the header above).
+static func random_match_stakes_agree(players: Array, expected_stake: int) -> bool:
+	for p in players:
+		if p is Dictionary and p.has("stake"):
+			if int(p.get("stake", 0)) != expected_stake:
+				return false
+	return true
+
 static func pot(your_stake: int, opp_stake: int) -> int:
 	return your_stake + opp_stake
 

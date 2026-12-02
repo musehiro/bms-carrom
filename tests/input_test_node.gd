@@ -8,7 +8,8 @@ extends Node
 ##      striker itself aims since the aim-rotate fix, it never slides)
 ##   B: direct _unhandled_input call slides (control — proves handler logic)
 ##   C: real pull-back aim + release fires a shot
-##   D: home Carrom goes straight into 2P matchmaking; the Play menu
+##   D: home Carrom opens the stake picker first (v8.5 fault 5),
+##      then FIND OPPONENT starts 2P matchmaking; the Play menu
 ##      still opens via _open_mode_choice (VS-back fallback)
 ##   E: online search shows the VS pairing screen, no BOT fallback
 ## v8.2: sections D/E stub an identity + a claimed name (Supabase.user_id
@@ -95,6 +96,15 @@ func _find_button(root: Node, prefix: String) -> Button:
 			return found
 	return null
 
+func _find_line_edit(root: Node, edit_name: String) -> LineEdit:
+	for n in root.get_children():
+		if n is LineEdit and n.name == edit_name:
+			return n
+		var found := _find_line_edit(n, edit_name)
+		if found:
+			return found
+	return null
+
 func _popup_has_buttons(root: Node, wanted: Array) -> bool:
 	var found := {}
 	for n in root.get_children():
@@ -165,9 +175,9 @@ func _run() -> void:
 	var shot_fired: bool = _match.phase == "shooting" or (_match._striker["vel"] as Vector2).length() > 1.0
 	print("INFO: phase after aim+release ", _match.phase, " vel ", (_match._striker["vel"] as Vector2))
 	_check("C: real pull-back aim + release fires a shot", shot_fired, "phase=" + str(_match.phase))
-	# --- D: home Carrom goes straight into 2P matchmaking (v12: the
-	# PLAY button step is gone — each mode button opens its flow
-	# directly). The three-button Play menu still opens via
+	# --- D: home Carrom opens the stake picker first (v8.5 fault 5)
+	# — tap, choose a stake, FIND OPPONENT, and 2P matchmaking
+	# starts. The three-button Play menu still opens via
 	# _open_mode_choice (the VS-back fallback). ---
 	Save.coins = 10000
 	# v8.2: stub the online identity + claimed name so the name gate
@@ -188,6 +198,17 @@ func _run() -> void:
 		# popup_flow F4 — reconnect after the cancel.
 		Net.queue_failed.disconnect(_main._on_queue_failed)
 		carrom_btn.pressed.emit()
+		await _frames(5)
+		# v8.5: the tap opens the stake picker FIRST — matchmaking
+		# only starts once a stake is chosen and confirmed.
+		var edit := _find_line_edit(_main, "StakeEdit")
+		_check("D: Carrom opens the stake picker first", edit != null)
+		if edit != null:
+			edit.text = "100"
+			var find_btn := _find_button(_main, "FIND OPPONENT")
+			if find_btn != null:
+				find_btn.pressed.emit()
+			await _frames(5)
 		# Synchronous check: matchmaking HAS started (2P auto-connect).
 		var mm: bool = _main._searching_active and _main._vs != null
 		_check("D: Carrom starts 2P matchmaking", mm)

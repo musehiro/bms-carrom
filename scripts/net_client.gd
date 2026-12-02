@@ -45,6 +45,8 @@ extends Node
 ##   C->S {"type":"lobby_leave"}           (leave the lobby; room dissolves)
 ##   C->S {"type":"shot","sx":float,"dx":float,"dy":float,"power":float}
 ##   S->C {"type":"shot", ...same...}            (relayed to the opponent)
+##   C->S {"type":"aim","sx":float,"sy":float,"dx":float,"dy":float,"power":float,"aiming":bool}
+##   S->C {"type":"aim", ...same...}             (live aim, v8.5 — best-effort)
 ##   C->S {"type":"state", ...}                  (snapshot after settling)
 ##   S->C {"type":"state", ...}                  (relayed)
 ##   C->S {"type":"forfeit"}  /  S->C {"type":"opponent_left"}
@@ -114,6 +116,12 @@ signal auth_result_received(data: Dictionary)
 signal result_ack_received(data: Dictionary)
 signal turn_received(data: Dictionary)
 signal resync_requested(data: Dictionary)
+## v8.5 opposite sides: the shooter's live aim {type:"aim", sx, sy,
+## dx, dy, power, aiming} — striker slide + aim arrow/guide while
+## they aim, so the peer renders the opponent aiming on the far side
+## instead of only seeing the shot after it fires. Best-effort like
+## shot/state (throttled by the sender; a stale one is harmless).
+signal aim_received(data: Dictionary)
 ## Non-fatal matchmaking notice (2026-11-28): a join/validation problem
 ## worth showing the player WITHOUT killing the search — Main toasts it
 ## and the search keeps polling. queue_failed is fatal (it closes the
@@ -752,6 +760,8 @@ func _handle_host_message(sender: int, data: Dictionary) -> void:
 			shot_received.emit(data)
 		"state":
 			state_received.emit(data)
+		"aim":
+			aim_received.emit(data)
 		"lobby_ready":
 			lobby_ready_received.emit(data)
 		"lobby_leave":
@@ -2314,6 +2324,13 @@ func send_state(data: Dictionary) -> void:
 	data["type"] = "state"
 	_send(data)
 
+## v8.5: broadcast the local player's live aim (striker position +
+## aim direction/power) while aiming/sliding on their turn. The peer
+## renders it on the far side; best-effort, never sequenced.
+func send_aim(data: Dictionary) -> void:
+	data["type"] = "aim"
+	_send(data)
+
 func send_forfeit() -> void:
 	_send({"type": "forfeit"})
 
@@ -2444,6 +2461,8 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 			shot_received.emit(data)
 		"state":
 			state_received.emit(data)
+		"aim":
+			aim_received.emit(data)
 		"forfeit":
 			last_opponent_left_seat = sender_seat
 			opponent_left.emit()

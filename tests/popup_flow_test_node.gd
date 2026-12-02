@@ -18,10 +18,12 @@ extends Node
 ##   F1b: real tap on BACK returns to the home screen
 ##   F2: real tap on PLAY WITH A BOT shows the loading screen (no difficulty popup)
 ##   F3: after the loading screen a solo match starts vs a random bot
-##   F4: real tap on the home Carrom button starts the VS pairing
-##      screen at stake 100 with NO stake picker and NO bot fallback
-##      after 12 s; the VS back arrow cancels back to the home screen
-##   F5: real tap on the home 2v2 button starts the 4p VS screen
+##   F4: real tap on the home Carrom button opens the stake picker
+##      first (v8.5 fault 5), then 100 + FIND OPPONENT starts the VS
+##      pairing screen at stake 100 with NO bot fallback after 12 s;
+##      the VS back arrow cancels back to the home screen
+##   F5: real tap on the home 2v2 button opens the stake picker
+##      first, then 100 + FIND OPPONENT starts the 4p VS screen
 ##      (2 cards per side), and the back arrow leaves the search
 ##   L3: the stake-picker lobby (legacy path) still opens the stake
 ##      picker and the 2P/4P choice.
@@ -225,9 +227,10 @@ func _run() -> void:
 	_check("F3: loading finishes and a solo match starts", _main._match != null)
 	if _main._match != null:
 		_check("F3: solo match is free (no stake)", _main._match.your_stake == 0 and _main._match.mode == "solo")
-	# --- F4 (v12): the home Carrom button auto-connects — NO stake
-	# picker, straight to the VS pairing screen at stake 100 (the
-	# FINDING OPPONENT popup + 12 s BOT fallback are gone) ---
+	# --- F4 (v12 + v8.5 fault 5): the home Carrom button opens the
+	# stake picker FIRST — choose 100, FIND OPPONENT, and the VS
+	# pairing screen opens at stake 100 (the FINDING OPPONENT popup
+	# + 12 s BOT fallback are gone) ---
 	_main._show_home()
 	await _frames(5)
 	home = _main._home
@@ -240,7 +243,13 @@ func _run() -> void:
 	await _tap(_center(carrom_btn))
 	var picker_btn := _find_button(_main, "100")
 	print("INFO: after Carrom tap: vs=", _main._vs, " active=", _main._vs_active, " stake=", _main._search_stake, " picker100=", picker_btn)
-	_check("F4: Carrom skips the stake picker (no 100 quick button)", picker_btn == null)
+	_check("F4: Carrom opens the stake picker (100 quick button)", picker_btn != null)
+	if picker_btn != null:
+		await _tap(_center(picker_btn))
+		var find_btn := _find_button(_main, "FIND OPPONENT")
+		_check("F4: stake picker has FIND OPPONENT", find_btn != null)
+		if find_btn != null:
+			await _tap(_center(find_btn))
 	_check("F4: Carrom starts the VS pairing screen", _main._vs != null and _main._vs_active)
 	_check("F4: search stake is 100", _main._search_stake == 100)
 	if _main._vs != null:
@@ -259,8 +268,9 @@ func _run() -> void:
 			print("INFO: after VS back tap: vs=", _main._vs, " home=", _main._home)
 			_check("F4: VS back arrow cancels the search", _main._vs == null and not _main._searching_active)
 			_check("F4: VS back arrow returns to home", _main._home != null)
-	# --- F5 (v12): the home 2v2 button auto-connects to the 4p
-	# VS screen (2 cards per side), and the back arrow leaves it ---
+	# --- F5 (v12 + v8.5 fault 5): the home 2v2 button opens the stake
+	# picker FIRST — choose 100, FIND OPPONENT, and the 4p VS screen
+	# opens (2 cards per side); the back arrow leaves it ---
 	_main._show_home()
 	await _frames(5)
 	home = _main._home
@@ -273,6 +283,13 @@ func _run() -> void:
 		Net.queue_failed.disconnect(_main._on_queue_failed)
 	await _tap(_center(doubles_btn))
 	print("INFO: after 4 PLAYERS tap: vs=", _main._vs, " active=", _main._vs_active, " stake=", _main._search_stake)
+	var picker_btn5 := _find_button(_main, "100")
+	_check("F5: 4 PLAYERS opens the stake picker (100 quick button)", picker_btn5 != null)
+	if picker_btn5 != null:
+		await _tap(_center(picker_btn5))
+		var find_btn5 := _find_button(_main, "FIND OPPONENT")
+		if find_btn5 != null:
+			await _tap(_center(find_btn5))
 	_check("F5: 4 PLAYERS starts the VS pairing screen", _main._vs != null and _main._vs_active)
 	_check("F5: search stake is 100", _main._search_stake == 100)
 	_check("F5: 4p VS screen has two cards per side",

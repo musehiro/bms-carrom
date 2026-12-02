@@ -114,6 +114,9 @@ var _last_auth_seq := {} # sender seat -> last applied auth-result seq
 var _remote_shot_in_flight := false # a remote shot arrived, its
 	# settle snapshot has not landed yet — the (display) timer
 	# must not expire the shooter meanwhile
+var _last_shot_by_local := false # _shoot's by_local for the stroke
+	# now resolving — only the shooter broadcasts the end-of-shot
+	# snapshot (v8.5: the receiver's mirrored replay diverges).
 var _pending_remote_state: Dictionary = {} # state snapshot that
 	# arrived mid-shot: queued, applied in _resolve_shot (v8.4 —
 	# the old code dropped it outright)
@@ -225,6 +228,17 @@ var _striker_glide_t := 0.0
 var _striker_glide_shot: Dictionary = {} # remote shot waiting for its glide
 var _prev_striker_vel := Vector2.ZERO
 var _msg_timer := 0.0
+## v8.5 opposite sides: live-aim broadcast state (online only). The
+## local player's aim/slide is sent to the peer at most every
+## AIM_SEND_INTERVAL s while it changes, so the peer renders the
+## opponent aiming on the far side; _aim_last_sent is the last aim
+## actually sent, _aim_broadcast_on tracks whether the peer is
+## currently showing our guide (a release without a shot must send
+## one final aiming=false to clear it).
+const AIM_SEND_INTERVAL := 0.1
+var _aim_send_accum := 0.0
+var _aim_last_sent := {}
+var _aim_broadcast_on := false
 
 # HUD nodes.
 var _hud: CanvasLayer
@@ -237,6 +251,16 @@ var _msg_pill: PanelContainer
 var _opp_avatar_label: Label
 var _my_avatar_label: Label
 var _opp_coins_label: Label
+# v8.5 HUD: the top bar holds BOTH players side by side (opponent
+# left, owner right), each with a numeric score under the name.
+# _score_row is the 2p-only row under the names; _my_top_dots is the
+# owner's dots up there (the bottom panel keeps its own _my_dots).
+var _my_top_name_label: Label = null
+var _my_top_level_label: Label = null
+var _opp_score_label: Label = null
+var _my_score_label: Label = null
+var _my_top_dots: Dots = null
+var _score_row: HBoxContainer = null
 var _timer_bar: ProgressBar
 var _power_bar: ProgressBar
 # Power-bar easing target (Grok plan step 5, adapted): the drag sets
@@ -358,6 +382,8 @@ func _connect_net_signals() -> void:
 		net.result_ack_received.connect(_on_result_ack)
 	if not net.turn_received.is_connected(_on_turn_message):
 		net.turn_received.connect(_on_turn_message)
+	if not net.aim_received.is_connected(_on_remote_aim):
+		net.aim_received.connect(_on_remote_aim)
 	if not net.resync_requested.is_connected(_on_resync_requested):
 		net.resync_requested.connect(_on_resync_requested)
 
@@ -519,17 +545,17 @@ func _place_striker_for_turn() -> void:
 	_striker["vel"] = Vector2.ZERO
 	# baseline_pos works for every seat (bottom/top/left/right); for
 	# singles it is identical to the old baseline_y behaviour.
-	# v8 motion (online 2p): the shot protocol is absolute-space — the
-	# shooter always sends THEIR bottom-baseline coords (each phone
-	# normalises its local player to seat 0), so the opponent's shot
-	# also starts on the bottom baseline here. Placing the waiting
-	# striker on the top baseline (baseline_pos(turn)) made it
-	# teleport 418 px top->bottom the moment the remote shot arrived.
-	# In online 2p the waiting striker therefore always sits on the
-	# local (bottom) baseline. Solo/tour keep the top (the AI aims
-	# from baseline_y(1)) and 4p keeps the real seats.
-	if mode == "online" and player_count == 2:
-		seat = local_seat
+	# v8.5 opposite sides: the waiting striker sits on the SHOOTER's
+	# own baseline — bottom on my turn, top on the opponent's (and
+	# the bot's, in solo/tour), left/right on the real 4p seats — so
+	# the striker SWITCHES SIDES every turn and each phone watches
+	# the opponent shoot from the far side. The v8 motion rule that
+	# parked the online-2p waiting striker on the local (bottom)
+	# baseline is gone: it existed because the shot protocol is
+	# absolute-space and the shot arrived in bottom coords, which
+	# teleported a top-waiting striker 418 px. The shot is now
+	# MIRRORED on receipt (_on_remote_shot), so it starts on the
+	# same top baseline the striker already waits on — no teleport.
 	_striker["pos"] = CarromPhysics.baseline_pos(seat)
 	board_view.aim_visible = false
 	_sync_slider_to_striker()
@@ -768,8 +794,16 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 	# marks the match really started. A timeout resolve is NOT a shot
 	# and never sets this (see _resolve_shot(true)).
 	_any_real_shot = true
+	_last_shot_by_local = by_local
 	phase = "shooting"
 	_refresh_slider_state()
+	# v8.5: shooting ends aiming — the guide (local, bot or remote)
+	# goes away the moment the stroke starts, never during flight.
+	# The live-aim broadcast ends with it (the shot message now
+	# carries the stroke; no stale aiming=false follows it).
+	board_view.aim_visible = false
+	board_view.pocket_glow = -1
+	_aim_broadcast_on = false
 	# v8 motion: the replay speed is the SHOOTER's striker speed. The
 	# shot message carries it ("spd", below), so both phones replay
 	# the same velocity even with different strikers equipped (force
@@ -931,7 +965,18 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 	# that the board is free (it was queued, not dropped — see
 	# _on_remote_state), BEFORE my own snapshot goes out.
 	_apply_pending_remote_state()
-	if net:
+	# v8.5: only the SHOOTER broadcasts the end-of-shot snapshot.
+	# The receiver's replay is the 180° mirror of the shooter's, and
+	# the fixed-step solver resolves collisions in index order — so
+	# mirrored replays DIVERGE (a break scatters ~200 px apart on the
+	# two phones, though both pocket the same coins). The receiver's
+	# snapshot is therefore NOT the same board: if it echoed its own
+	# divergent result back, the shooter would be yanked to it and
+	# the two boards would sit diverged until the next shot. The
+	# shooter's snapshot is the one truth; the receiver applies it
+	# (above) and sends nothing. A timeout resolves nothing (no shot
+	# was taken) and sends nothing either.
+	if net and not from_timeout and _last_shot_by_local:
 		net.send_state(_serialize_state())
 	# v8.4: the authority broadcasts the new turn + its fixed length
 	# after every resolve, so the peer applies the turn from the
@@ -1053,6 +1098,38 @@ func _translate_remote_seat(seat: int) -> int:
 		return 1 - seat
 	return seat
 
+## v8.5 OPPOSITE SIDES: the two players shoot from opposite sides —
+## I shoot from the BOTTOM, the opponent from the TOP (and vice versa
+## on their phone). Each phone renders ITSELF at the bottom and the
+## opponent at the top, but the wire protocol stays absolute-space:
+## the sender always sends THEIR bottom-baseline coords (each phone
+## normalises its local player to seat 0). A received position or
+## direction is therefore rotated 180° about the board centre before
+## it is rendered here — the opponent's striker, aim and shot land on
+## the top side. 4p seats are real board positions on both phones, so
+## nothing mirrors there. The same mirror applies to state-snapshot
+## piece positions: my board is the 180° mirror of the peer's. The
+## mirrored replay itself is NOT exact — the fixed-step solver
+## resolves collisions in index order, so a mirrored break scatters
+## ~200 px apart — which is why the shooter's snapshot (not the
+## replay) is the one truth the receiver eases to.
+static func _mirror_board_pos(p: Vector2) -> Vector2:
+	return Vector2(2.0 * CarromPhysics.BOARD_CENTER.x - p.x, 2.0 * CarromPhysics.BOARD_CENTER.y - p.y)
+
+## Mirror a received board position into my frame (2p online only).
+func _mirror_remote_pos(p: Vector2) -> Vector2:
+	if mode == "online" and player_count == 2:
+		return _mirror_board_pos(p)
+	return p
+
+## Mirror a received direction into my frame (2p online only): the
+## sender shooting "up" from their bottom is me seeing them shoot
+## "down" from the top.
+func _mirror_remote_dir(d: Vector2) -> Vector2:
+	if mode == "online" and player_count == 2:
+		return -d
+	return d
+
 func _on_turn_message(data: Dictionary) -> void:
 	if mode != "online" or _is_turn_authority():
 		return
@@ -1103,9 +1180,12 @@ func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 		return
 	# The sender's striker position travels with the shot (v6). Old 2p
 	# messages only carry sx: fall back to the shooter's baseline.
+	# v8.5: the position travels in the SENDER's frame (their bottom
+	# baseline) — mirror it to the opposite side here, so the shot
+	# starts on the top baseline where the waiting striker sits.
 	var target := Vector2.ZERO
 	if data.has("sy"):
-		target = Vector2(float(data["sx"]), float(data["sy"]))
+		target = _mirror_remote_pos(Vector2(float(data["sx"]), float(data["sy"])))
 	else:
 		# L7: the shooter's seat travels in the message — use its
 		# full baseline (left/right seats vary in x, not y). The old
@@ -1135,7 +1215,14 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 	if phase != "place" or int(rules_state["turn"]) == local_seat:
 		return
 	_striker["pos"] = target
-	_shoot(Vector2(float(data["dx"]), float(data["dy"])), float(data["power"]), false, float(data.get("spd", -1.0)))
+	# v8.5: the shot replaces the live aim picture — the guide goes
+	# away the moment the stroke starts (same as the local release).
+	board_view.aim_visible = false
+	board_view.pocket_glow = -1
+	# v8.5: the direction travels in the SENDER's frame — mirror it
+	# (2p online), so a shot aimed "up" from their bottom plays
+	# "down" from the top here.
+	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)))
 
 ## Play a remote shot that arrived while the board was settling (see
 ## _on_remote_shot). Called at the end of _resolve_shot, once the
@@ -1155,6 +1242,84 @@ func _play_pending_remote_shot() -> void:
 	var pending := _pending_remote_shot
 	_pending_remote_shot = {}
 	_on_remote_shot(pending, true)
+
+## v8.5: render the opponent's LIVE aim on their (far) side — the
+## striker sliding along the top baseline plus the same orange aim
+## arrow + dotted trajectory guide the local player sees while aiming
+## (board_view draws it from aim_from/aim_dir/aim_power, so the peer
+## sees exactly how the shot is being lined up). Best-effort and
+## unsequenced: a stale aim is harmless — the shot message that
+## follows replays the real stroke, and _start_remote_shot clears
+## the guide. Applies only on the remote player's turn in "place";
+## anything else (my turn, a shot in flight, game over) ignores it.
+func _on_remote_aim(data: Dictionary) -> void:
+	if mode != "online" or phase != "place" or result_shown:
+		return
+	if int(rules_state["turn"]) == local_seat:
+		return
+	if _striker == null or board_view == null:
+		return
+	# A state ease in progress owns the piece positions — finish it
+	# first (it snaps to its targets), or it would drag the striker
+	# back toward the placed spot while the aim moves it.
+	_finish_remote_sync()
+	# The striker position travels in the SENDER's frame — mirror it
+	# to the far side (2p online); 4p seats are real, as received.
+	var pos := _mirror_remote_pos(Vector2(float(data.get("sx", 360.0)), float(data.get("sy", 799.0))))
+	_striker["pos"] = pos
+	_striker["vel"] = Vector2.ZERO
+	if bool(data.get("aiming", false)):
+		var dir := _mirror_remote_dir(Vector2(float(data.get("dx", 0.0)), float(data.get("dy", -1.0))))
+		if dir.length() < 0.05:
+			board_view.aim_visible = false
+			board_view.pocket_glow = -1
+			return
+		board_view.aim_visible = true
+		board_view.aim_from = pos
+		board_view.aim_dir = dir.normalized()
+		board_view.aim_power = clampf(float(data.get("power", 0.0)), 0.0, 1.0)
+		board_view.aim_assist = false
+		board_view.pocket_glow = -1
+	else:
+		# Sliding only (or aim released): the striker follows, the
+		# guide stays hidden.
+		board_view.aim_visible = false
+		board_view.pocket_glow = -1
+
+## v8.5: broadcast my live aim/slide to the peer (online only) so
+## they watch me aim from my side. Runs from _process: while it is
+## my turn in "place", the striker position + aim direction/power
+## are sent at most every AIM_SEND_INTERVAL s and only when they
+## changed materially since the last send (idle turns send nothing).
+## The broadcast covers every way the striker moves — board-drag
+## slide, board-drag aim AND the slider below the board (all three
+## move _striker["pos"] / board_view.aim_visible, which is what is
+## compared). A release without a shot sends one final aiming=false
+## at once, so the peer's guide clears instead of freezing.
+func _maybe_send_aim(delta: float) -> void:
+	if mode != "online" or net == null or phase != "place" or not _is_local_turn() or result_shown:
+		return
+	if _striker == null or board_view == null:
+		return
+	var aiming := board_view.aim_visible
+	var pos: Vector2 = _striker["pos"]
+	var dir: Vector2 = _aim_dir
+	var power := _aim_power
+	var changed := false
+	if _aim_last_sent.is_empty():
+		changed = true
+	else:
+		var lp: Vector2 = _aim_last_sent["pos"]
+		var ld: Vector2 = _aim_last_sent["dir"]
+		if pos.distance_to(lp) > 4.0 or dir.distance_to(ld) > 0.02 or absf(power - float(_aim_last_sent["power"])) > 0.03 or bool(_aim_last_sent["aiming"]) != aiming:
+			changed = true
+	_aim_send_accum += delta
+	var cleared := _aim_broadcast_on and not aiming and not _dragging
+	if (changed and _aim_send_accum >= AIM_SEND_INTERVAL) or cleared:
+		_aim_send_accum = 0.0
+		_aim_last_sent = {"pos": pos, "dir": dir, "power": power, "aiming": aiming}
+		_aim_broadcast_on = aiming
+		net.send_aim({"sx": pos.x, "sy": pos.y, "dx": dir.x, "dy": dir.y, "power": power, "aiming": aiming})
 
 func _cancel_striker_glide() -> void:
 	_striker_glide_shot = {}
@@ -1235,7 +1400,10 @@ func _on_remote_state(data: Dictionary) -> void:
 		if String((pieces[i] as Dictionary)["kind"]) == "striker":
 			targets.append((pieces[i] as Dictionary)["pos"])
 		else:
-			targets.append(Vector2(float(sp2["x"]), float(sp2["y"])))
+			# v8.5: snapshot positions travel in the SENDER's frame
+			# — mirror them (2p online), so the ease lands on my
+			# board, the 180° mirror of theirs. 4p: as received.
+			targets.append(_mirror_remote_pos(Vector2(float(sp2["x"]), float(sp2["y"]))))
 	_start_remote_sync(targets)
 	# v8.4: the resync may have moved the turn back to the remote
 	# side — replay a shot that was queued on a turn mismatch.
@@ -1441,6 +1609,9 @@ func _process(delta: float) -> void:
 		# AI move.
 		if _is_local_ai_mode() and int(rules_state["turn"]) != local_seat:
 			_run_ai(delta)
+		# v8.5: broadcast my live aim/slide to the peer (online
+		# only) — the peer renders my aiming on the far side.
+		_maybe_send_aim(delta)
 	_update_timer_bar()
 	# v8.4: the authority re-sends its result every 2 s until the
 	# peer acks it (the relay is best-effort — a dropped result
@@ -1552,6 +1723,18 @@ func _run_ai(delta: float) -> void:
 		# Slide the striker to the chosen x, then shoot.
 		var target_x: float = _ai_shot["striker_x"]
 		_striker["pos"].x = move_toward(_striker["pos"].x, target_x, 900.0 * delta)
+		# v8.5: the bot's aim is VISIBLE on its (top) side — the same
+		# orange arrow + dotted guide the player sees while aiming,
+		# from the bot's striker position, so the player watches the
+		# bot line the shot up instead of the striker just firing.
+		# _shoot clears the guide the moment the stroke starts.
+		var bdir: Vector2 = _ai_shot["dir"]
+		board_view.aim_visible = true
+		board_view.aim_from = _striker["pos"]
+		board_view.aim_dir = bdir
+		board_view.aim_power = float(_ai_shot["power"])
+		board_view.aim_assist = false
+		board_view.pocket_glow = _lined_up_pocket(bdir)
 		if absf(_striker["pos"].x - target_x) < 2.0:
 			_ai_stage = 0
 			_shoot(_ai_shot["dir"], _ai_shot["power"], false)
@@ -2318,43 +2501,178 @@ func _build_hud() -> void:
 	_opp_panel.add_child(opp_box)
 	var opp_top := HBoxContainer.new()
 	opp_top.name = "OppTop"
-	# Gold avatar circle (reference top bar) — initial refreshed in
-	# _update_hud alongside the name.
-	var opp_avatar := PanelContainer.new()
-	opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
-	opp_avatar.custom_minimum_size = Vector2(52, 52)
-	_opp_avatar_label = Label.new()
-	_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
-	_opp_avatar_label.add_theme_font_size_override("font_size", 26)
-	_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-	_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	opp_avatar.add_child(_opp_avatar_label)
-	opp_top.add_child(opp_avatar)
-	var opp_name := Label.new()
-	opp_name.text = "Opponent"
-	opp_name.name = "OppName"
-	opp_name.add_theme_font_size_override("font_size", 24)
-	opp_name.add_theme_color_override("font_color", UiKit.TEXT)
-	opp_top.add_child(opp_name)
-	_opp_name_label = opp_name
-	var opp_lv := Label.new()
-	opp_lv.text = "Lv 1"
-	opp_lv.name = "OppLevel"
-	opp_lv.add_theme_font_size_override("font_size", 20)
-	opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	opp_top.add_child(opp_lv)
-	# Coins (local balance, reference top bar) — refreshed in _update_hud.
-	var opp_spacer := Control.new()
-	opp_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	opp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	opp_top.add_child(opp_spacer)
-	_opp_coins_label = Label.new()
-	_opp_coins_label.text = "◉ %d" % Save.coins
-	_opp_coins_label.add_theme_font_size_override("font_size", 22)
-	_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	opp_top.add_child(_opp_coins_label)
+	opp_top.add_theme_constant_override("separation", 8)
+	# v8.5 HUD: the top bar holds BOTH players side by side — the
+	# opponent on the LEFT, the phone's owner on the RIGHT — each
+	# with a numeric score underneath the name (ScoreRow below).
+	# Mirroring is automatic: the local frame always seats the local
+	# player at 0, so the owner group is built from Save.player_name
+	# on every phone and the other phone shows its own owner on the
+	# right.
+	# 2p avatars are 40 px (two groups share one row); the 4p row
+	# below keeps the old 52 px single-group layout untouched.
+	if player_count == 2:
+		var opp_avatar := PanelContainer.new()
+		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 20, 2))
+		opp_avatar.custom_minimum_size = Vector2(40, 40)
+		_opp_avatar_label = Label.new()
+		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
+		_opp_avatar_label.add_theme_font_size_override("font_size", 22)
+		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		opp_avatar.add_child(_opp_avatar_label)
+		opp_top.add_child(opp_avatar)
+		var opp_name := Label.new()
+		opp_name.text = "Opponent"
+		opp_name.name = "OppName"
+		opp_name.add_theme_font_size_override("font_size", 20)
+		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
+		# The name yields, never overflows: it expands into the free
+		# width and clips with an ellipsis (the v8.1 prompt lesson —
+		# clamp to the viewport instead of forcing the bar wider).
+		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_name.clip_text = true
+		opp_top.add_child(opp_name)
+		_opp_name_label = opp_name
+		var opp_lv := Label.new()
+		opp_lv.text = "Lv 1"
+		opp_lv.name = "OppLevel"
+		opp_lv.add_theme_font_size_override("font_size", 18)
+		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(opp_lv)
+		# Thin divider between the two player blocks.
+		var divider := ColorRect.new()
+		divider.color = Color(0.85, 0.65, 0.15, 0.55)
+		divider.custom_minimum_size = Vector2(2, 36)
+		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(divider)
+		var my_top_avatar := PanelContainer.new()
+		my_top_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 20, 2))
+		my_top_avatar.custom_minimum_size = Vector2(40, 40)
+		var my_top_avatar_label := Label.new()
+		my_top_avatar_label.text = Save.player_name.substr(0, 1).to_upper()
+		my_top_avatar_label.add_theme_font_size_override("font_size", 22)
+		my_top_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+		my_top_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		my_top_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		my_top_avatar.add_child(my_top_avatar_label)
+		opp_top.add_child(my_top_avatar)
+		var my_top_name := Label.new()
+		my_top_name.name = "MyTopName"
+		my_top_name.text = Save.player_name
+		my_top_name.add_theme_font_size_override("font_size", 20)
+		my_top_name.add_theme_color_override("font_color", UiKit.TEXT)
+		my_top_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		my_top_name.clip_text = true
+		opp_top.add_child(my_top_name)
+		_my_top_name_label = my_top_name
+		var my_top_lv := Label.new()
+		my_top_lv.name = "MyTopLevel"
+		my_top_lv.text = "Lv %d" % Save.level()
+		my_top_lv.add_theme_font_size_override("font_size", 18)
+		my_top_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(my_top_lv)
+		_my_top_level_label = my_top_lv
+		# Coins (local balance, reference top bar) — refreshed in _update_hud.
+		_opp_coins_label = Label.new()
+		_opp_coins_label.text = "◉ %d" % Save.coins
+		_opp_coins_label.add_theme_font_size_override("font_size", 18)
+		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(_opp_coins_label)
+	else:
+		# Gold avatar circle (reference top bar) — initial refreshed in
+		# _update_hud alongside the name.
+		var opp_avatar := PanelContainer.new()
+		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
+		opp_avatar.custom_minimum_size = Vector2(52, 52)
+		_opp_avatar_label = Label.new()
+		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
+		_opp_avatar_label.add_theme_font_size_override("font_size", 26)
+		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		opp_avatar.add_child(_opp_avatar_label)
+		opp_top.add_child(opp_avatar)
+		var opp_name := Label.new()
+		opp_name.text = "Opponent"
+		opp_name.name = "OppName"
+		opp_name.add_theme_font_size_override("font_size", 24)
+		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
+		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_name.clip_text = true
+		opp_top.add_child(opp_name)
+		_opp_name_label = opp_name
+		var opp_lv := Label.new()
+		opp_lv.text = "Lv 1"
+		opp_lv.name = "OppLevel"
+		opp_lv.add_theme_font_size_override("font_size", 20)
+		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(opp_lv)
+		# Coins (local balance, reference top bar) — refreshed in _update_hud.
+		var opp_spacer := Control.new()
+		opp_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(opp_spacer)
+		_opp_coins_label = Label.new()
+		_opp_coins_label.text = "◉ %d" % Save.coins
+		_opp_coins_label.add_theme_font_size_override("font_size", 22)
+		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(_opp_coins_label)
+		# v8.5: the first-listed player's team score at the row's end.
+		var opp_score_4p := Label.new()
+		opp_score_4p.name = "OppScore"
+		opp_score_4p.text = "Points: 0"
+		opp_score_4p.add_theme_font_size_override("font_size", 18)
+		opp_score_4p.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(opp_score_4p)
 	opp_box.add_child(opp_top)
+	# v8.5 (2p): numeric score under EACH name — one half per player,
+	# split exactly down the middle so each score sits under its own
+	# name. The dots ride in the same row. Scores come from the
+	# shared rules state (see _update_hud), so both phones show both
+	# scores live with no local-only counting.
+	if player_count == 2:
+		_score_row = HBoxContainer.new()
+		_score_row.name = "ScoreRow"
+		_score_row.add_theme_constant_override("separation", 12)
+		var opp_score_half := HBoxContainer.new()
+		opp_score_half.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_score_half.add_theme_constant_override("separation", 8)
+		_opp_score_label = Label.new()
+		_opp_score_label.name = "OppScore"
+		_opp_score_label.text = "Points: 0"
+		_opp_score_label.add_theme_font_size_override("font_size", 18)
+		_opp_score_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_opp_score_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_opp_score_label.clip_text = true
+		_opp_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_score_half.add_child(_opp_score_label)
+		_opp_dots = Dots.new()
+		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_dots.color = Color(0.15, 0.15, 0.17)
+		_opp_dots.custom_minimum_size = Vector2(200, 20)
+		opp_score_half.add_child(_opp_dots)
+		_score_row.add_child(opp_score_half)
+		var my_score_half := HBoxContainer.new()
+		my_score_half.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		my_score_half.add_theme_constant_override("separation", 8)
+		_my_score_label = Label.new()
+		_my_score_label.name = "MyScore"
+		_my_score_label.text = "Points: 0"
+		_my_score_label.add_theme_font_size_override("font_size", 18)
+		_my_score_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_my_score_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_my_score_label.clip_text = true
+		_my_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		my_score_half.add_child(_my_score_label)
+		_my_top_dots = Dots.new()
+		_my_top_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_my_top_dots.color = Color(0.94, 0.92, 0.86)
+		_my_top_dots.custom_minimum_size = Vector2(200, 20)
+		my_score_half.add_child(_my_top_dots)
+		_score_row.add_child(my_score_half)
+		opp_box.add_child(_score_row)
 	# 4p doubles: two more rows so all three other players are listed
 	# (partner + two opponents, seat order). Names are set in _update_hud.
 	if player_count == 4:
@@ -2366,6 +2684,8 @@ func _build_hud() -> void:
 			nm.text = "Player"
 			nm.add_theme_font_size_override("font_size", 20)
 			nm.add_theme_color_override("font_color", UiKit.TEXT)
+			nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nm.clip_text = true
 			row.add_child(nm)
 			var lv := Label.new()
 			lv.name = "OppLevel%d" % k
@@ -2373,6 +2693,18 @@ func _build_hud() -> void:
 			lv.add_theme_font_size_override("font_size", 18)
 			lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 			row.add_child(lv)
+			# v8.5: that player's team score at the row's end (names
+			# are set in _update_hud alongside the score).
+			var row_spacer := Control.new()
+			row_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(row_spacer)
+			var sc := Label.new()
+			sc.name = "OppScore%d" % k
+			sc.text = "Points: 0"
+			sc.add_theme_font_size_override("font_size", 18)
+			sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+			row.add_child(sc)
 			opp_box.add_child(row)
 	# Online: show both stakes under the opponent name so the pot is
 	# visible for the whole match. Tour shows the same line (the bot
@@ -2387,12 +2719,19 @@ func _build_hud() -> void:
 			stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
 		stake_l.add_theme_font_size_override("font_size", 18)
 		stake_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		# v8.5: the stake line wraps instead of forcing the panel
+		# wider than the viewport (same overflow class as the
+		# bottom-bar fix below).
+		stake_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		opp_box.add_child(stake_l)
-	_opp_dots = Dots.new()
-	_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_opp_dots.color = Color(0.15, 0.15, 0.17)
-	_opp_dots.custom_minimum_size = Vector2(200, 24)
-	opp_box.add_child(_opp_dots)
+	# 4p only: the dots ride under the rows. (2p dots live in the
+	# ScoreRow halves built above.)
+	if player_count == 4:
+		_opp_dots = Dots.new()
+		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_dots.color = Color(0.15, 0.15, 0.17)
+		_opp_dots.custom_minimum_size = Vector2(200, 24)
+		opp_box.add_child(_opp_dots)
 	# Turn banner: dark pill with a gold border (reference in-game
 	# screen). The pill is the positioned node; the label lives inside
 	# it. Height 40 px fits the 40 px gap to the timer bar below.
@@ -2552,7 +2891,19 @@ func _build_hud() -> void:
 	root.add_child(_my_panel)
 	var my_box := VBoxContainer.new()
 	_my_panel.add_child(my_box)
+	# v8.5 bottom-bar fit (fault 3): the Dec 2 screenshot showed this
+	# row CUT OFF at the right edge — AIM ON + pause half off-screen
+	# at 720 px wide. Same overflow class as the v8.1 prompt bug
+	# (fixed by clamping to viewport −48 px): the row's fixed-size
+	# children (avatar, level, colour, AIM switch, pause) used to
+	# outgrow the panel because the name label never yielded. Now
+	# the name EXPANDS into the free width and CLIPS (ellipsis)
+	# instead of forcing the row wider, the fixed controls are
+	# slightly smaller, and the panel itself already spans only
+	# viewport −32 px (16 px margins). Long names truncate; the
+	# switch and pause always stay fully visible and tappable.
 	var my_top := HBoxContainer.new()
+	my_top.add_theme_constant_override("separation", 8)
 	# Gold avatar circle (reference bottom bar).
 	var my_avatar := PanelContainer.new()
 	my_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
@@ -2568,13 +2919,16 @@ func _build_hud() -> void:
 	var my_name := Label.new()
 	my_name.name = "MyName"
 	my_name.text = Save.player_name + " (YOU)"
-	my_name.add_theme_font_size_override("font_size", 24)
+	my_name.add_theme_font_size_override("font_size", 22)
 	my_name.add_theme_color_override("font_color", UiKit.TEXT)
+	my_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	my_name.clip_text = true
 	my_top.add_child(my_name)
 	_my_name_label = my_name
 	var my_lv := Label.new()
+	my_lv.name = "MyLevel"
 	my_lv.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
-	my_lv.add_theme_font_size_override("font_size", 20)
+	my_lv.add_theme_font_size_override("font_size", 18)
 	my_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	my_top.add_child(my_lv)
 	# v8.4: persistent colour indicator — "YOU ARE ● WHITE/BLACK"
@@ -2582,7 +2936,7 @@ func _build_hud() -> void:
 	# showed the colour of whoever's turn it was, unlabeled).
 	_my_color_label = Label.new()
 	_my_color_label.name = "MyColour"
-	_my_color_label.add_theme_font_size_override("font_size", 20)
+	_my_color_label.add_theme_font_size_override("font_size", 18)
 	_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	my_top.add_child(_my_color_label)
 	# Aim-line switch (user 2026-11-30): bottom panel, right side,
@@ -2594,13 +2948,14 @@ func _build_hud() -> void:
 	_aim_toggle.name = "AimToggle"
 	_aim_toggle.toggle_mode = true
 	_aim_toggle.button_pressed = Save.aim_line_on
-	_aim_toggle.custom_minimum_size = Vector2(118, 44)
-	_aim_toggle.add_theme_font_size_override("font_size", 20)
+	_aim_toggle.custom_minimum_size = Vector2(104, 44)
+	_aim_toggle.add_theme_font_size_override("font_size", 18)
 	_aim_toggle.toggled.connect(_on_aim_toggle)
 	my_top.add_child(_aim_toggle)
 	_refresh_aim_toggle()
 	var pause := UiKit.dark_button("II", 22)
-	pause.custom_minimum_size = Vector2(56, 44)
+	pause.name = "PauseButton"
+	pause.custom_minimum_size = Vector2(48, 44)
 	pause.pressed.connect(_on_pause_pressed)
 	my_top.add_child(pause)
 	my_box.add_child(my_top)
@@ -2615,6 +2970,7 @@ func _build_hud() -> void:
 	_points_label = UiKit.muted_label("", 18)
 	_points_label.name = "PointsLine"
 	_points_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_points_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	my_box.add_child(_points_label)
 	# Gold-check round 3 (F2): mode hint shown under the own name for the
 	# first 5 s of the match, then swapped for the live points line (their
@@ -2622,9 +2978,11 @@ func _build_hud() -> void:
 	_mode_hint_label = UiKit.muted_label("Clear your coins — cover the queen to win", 16)
 	_mode_hint_label.name = "ModeHint"
 	_mode_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mode_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mode_hint_label.visible = false
 	my_box.add_child(_mode_hint_label)
 	var hint := UiKit.muted_label("Drag the striker to slide • Hold it, then pull any way to aim • Release to shoot", 16)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	my_box.add_child(hint)
 
 ## Aim-line switch handler (user 2026-11-30): visibility ONLY.
@@ -2703,6 +3061,72 @@ func _show_message(text: String, seconds: float) -> void:
 ## the stake line / dots), with the taller 4p panel geometry.
 func _ensure_opp_rows() -> void:
 	var opp_box: VBoxContainer = _opp_panel.get_node("OppBox")
+	# v8.5: a HUD built as 2p that is re-derived to 4p (setup_4p
+	# after add_child — the F2 layer-2 safety path; production always
+	# sets up 4p before add_child) must lose the 2p split top row
+	# and score row, or the 4p panel would show the owner's block
+	# and 2p-semantics scores. Rebuild OppTop as the legacy 4p
+	# single-group row and the dots as the trailing row, so the
+	# converted HUD matches a natively built 4p HUD. free() (not
+	# queue_free) so the 4p branch below reads the NEW nodes in this
+	# same _update_hud call.
+	if _score_row != null:
+		_score_row.free()
+		_score_row = null
+		_opp_score_label = null
+		_my_score_label = null
+		_my_top_dots = null
+		_my_top_name_label = null
+		_my_top_level_label = null
+		var opp_top: HBoxContainer = _opp_panel.get_node("OppBox/OppTop")
+		for child in opp_top.get_children():
+			child.free()
+		var opp_avatar := PanelContainer.new()
+		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
+		opp_avatar.custom_minimum_size = Vector2(52, 52)
+		_opp_avatar_label = Label.new()
+		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
+		_opp_avatar_label.add_theme_font_size_override("font_size", 26)
+		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		opp_avatar.add_child(_opp_avatar_label)
+		opp_top.add_child(opp_avatar)
+		var opp_name := Label.new()
+		opp_name.text = "Opponent"
+		opp_name.name = "OppName"
+		opp_name.add_theme_font_size_override("font_size", 24)
+		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
+		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_name.clip_text = true
+		opp_top.add_child(opp_name)
+		_opp_name_label = opp_name
+		var opp_lv := Label.new()
+		opp_lv.text = "Lv 1"
+		opp_lv.name = "OppLevel"
+		opp_lv.add_theme_font_size_override("font_size", 20)
+		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(opp_lv)
+		var opp_spacer := Control.new()
+		opp_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(opp_spacer)
+		_opp_coins_label = Label.new()
+		_opp_coins_label.text = "◉ %d" % Save.coins
+		_opp_coins_label.add_theme_font_size_override("font_size", 22)
+		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(_opp_coins_label)
+		var opp_score_4p := Label.new()
+		opp_score_4p.name = "OppScore"
+		opp_score_4p.text = "Points: 0"
+		opp_score_4p.add_theme_font_size_override("font_size", 18)
+		opp_score_4p.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_top.add_child(opp_score_4p)
+		_opp_dots = Dots.new()
+		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_dots.color = Color(0.15, 0.15, 0.17)
+		_opp_dots.custom_minimum_size = Vector2(200, 24)
+		opp_box.add_child(_opp_dots)
 	for k in range(1, 3):
 		if opp_box.get_node_or_null("OppRow%d" % k) != null:
 			continue
@@ -2713,6 +3137,8 @@ func _ensure_opp_rows() -> void:
 		nm.text = "Player"
 		nm.add_theme_font_size_override("font_size", 20)
 		nm.add_theme_color_override("font_color", UiKit.TEXT)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nm.clip_text = true
 		row.add_child(nm)
 		var lv := Label.new()
 		lv.name = "OppLevel%d" % k
@@ -2720,6 +3146,17 @@ func _ensure_opp_rows() -> void:
 		lv.add_theme_font_size_override("font_size", 18)
 		lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		row.add_child(lv)
+		# v8.5: same team-score label as _build_hud's 4p rows.
+		var row_spacer := Control.new()
+		row_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(row_spacer)
+		var sc := Label.new()
+		sc.name = "OppScore%d" % k
+		sc.text = "Points: 0"
+		sc.add_theme_font_size_override("font_size", 18)
+		sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		row.add_child(sc)
 		opp_box.add_child(row)
 		opp_box.move_child(row, k)
 	_opp_panel.offset_bottom = 186
@@ -2762,9 +3199,15 @@ func _update_hud() -> void:
 				stake_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				stake_l.add_theme_font_size_override("font_size", 18)
 				stake_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+				stake_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				opp_box.add_child(stake_l)
-				# Keep it above the dots, as _build_hud lays it out.
-				opp_box.move_child(stake_l, _opp_dots.get_index())
+				# Keep it under the names/scores and above the dots:
+				# 2p has the ScoreRow (dots live inside it), 4p has
+				# the trailing dots row.
+				if _score_row != null:
+					opp_box.move_child(stake_l, _score_row.get_index() + 1)
+				elif _opp_dots != null:
+					opp_box.move_child(stake_l, _opp_dots.get_index())
 			if player_count == 4:
 				stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
 			else:
@@ -2799,6 +3242,15 @@ func _update_hud() -> void:
 				lv = _opp_panel.get_node("OppBox/OppRow%d/OppLevel%d" % [k, k])
 			nm.text = "%s (%s)" % [String(p.get("name", "Player")), tag]
 			lv.text = "Lv %d" % int(p.get("level", 1))
+			# v8.5: that player's TEAM score beside the name (doubles
+			# show the team score for both teammates, like the dots).
+			var sc: Label
+			if k == 0:
+				sc = _opp_panel.get_node_or_null("OppBox/OppTop/OppScore")
+			else:
+				sc = _opp_panel.get_node_or_null("OppBox/OppRow%d/OppScore%d" % [k, k])
+			if sc != null:
+				sc.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, seat)
 		# Avatar shows the first listed player (the OppTop row).
 		if _opp_avatar_label != null and others.size() > 0:
 			var top_p: Dictionary = players4[others[0]]
@@ -2810,6 +3262,19 @@ func _update_hud() -> void:
 		opp_lv.text = "Lv %d" % opponent_level
 		if _opp_avatar_label != null:
 			_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
+		# v8.5: the owner's block on the RIGHT of the top bar.
+		if _my_top_name_label != null:
+			_my_top_name_label.text = Save.player_name
+		if _my_top_level_label != null:
+			_my_top_level_label.text = "Lv %d" % Save.level()
+		# v8.5: numeric scores under each name, from the SHARED
+		# rules state (synced by state snapshots + replayed shots)
+		# — NOT from local-only counts — so both phones show both
+		# scores live as pieces are pocketed.
+		if _opp_score_label != null:
+			_opp_score_label.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, 1 - local_seat)
+		if _my_score_label != null:
+			_my_score_label.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, local_seat)
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins
@@ -2826,6 +3291,12 @@ func _update_hud() -> void:
 	_my_dots.color = Color(0.15, 0.15, 0.17) if my_color == "black" else Color(0.94, 0.92, 0.86)
 	_opp_dots.queue_redraw()
 	_my_dots.queue_redraw()
+	# v8.5: the owner's dots in the top-right block mirror the bottom
+	# panel's dots (same team count, same colour).
+	if _my_top_dots != null:
+		_my_top_dots.filled = int(rules_state["pocketed"][my_team])
+		_my_top_dots.color = Color(0.15, 0.15, 0.17) if my_color == "black" else Color(0.94, 0.92, 0.86)
+		_my_top_dots.queue_redraw()
 	# v11 match points (§4): live running score in MY panel — online
 	# only. The dots above already show the TEAM count; the points
 	# line is MY OWN coins (10 each) + covered-queen bonus (25).
@@ -2868,3 +3339,6 @@ func _update_hud() -> void:
 			_opp_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat != local_seat else Color(0.55, 0.55, 0.55))
 		if _my_name_label != null:
 			_my_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))
+		# v8.5: the top-right owner name dims with the bottom name.
+		if _my_top_name_label != null:
+			_my_top_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))

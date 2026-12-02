@@ -127,13 +127,39 @@ func _has_icon_kind(node: Node, kind: String) -> bool:
 			return true
 	return false
 
+## The premium crown logo: the code-drawn PlayLogo, or (v8.5) the
+## baked crown board in the home art background.
 func _has_logo(node: Node) -> bool:
 	for n in node.get_children():
 		if n is PlayLogo:
 			return true
+		if n is TextureRect and n.name == "HomeArt":
+			var t := (n as TextureRect).texture
+			if t != null and t.resource_path == "res://art/bg_home_user.jpg":
+				return true
 		if _has_logo(n):
 			return true
 	return false
+
+## The home art background (v8.5): the TextureRect named HomeArt.
+func _find_home_art(node: Node) -> TextureRect:
+	for n in node.get_children():
+		if n is TextureRect and n.name == "HomeArt":
+			return n as TextureRect
+		var found := _find_home_art(n)
+		if found != null:
+			return found
+	return null
+
+## The ambience layer (v8.5): the HomeAmbient overlay.
+func _find_ambient(node: Node) -> HomeAmbient:
+	for n in node.get_children():
+		if n is HomeAmbient:
+			return n as HomeAmbient
+		var found := _find_ambient(n)
+		if found != null:
+			return found
+	return null
 
 func _restore() -> void:
 	Save.player_name = _orig_name
@@ -290,6 +316,47 @@ func _run() -> void:
 		_check("t0: map nearby -> nearby", probe.mode_flow("nearby") == "nearby", probe.mode_flow("nearby"))
 		_check("t0: unknown button maps to empty", probe.mode_flow("nope") == "", probe.mode_flow("nope"))
 	probe.queue_free()
+	# ---- T9: home ambience (v8.5, user request) — the lantern flame
+	# flickers, the side leaves sway, two ants walk the wood. All
+	# code-drawn over the baked art, below the live UI, never eating
+	# taps. Motion is measured over 2 s of ambient time, not frames
+	# (headless frames run unthrottled, so a frame count says nothing
+	# about elapsed game time).
+	var ambient := _find_ambient(home)
+	_check("t9: ambient layer present on the home", ambient != null)
+	var art := _find_home_art(home)
+	_check("t9: home art background present", art != null and art.texture != null and art.texture.resource_path == "res://art/bg_home_user.jpg", art.texture.resource_path if art != null and art.texture != null else "no art")
+	if ambient != null:
+		_check("t9: ambient never eats taps", ambient.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+		_check("t9: two ants", ambient.ant_count() == 2)
+		_check("t9: four leaves", ambient.leaf_count() == 4)
+		if art != null:
+			var expected := HomeAmbient.FLAME_CENTER * Vector2(art.size.x / 720.0, art.size.y / 1280.0)
+			_check("t9: flame sits on the painted lantern", ambient.flame_center().distance_to(expected) < 2.0, str(ambient.flame_center()))
+		var p0: Array = ambient.ant_positions()
+		var f0 := ambient.flame_flicker()
+		var a0: Array = ambient.leaf_angles()
+		var t0 := ambient.time()
+		var guard := 0
+		while ambient.time() - t0 < 2.0 and guard < 3000:
+			await _frames(1)
+			guard += 1
+		var p1: Array = ambient.ant_positions()
+		var f1 := ambient.flame_flicker()
+		var a1: Array = ambient.leaf_angles()
+		var moved := 0.0
+		for i in range(p0.size()):
+			moved = maxf(moved, absf((p1[i] as Vector2).x - (p0[i] as Vector2).x))
+		_check("t9: ants walk (position changes over 2 s)", moved > 1.0, str(moved))
+		var bounds: Vector2 = ambient.ant1_bounds()
+		_check("t9: ant 1 stays in its patrol band", (p1[0] as Vector2).x >= bounds.x - 0.5 and (p1[0] as Vector2).x <= bounds.y + 0.5, str(p1[0]))
+		_check("t9: flame flickers (flicker factor changes)", absf(f1 - f0) > 0.01, str(f1 - f0))
+		var sway := 0.0
+		for i in range(a0.size()):
+			sway = maxf(sway, absf(float(a1[i]) - float(a0[i])))
+		_check("t9: leaves sway (angle changes over 2 s)", sway > 0.01, str(sway))
+	else:
+		_check("t9: ambient layer found for its checks", false)
 	# ---- T7: settings popup (gear), last so the popup stays open ----
 	var gear := _find_icon_button(home, "gear")
 	if gear != null:

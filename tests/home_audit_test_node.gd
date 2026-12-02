@@ -708,35 +708,58 @@ func _test_scroll_reachability() -> void:
 	await _frames(2)
 
 # ---------------------------------------------------------- logo board
+# v8.5: the board + logo are the user's baked art (art/bg_home_user.jpg)
+# — the code-drawn board/logo are gone from the home, so this section
+# proves the baked art (its pixels, its place, no doubling) instead of
+# the code-drawn nodes. The PlayLogo readability constant stays pinned
+# (the class is still drawn by the play menu).
 func _test_logo_board() -> void:
 	var home := _new_home()
 	await _frames(3)
 	var board: Control = null
 	var logo: PlayLogo = null
+	var art: TextureRect = null
+	var spacer: Control = null
 	for n in _all(home):
 		if n is Control and n.has_method("board_rect") and n.has_method("board_rect_for"):
 			board = n as Control
 		if n is PlayLogo:
 			logo = n as PlayLogo
-	_check("audit logo: small carrom board present", board != null)
-	_check("audit logo: BMS CARROM logo present", logo != null)
-	if board != null and logo != null:
-		_check("audit logo: board is added before the logo (drawn behind it)",
-			board.get_index() < logo.get_index(), "%d vs %d" % [board.get_index(), logo.get_index()])
-		var brect: Rect2 = board.board_rect()
-		var board_global: Rect2 = board.get_global_transform() * brect
-		var logo_global := logo.get_global_rect()
-		_check("audit logo: logo overlaps the board",
-			board_global.intersects(logo_global), "%s vs %s" % [str(board_global), str(logo_global)])
-		_check("audit logo: logo centre sits on the board",
-			board_global.has_point(logo_global.get_center()), "%s centre %s" % [str(board_global), str(logo_global.get_center())])
-		_check("audit logo: board does not eat taps", board.mouse_filter == Control.MOUSE_FILTER_IGNORE)
-		_check("audit logo: logo does not eat taps", logo.mouse_filter == Control.MOUSE_FILTER_IGNORE)
-		var consts := (load("res://scripts/play_logo.gd") as GDScript).get_script_constant_map()
-		if consts.has("BMS_OUTLINE"):
-			var outline: Color = consts["BMS_OUTLINE"]
-			_check("audit logo: BMS outline is dark (reads on light wood)",
-				outline.get_luminance() < 0.15, str(outline))
+		if n is TextureRect and n.name == "HomeArt":
+			art = n as TextureRect
+		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 300)):
+			spacer = n as Control
+	_check("audit logo: home art background present", art != null)
+	_check("audit logo: home art is the user's board art", art != null and art.texture != null and art.texture.resource_path == "res://art/bg_home_user.jpg", art.texture.resource_path if art != null and art.texture != null else "no art")
+	_check("audit logo: no code-drawn board doubles the baked art", board == null)
+	_check("audit logo: no code-drawn logo doubles the baked art", logo == null)
+	_check("audit logo: hero spacer present (old logo wrap's place)", spacer != null)
+	if spacer != null:
+		_check("audit logo: hero spacer does not eat taps", spacer.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+	# The baked board's gold + ribbon, read off the art image itself.
+	var img := Image.new()
+	if img.load("res://art/bg_home_user.jpg") == OK:
+		var gold := 0
+		var red := 0
+		for y in range(100, 180):
+			for x in range(300, 420):
+				var c := img.get_pixel(x, y)
+				if c.r > 0.7 and c.g > 0.43 and c.b < 0.55:
+					gold += 1
+		for y in range(330, 400):
+			for x in range(200, 520):
+				var c2 := img.get_pixel(x, y)
+				if c2.r > 0.47 and c2.g < 0.43 and c2.b < 0.43:
+					red += 1
+		_check("audit logo: baked crown reads gold in the art", gold > 1000, str(gold))
+		_check("audit logo: baked ribbon reads red in the art", red > 2000, str(red))
+	else:
+		_check("audit logo: baked art image loads", false)
+	var consts := (load("res://scripts/play_logo.gd") as GDScript).get_script_constant_map()
+	if consts.has("BMS_OUTLINE"):
+		var outline: Color = consts["BMS_OUTLINE"]
+		_check("audit logo: BMS outline is dark (reads on light wood)",
+			outline.get_luminance() < 0.15, str(outline))
 	_drop_home(home)
 	await _frames(2)
 

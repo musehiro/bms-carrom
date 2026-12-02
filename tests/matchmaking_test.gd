@@ -75,9 +75,11 @@ func _roster() -> Array:
 # --- random matchmaking: two queued players get matched ---------------
 func _test_random_match_2p(server: Node) -> void:
 	var now := Time.get_unix_time_from_system()
-	# Two random players, same band, levels within ±2 -> one room.
+	# Two random players, same band, levels within ±2, EQUAL stakes
+	# -> one room. (v8.5: the stakes must match exactly — 100 vs 150
+	# no longer pairs; see the unequal block below.)
 	(server._queue as Array).append({"id": 11, "name": "Alice", "level": 5, "table": 0, "mode": "2p", "stake": 100, "at": now})
-	(server._queue as Array).append({"id": 22, "name": "Bob", "level": 6, "table": 0, "mode": "2p", "stake": 150, "at": now})
+	(server._queue as Array).append({"id": 22, "name": "Bob", "level": 6, "table": 0, "mode": "2p", "stake": 100, "at": now})
 	server._try_match()
 	_check("random 2p: two queued players get matched", (server._rooms as Dictionary).size() == 1)
 	_check("random 2p: room holds both players", (_room(server).get("players", []) as Array) == [11, 22])
@@ -89,6 +91,19 @@ func _test_random_match_2p(server: Node) -> void:
 	# leave_queue removes the waiter (cancelled search is never matched).
 	server._remove_from_queue(33)
 	_check("random 2p: cancelled search leaves the queue", (server._queue as Array).is_empty())
+	# v8.5 equal-stake rule (user 2026-12-02): UNEQUAL stakes never
+	# match — 100 vs 150 share band 0, so the old band rule would have
+	# paired them. The level window widening after 30 s never relaxes
+	# the stake filter either.
+	_reset_server(server)
+	(server._queue as Array).append({"id": 41, "name": "A", "level": 5, "table": 0, "mode": "2p", "stake": 100, "at": now})
+	(server._queue as Array).append({"id": 42, "name": "B", "level": 5, "table": 0, "mode": "2p", "stake": 150, "at": now})
+	server._try_match()
+	_check("random 2p: unequal stakes (100 vs 150) do not match", (server._rooms as Dictionary).is_empty() and (server._queue as Array).size() == 2)
+	(server._queue as Array)[0]["at"] = now - 40.0
+	(server._queue as Array)[1]["at"] = now - 40.0
+	server._try_match()
+	_check("random 2p: widened window still refuses unequal stakes", (server._rooms as Dictionary).is_empty() and (server._queue as Array).size() == 2)
 	# Levels 9 apart never match, even after the 30 s widening.
 	_reset_server(server)
 	(server._queue as Array).append({"id": 41, "name": "A", "level": 1, "table": 0, "mode": "2p", "stake": 0, "at": now - 40.0})

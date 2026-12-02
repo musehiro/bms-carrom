@@ -13,16 +13,18 @@ extends Control
 ##
 ##   (1) PLAY WITH A BOT — solo vs the computer (free, offline).
 ##       Routes to the existing solo/BOT flow (Main._start_solo_direct).
-##   (2) 2 PLAYERS — 1 VS 1 — tap and it AUTO-CONNECTS with one
-##       online player: the existing random-matchmaking queue
-##       (find_match, mode '2p') at the standard stake — no stake
-##       picker, no invites. Main._start_auto_match owns the stake +
-##       broke-player routing; this screen never touches net_client.gd.
+##   (2) 2 PLAYERS — 1 VS 1 — tap and it asks for YOUR stake first
+##       (any amount up to your balance, 0 = friendly), then
+##       auto-connects with one online player who staked the EXACT
+##       same amount (equal-stake rule, v8.5 fault 5). Main
+##       owns the picker + broke-player routing; this screen never
+##       touches net_client.gd.
 ##   (2b) SAME 2 PLAYER — same as (2) but same-level only:
 ##       Main._on_play_same_two_players -> start_matchmaking("2p",
 ##       false, true). Same green style, right below (2).
-##   (3) 4 PLAYERS — DOUBLES — same, but find_match mode '4p':
-##       auto-connects with three online players.
+##   (3) 4 PLAYERS — DOUBLES — same as (2), but find_match mode '4p':
+##       auto-connects with three online players who staked the
+##       exact same amount.
 ##
 ## PLAY WITH THE WORLD and PLAY WITH FRIENDS are GONE from this
 ## screen (user 2026-11-28) — replaced by the auto-connect buttons
@@ -48,10 +50,6 @@ signal tour_chosen
 signal nearby_chosen
 signal search_friend_chosen
 signal go_back
-
-## Auto-connect stake (2026-11-28): the lobby's standard 100 — the
-## stake the player used in the lobby. Main caps it at the balance.
-const AUTO_STAKE := 100
 
 const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
 const WOOD_BG = preload("res://art/bg_home_wood.jpg")
@@ -206,7 +204,9 @@ func _ready() -> void:
 	# "Winner takes the pot" line in gold. RichTextLabel autowraps,
 	# so the long second line cannot force the VBox wider than the
 	# 720 screen (the 2026-11-27 overflow bug — same fix as the
-	# Online Lobby). Stake number is wired to AUTO_STAKE.
+	# Online Lobby). v8.5 fault 5: there is no fixed stake any more —
+	# the picker asks for YOUR stake first, and matchmaking pairs
+	# only players who staked the exact same amount.
 	var info := PanelContainer.new()
 	info.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.22, 0.10, 0.04, 0.96), UiKit.GOLD, 16, 2))
 	root.add_child(info)
@@ -223,7 +223,7 @@ func _ready() -> void:
 	hint.fit_content = true
 	hint.scroll_active = false
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.text = "[center]Bot matches are free and pay no coins.\n2-player and 4-player matches use your stake ◎ %d — [color=#FFD968]Winner takes the pot (2p) / winning team splits it (4p).[/color][/center]" % AUTO_STAKE
+	hint.text = "[center]Bot matches are free and pay no coins.\n2-player and 4-player matches ask for YOUR stake first — [color=#FFD968]you only meet players who staked the exact same amount. Winner takes the pot (2p) / winning team splits it (4p).[/color][/center]"
 	hint.add_theme_font_size_override("normal_font_size", 18)
 	hint.add_theme_color_override("default_color", Color(0.96, 0.95, 0.92))
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL

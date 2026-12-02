@@ -1056,24 +1056,39 @@ func _on_tour_chosen() -> void:
 		"WORLD TOUR — CHOOSE YOUR STAKE")
 
 ## 2026-11-28 Play-screen redesign (user): 2 PLAYERS / 4 PLAYERS
-## auto-connect — tap and the player is queued straight into random
+## auto-connect — tap and the player is queued into random
 ## matchmaking (find_match via _start_matchmaking: "FINDING
-## OPPONENT" popup, CANCEL leaves the queue). No stake picker, no
-## invites from these buttons. The stake is the lobby's standard 100;
-## a player with fewer coins stakes their whole balance instead (as
-## long as it covers MIN_STAKE); a broke player gets the broke panel,
-## same as the old ONLINE path.
+## OPPONENT" popup, CANCEL leaves the queue). No invites from these
+## buttons. v8.5 fault 5: the stake picker comes FIRST — the player
+## chooses ANY stake up to their balance (0 = friendly) and the
+## search pairs ONLY with players who staked the EXACT same amount
+## (equal-stake rule, user 2026-12-02). The old silent AUTO_STAKE
+## 100 is gone: no match ever starts on a stake the player did not
+## choose. Cancelling the picker starts nothing. A broke player gets
+## the broke panel, same as the old ONLINE path.
 func _on_play_two_players() -> void:
 	_start_auto_match(2)
 
 func _on_play_four_players() -> void:
 	_start_auto_match(4)
 
-func _start_auto_match(players: int) -> void:
+func _start_auto_match(players: int, widen: bool = false, strict: bool = false) -> void:
 	if CoinLoop.is_broke(Save.coins):
 		_show_broke_panel("online")
 		return
-	_start_matchmaking(mini(PlayMenuScreen.AUTO_STAKE, Save.coins), "", players)
+	# v8.5 fault 5: the identity gate runs BEFORE the picker — a
+	# player with no identity, or offline, gets the name sheet /
+	# offline toast FIRST, never a stake picker for a match they
+	# cannot start. (The gate also still runs inside
+	# _start_matchmaking after the picker confirms — a no-op once
+	# identity + name exist.)
+	_ensure_online_identity_and_name(players, func() -> void:
+		var mode_text := "4 players — doubles" if players == 4 else "2 players — 1 vs 1"
+		var pot_text := "The winning TEAM splits the pot (all four stakes)." if players == 4 else "Winner takes the pot (both stakes)."
+		_show_stake_picker(func(stake: int) -> void:
+			_start_matchmaking(stake, "", players, widen, strict),
+			"%s — choose YOUR stake (any amount up to your balance). %s" % [mode_text, pot_text],
+			"%s — CHOOSE YOUR STAKE" % ("4 PLAYERS" if players == 4 else "2 PLAYERS")))
 
 ## SEARCH FRIEND (Play screen, user 2026-11-28) — back home with the
 ## invite box open, so the player can search by name and send a 2p or
@@ -1575,26 +1590,77 @@ func start_random_match(stake: int, players: int = 2) -> void:
 ## SAME 2 PLAYER button. `mode` is "2p" or "4p"; `widen` starts the
 ## search in the ±4 window (default false = ±2, widening to ±4 after
 ## 30 s on its own); `strict` is the SAME-LEVEL search (p_strict —
-## same level only, default false). The stake is the auto stake
-## (the lobby's standard 100, capped at the balance); a broke player
-## gets the broke panel, same as the old ONLINE path. Existing call
-## sites (_start_auto_match, start_random_match) are unchanged — this
-## is the new single entry point on top of them.
+## same level only, default false). v8.5 fault 5: the stake picker
+## comes FIRST (see _start_auto_match) — the search pairs ONLY with
+## players who staked the exact same amount; a broke player gets the
+## broke panel, same as the old ONLINE path. Existing call sites
+## (_start_auto_match, start_random_match) are unchanged — this is
+## the new single entry point on top of them.
 ##   SAME 2 PLAYER button -> start_matchmaking("2p", false, true)
 ##   2 PLAYERS button     -> start_matchmaking("2p")
 ##   4 PLAYERS button     -> start_matchmaking("4p")
 func start_matchmaking(mode: String, widen: bool = false, strict: bool = false) -> void:
-	if CoinLoop.is_broke(Save.coins):
-		_show_broke_panel("online")
-		return
 	var players := 4 if mode == "4p" else 2
-	_start_matchmaking(mini(PlayMenuScreen.AUTO_STAKE, Save.coins), "", players, widen, strict)
+	_start_auto_match(players, widen, strict)
 
 ## SAME 2 PLAYER button handler (B6): strict same-level 1 vs 1. The UI
 ## agent adds the button + its signal on the Play screen and connects
 ## that signal to this handler — no other wiring needed.
 func _on_play_same_two_players() -> void:
 	start_matchmaking("2p", false, true)
+
+## v8.5 equal-stake random matchmaking — client-side guard (user
+## rule, 2026-12-02). The server (find_match + the legacy
+## _try_match) only pairs equal stakes, but a pre-migration server
+## can still hand me an unequal match: NEVER start it. `data` is a
+## matched / match_found payload. Players array (P2P + legacy 4p):
+## every stake must equal the stake I queued with (_search_stake).
+## Flat 2p (legacy server): opp_stake must equal it. No stake info
+## at all: agree (nothing to judge — the server filter is the
+## guarantee). Applies to RANDOM internet searches ONLY — invite
+## matches choose a stake per player by design, and LAN matches are
+## a direct challenge with no gate, so neither is ever refused here.
+func _random_match_stakes_agree(data: Dictionary) -> bool:
+	if data.has("players") and (data["players"] as Array).size() > 0:
+		return Stakes.random_match_stakes_agree(data["players"], _search_stake)
+	if data.has("opp_stake"):
+		return int(data.get("opp_stake", 0)) == _search_stake
+	return true
+
+## Refuse a mismatched random match: say so plainly, kill the search
+## (expiring the match row so the next search cannot re-pick it),
+## back to the menu — never a board, never a lobby. `from_vs` is
+## true when the VS screen is up (match_found / matched-on-VS); the
+## legacy popup search has no VS screen to close. The refused match
+## id is recorded, so a late duplicate `matched` for the same match
+## is ignored by the cancelled-id check in _on_matched.
+func _refuse_mismatched_random_match(data: Dictionary, from_vs: bool) -> void:
+	var opp_stake := -1
+	if data.has("players") and (data["players"] as Array).size() > 0:
+		var my_seat := int(data.get("your_seat", -1))
+		for p in (data["players"] as Array):
+			if p is Dictionary and p.has("stake"):
+				if int(p.get("seat", -1)) == my_seat:
+					continue # my own stake is not "the other side"
+				if int(p.get("stake", 0)) != _search_stake:
+					opp_stake = int(p.get("stake", 0))
+					break
+	if opp_stake < 0 and data.has("opp_stake"):
+		opp_stake = int(data.get("opp_stake", 0))
+	if opp_stake >= 0:
+		_toast("Different stake — that player staked ◉ %d, not your ◉ %d, so the match was not started." % [opp_stake, _search_stake])
+	else:
+		_toast("Different stake — that match did not stake your ◉ %d, so it was not started." % _search_stake)
+	print("[MATCH] STAKE_MISMATCH_REFUSED match=%s your_stake=%d opp_stake=%d" % [String(data.get("match_id", "?")), _search_stake, opp_stake])
+	if from_vs:
+		_cancel_vs_search()
+	else:
+		_close_search_popup()
+		Net.cancel_p2p_search(true)
+		Net.disconnect_client()
+	var mid := String(data.get("match_id", ""))
+	if mid != "":
+		_vs_cancelled_match_id = mid
 
 ## VS pairing screen (2026-11-28) — the random-match flow.
 ## `match_found` fires the moment a validated match is joined; the VS
@@ -1603,6 +1669,9 @@ func _on_play_same_two_players() -> void:
 ## lobby) — _vs_active is only true for a random search.
 func _on_match_found(payload: Dictionary) -> void:
 	if not _vs_active or _vs == null or not is_instance_valid(_vs):
+		return
+	if not _random_match_stakes_agree(payload):
+		_refuse_mismatched_random_match(payload, true)
 		return
 	_vs.show_found(payload)
 	_vs_pot = _vs.pot_total
@@ -1679,6 +1748,13 @@ func _on_matched(data: Dictionary) -> void:
 	# ids (a new search, an invite) are unaffected.
 	if _vs_cancelled_match_id != "" and String(data.get("match_id", "")) == _vs_cancelled_match_id:
 		print("[MATCH] _on_matched ignored: match %s was cancelled from the VS screen" % _vs_cancelled_match_id)
+		return
+	# v8.5 equal-stake guard: a RANDOM internet search that was handed
+	# an unequal-stake match refuses it here (and in _on_match_found
+	# above) — never a board, never a lobby. Invite/discovery/LAN
+	# matches are not random searches, so they never reach this check.
+	if (_vs_active or (_searching_active and _search_mode == "internet")) and not _random_match_stakes_agree(data):
+		_refuse_mismatched_random_match(data, _vs_active)
 		return
 	# Random search + VS screen: skip the lobby, straight to the board.
 	if _vs_active:

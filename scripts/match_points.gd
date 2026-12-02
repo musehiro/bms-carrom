@@ -109,3 +109,26 @@ static func live_line(coins_pocketed: int, queen_covered: bool, queen_pending: b
 	if queen_pending and not queen_covered:
 		line += "  •  Cover the queen for +25"
 	return line
+
+## Live score for ONE seat from the SHARED rules state (v8.5 HUD):
+## the seat's TEAM pocketed coins (10 each) + 25 when the queen was
+## covered by someone on that team. Both phones derive the SAME two
+## numbers from the same synced rules_state (state snapshots carry
+## the whole rules dict, and remote shots are replayed through the
+## same resolve_shot), so each phone's panels show BOTH scores live
+## with no local-only counting and no extra network message. In
+## singles team == player, so this is exactly the per-coin score;
+## in doubles both teammates show the same team score, like the
+## pocketed-coins dots already did.
+static func points_for_seat(rules_state: Dictionary, seat: int) -> int:
+	var team := CarromRules.team_of(rules_state, seat)
+	var pocketed: Array = rules_state.get("pocketed", [0, 0])
+	var coins := 0
+	if pocketed.size() > team:
+		coins = maxi(0, int(pocketed[team]))
+	var pts := coins * COIN_POINTS
+	if String(rules_state.get("queen", "board")) == "covered":
+		var owner := int(rules_state.get("queen_owner", -1))
+		if owner >= 0 and CarromRules.team_of(rules_state, owner) == team:
+			pts += QUEEN_BONUS
+	return pts

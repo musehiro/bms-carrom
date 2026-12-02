@@ -199,7 +199,18 @@ func _run() -> void:
 	_check("name sheet: taken name shows the plain message", taken_shown)
 	_check("name sheet: taken name pre-fills the suggested variant", _main._name_sheet != null and field2.text == "Taken Sheet 2", field2.text if field2 else "")
 	# --- Saving the suggestion claims it and the pending mode starts ---
+	# v8.5 fault 5: the pending mode is the stake picker FIRST — the
+	# VS screen opens once a stake is chosen and confirmed.
 	_find_button(_main._name_sheet, "Save").pressed.emit()
+	var picker_ok := await _wait_for_condition(func() -> bool: return _find_button(_main, "FIND OPPONENT") != null, 8.0)
+	_check("name sheet: saving the suggested name opens the stake picker", picker_ok)
+	if picker_ok:
+		var quick100 := _find_button(_main, "100")
+		if quick100 != null:
+			quick100.pressed.emit()
+		var find_btn := _find_button(_main, "FIND OPPONENT")
+		if find_btn != null:
+			find_btn.pressed.emit()
 	var vs_ok := await _wait_for_condition(func() -> bool: return _main._vs != null, 8.0)
 	_check("name sheet: saving the suggested name starts the pending mode (VS screen)", vs_ok)
 	_check("name sheet: the suggested name was claimed", Save.player_name == "Taken Sheet 2", Save.player_name)

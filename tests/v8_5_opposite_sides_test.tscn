@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarrom v85sides"]
+
+[ext_resource type="Script" path="res://tests/v8_5_opposite_sides_test_node.gd" id="1"]
+
+[node name="V85OppositeSidesTest" type="Node"]
+script = ExtResource("1")

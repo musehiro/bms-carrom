@@ -411,21 +411,32 @@ func _test_board_opens() -> void:
 	# so the shot is asserted after driving _process through the
 	# glide — with physics held off so the shot, once started, does
 	# not move the striker off its start spot before the assert.)
+	# v8.5: the shot travels in the SENDER's frame (their bottom
+	# baseline) — this payload is the sender-frame version of the
+	# intended top-side replay: start (360, 300), shooting down.
+	# Mirror: (360, 300) -> (360, 880), dir (0, +1) -> (0, -1).
 	ms.set_physics_process(false)
 	var before: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"]
-	ms._on_remote_shot({"sx": 360.0, "sy": 300.0, "seat": 1, "dx": 0.0, "dy": 1.0, "power": 0.6})
+	ms._on_remote_shot({"sx": 360.0, "sy": 880.0, "seat": 1, "dx": 0.0, "dy": -1.0, "power": 0.6})
 	for i in range(12):
 		ms._process(1.0 / 60.0)
 	_check("relay r7: remote shot places the striker + starts the shot", ms.phase == "shooting" and ((ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"] as Vector2).distance_to(Vector2(360.0, 300.0)) < 1.0, "phase=%s striker=%s (was %s)" % [ms.phase, str((ms.pieces[ms.pieces.size() - 1] as Dictionary)["pos"]), str(before)])
 	# A remote state snapshot resyncs the board.
+	# v8.5: the snapshot travels in the PEER's frame — every position
+	# is mirrored (and the turn is flipped: peer-frame turn 1 is my
+	# turn 0 here), so the resynced board shows turn 0 + piece 0 at
+	# (300, 450), exactly as the snapshot's owner sees it mirrored.
+	# (The old expectation failed since v8.4: the snapshot was built
+	# in the local frame while the turn was already translated.)
 	var snap_pieces: Array = []
 	for piece in ms.pieces:
 		var d: Dictionary = (piece as Dictionary).duplicate()
-		snap_pieces.append({"kind": d["kind"], "x": float((d["pos"] as Vector2).x), "y": float((d["pos"] as Vector2).y), "active": bool(d["active"])})
-	snap_pieces[0]["x"] = 300.0
-	snap_pieces[0]["y"] = 450.0
+		var mp := Vector2(720.0 - (d["pos"] as Vector2).x, 1180.0 - (d["pos"] as Vector2).y)
+		snap_pieces.append({"kind": d["kind"], "x": float(mp.x), "y": float(mp.y), "active": bool(d["active"])})
+	snap_pieces[0]["x"] = 420.0
+	snap_pieces[0]["y"] = 730.0
 	var snap_rules: Dictionary = (ms.rules_state as Dictionary).duplicate(true)
-	snap_rules["turn"] = 0
+	snap_rules["turn"] = 1
 	# The state snapshot is refused while phase == "shooting" (correct:
 	# no resync mid-shot) — model the shot having settled first.
 	ms.phase = "place"

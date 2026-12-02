@@ -867,6 +867,23 @@ func _test_stakes() -> void:
 	_check("stakes: win with zero stakes pays zero", Stakes.payout(0, 0, "win") == 0)
 	_check("stakes: draw with zero stakes refunds zero", Stakes.payout(0, 0, "draw") == 0)
 
+	# v8.5 equal-stake random matchmaking (user rule, 2026-12-02): the
+	# client-side guard — every roster stake must equal the stake I
+	# queued with. Invite matches are NOT covered (each player stakes
+	# their own by design), so the helper only judges what it can see.
+	_check("stakes: equal roster agrees", Stakes.random_match_stakes_agree(
+		[{"id": "a", "stake": 250, "seat": 0}, {"id": "b", "stake": 250, "seat": 1}], 250))
+	_check("stakes: one different stake disagrees", not Stakes.random_match_stakes_agree(
+		[{"id": "a", "stake": 250, "seat": 0}, {"id": "b", "stake": 100, "seat": 1}], 250))
+	_check("stakes: 4p one different stake disagrees", not Stakes.random_match_stakes_agree(
+		[{"id": "a", "stake": 100, "seat": 0}, {"id": "b", "stake": 100, "seat": 1},
+		 {"id": "c", "stake": 50, "seat": 2}, {"id": "d", "stake": 100, "seat": 3}], 100))
+	_check("stakes: stake-less entries cannot be judged (skipped)", Stakes.random_match_stakes_agree(
+		[{"id": "a", "seat": 0}, {"id": "b", "seat": 1}], 250))
+	_check("stakes: empty roster agrees (nothing to judge)", Stakes.random_match_stakes_agree([], 250))
+	_check("stakes: friendly 0 agrees with 0", Stakes.random_match_stakes_agree(
+		[{"id": "a", "stake": 0, "seat": 0}, {"id": "b", "stake": 0, "seat": 1}], 0))
+
 # -------------------------------------------------------------- v5: economy
 ## Constants only (no Save instance): the v5 coin model — ad ladder +
 ## online stakes are the only sources; solo pays zero; no free grants.
@@ -1728,10 +1745,16 @@ func _test_perf_fixes() -> void:
 	# F3: downscaled + lossy art.
 	_check("perf: auth bg is viewport size", _image_size("res://art/bg_auth_green.jpg") == Vector2i(720, 1280))
 	_check("perf: home bg is viewport size", _image_size("res://art/bg_home_wood.jpg") == Vector2i(720, 1280))
+	# v8.5: the home now shows the user's own board art (his home-page
+	# image, baked buttons blanked) — same viewport size, same lossy
+	# import, and the home must actually reference it.
+	_check("perf: user home art is viewport size", _image_size("res://art/bg_home_user.jpg") == Vector2i(720, 1280))
+	_check("perf: home uses the user art", _read_text_file("res://scripts/home.gd").contains("res://art/bg_home_user.jpg"))
+	_check("perf: home ambience is wired", _read_text_file("res://scripts/home.gd").contains("HomeAmbient") and _read_text_file("res://scripts/home_ambient.gd").contains("FLAME_CENTER"))
 	_check("perf: loading logo is 800 wide", _image_size("res://art/logo_carrom_loading.png").x == 800)
 	_check("perf: play logo is 800 wide", _image_size("res://art/logo_carrom_play.png").x == 800)
 	_check("perf: unreferenced welcome logo is gone", not FileAccess.file_exists("res://art/logo_carrom_welcome.png"))
-	for f in ["art/bg_auth_green.jpg.import", "art/bg_home_wood.jpg.import", "art/logo_carrom_loading.png.import", "art/logo_carrom_play.png.import"]:
+	for f in ["art/bg_auth_green.jpg.import", "art/bg_home_wood.jpg.import", "art/bg_home_user.jpg.import", "art/logo_carrom_loading.png.import", "art/logo_carrom_play.png.import"]:
 		_check("perf: lossy import: " + f, _read_text_file("res://" + f).contains("compress/mode=1"))
 	# F4/F5: export exclusions.
 	_check("perf: export excludes tests", preset.contains("tests/*"))
@@ -1855,6 +1878,32 @@ func _test_home_logo_board() -> void:
 	if logo_consts.has("BMS_OUTLINE"):
 		_check("home logo board: BMS outline is dark", (logo_consts["BMS_OUTLINE"] as Color).get_luminance() < 0.15)
 	_check("home logo board: PlayLogo names its CARROM outline", logo_consts.has("CARROM_OUTLINE"))
+	_test_home_ambient()
+
+func _test_home_ambient() -> void:
+	# Home ambience (v8.5, user request): the lantern flame flickers,
+	# the side leaves sway, two ants walk the wood — all code-drawn
+	# over the baked art. Pure geometry here (the scene test proves
+	# they actually move); this pins the design coordinates so the
+	# elements can never drift onto a live control.
+	var ambient := HomeAmbient.new()
+	_check("home ambient: flame sits on the painted lantern (x 59-199, y 0-137)", HomeAmbient.FLAME_CENTER.x > 59.0 and HomeAmbient.FLAME_CENTER.x < 199.0 and HomeAmbient.FLAME_CENTER.y > 0.0 and HomeAmbient.FLAME_CENTER.y < 137.0, str(HomeAmbient.FLAME_CENTER))
+	_check("home ambient: ant lane is plain wood (below the board's side leaves, above Carrom)", HomeAmbient.ANT_Y > 439.0 and HomeAmbient.ANT_Y < 477.0, str(HomeAmbient.ANT_Y))
+	_check("home ambient: two ants", ambient.ant_count() == 2)
+	_check("home ambient: four leaves", ambient.leaf_count() == 4)
+	var b1: Vector2 = ambient.ant1_bounds()
+	_check("home ambient: ant 1 patrol stays clear of the board (x 95-175)", b1.x >= 95.0 and b1.y <= 175.0, str(b1))
+	var b2: Vector2 = ambient.ant2_bounds()
+	_check("home ambient: ant 2 patrol stays clear of the board (x 545-625)", b2.x >= 545.0 and b2.y <= 625.0, str(b2))
+	var leaves: Array = ambient.leaf_positions()
+	var on_edge := true
+	for lp in leaves:
+		if not ((lp as Vector2).x < 200.0 or (lp as Vector2).x > 520.0):
+			on_edge = false
+	_check("home ambient: leaves sit on the side vines, never over the board", on_edge, str(leaves))
+	_check("home ambient: flame is on the left half (top-left lantern)", HomeAmbient.FLAME_CENTER.x < 360.0)
+	_check("home ambient: flicker is a real factor (not 0, not a constant)", ambient.flame_flicker() > 0.5 and ambient.flame_flicker() < 1.2, str(ambient.flame_flicker()))
+	ambient.free()
 
 func _test_striker_slider() -> void:
 	# Striker slider (2026-11-30, user request): the fraction <->

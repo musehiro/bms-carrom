@@ -1,10 +1,19 @@
 extends Node
 
-## Home logo board test (v7, user request): a SMALL code-drawn carrom
-## board sits behind the 'BMS CARROM' logo on the home screen — the
-## name alone sat in empty space. Board present, name present and
-## readable on top of it, layout intact (mode buttons + bottom nav
-## unmoved, home palette unchanged).
+## Home logo board test (v7, user request): the home screen carries a
+## carrom board behind the 'BMS CARROM' logo — the name alone sat in
+## empty space. Board present, name present and readable on top of it,
+## layout intact (mode buttons + bottom nav unmoved, home palette
+## unchanged).
+## v8.5: the board + logo are the USER'S OWN baked art now
+## (art/bg_home_user.jpg — his home-page image, its baked-in buttons
+## and dynamic text blanked out with wood cloned from the image
+## itself). The code-drawn HomeLogoBoard + PlayLogo are gone from the
+## home (keeping them would double the logo), so this suite proves the
+## baked art instead — pixel by pixel off the texture — while keeping
+## every layout pin and every class-level geometry check. The classes
+## stay: PlayLogo is still used by the play menu, and HomeLogoBoard's
+## geometry is still pinned by the test runner's pure checks.
 ## Run headless: godot --headless --path . res://tests/home_logo_board_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -127,17 +136,72 @@ func _find_nav_button(node: Node, label: String) -> Button:
 			return found
 	return null
 
+## A code-drawn board on the home (v8.5: must be GONE — the baked art
+## is the board now, and a code board would double it).
 func _find_board(node: Node) -> Control:
 	for n in _all(node):
 		if n is Control and n.has_method("board_rect") and n.has_method("board_rect_for"):
 			return n as Control
 	return null
 
+## A code-drawn logo on the home (v8.5: must be GONE, same reason).
 func _find_logo(node: Node) -> PlayLogo:
 	for n in _all(node):
 		if n is PlayLogo:
 			return n as PlayLogo
 	return null
+
+## The home art background (v8.5): the TextureRect named HomeArt.
+func _find_home_art(node: Node) -> TextureRect:
+	for n in _all(node):
+		if n is TextureRect and n.name == "HomeArt":
+			return n as TextureRect
+	return null
+
+## The hero's centre spacer (v8.5): the empty 506x300 Control inside
+## the hero's CenterContainer — exactly the old logo wrap's size, so
+## the baked board sits behind it and nothing below moves.
+func _find_spacer(node: Node) -> Control:
+	for n in _all(node):
+		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 300)):
+			return n as Control
+	return null
+
+## Count pixels of one kind in a rectangle of the art image (step 2
+## for the wide bands — a surviving baked button still contributes
+## hundreds). Kinds mirror the PIL masks used to build the art.
+func _count_pixels(img: Image, x0: int, x1: int, y0: int, y1: int, kind: String, step: int = 1) -> int:
+	var n := 0
+	var y := y0
+	while y < y1:
+		var x := x0
+		while x < x1:
+			var c := img.get_pixel(x, y)
+			match kind:
+				"gold": # crown / BMS gold (R>180, G>110, B<140)
+					if c.r > 0.7 and c.g > 0.43 and c.b < 0.55:
+						n += 1
+				"red": # CARROM ribbon red (R>120, G<110, B<110)
+					if c.r > 0.47 and c.g < 0.43 and c.b < 0.43:
+						n += 1
+				"light": # light board surface (R>180, G>140, B>80)
+					if c.r > 0.7 and c.g > 0.55 and c.b > 0.31:
+						n += 1
+				"arena_red": # baked Arena red (R>180, G<70, B<70)
+					if c.r > 0.7 and c.g < 0.27 and c.b < 0.27:
+						n += 1
+				"carrom_green": # baked Carrom green (G>140, R<80)
+					if c.g > 0.55 and c.r < 0.31:
+						n += 1
+				"friends_blue": # baked Friends blue (B>150, R<80)
+					if c.b > 0.59 and c.r < 0.31:
+						n += 1
+				"pill_gold": # baked SIGN IN pill gold (R>200, G>150, B<130)
+					if c.r > 0.78 and c.g > 0.59 and c.b < 0.51:
+						n += 1
+			x += step
+		y += step
+	return n
 
 func _restore() -> void:
 	Save.player_name = _orig_name
@@ -163,70 +227,81 @@ func _run() -> void:
 	# so this test also runs — and fails cleanly — on code without it.
 	var board_script: GDScript = load("res://scripts/home_logo_board.gd")
 	_check("logo: HomeLogoBoard script exists", board_script != null)
+	# ---- v8.5: the logo board is the user's baked art ----
+	var art := _find_home_art(home)
+	_check("logo: home art background present", art != null)
+	var tex: Texture2D = art.texture if art != null else null
+	_check("logo: home art is the user's board art", tex != null and tex.resource_path == "res://art/bg_home_user.jpg", tex.resource_path if tex != null else "no texture")
+	if tex != null:
+		_check("logo: baked art is viewport size (720x1280)", tex.get_width() == 720 and tex.get_height() == 1280, str(Vector2(tex.get_width(), tex.get_height())))
 	var board := _find_board(home)
+	_check("logo: no code-drawn board doubles the baked art", board == null)
 	var logo := _find_logo(home)
-	_check("logo: small carrom board present on the home", board != null)
-	_check("logo: BMS CARROM logo still present", logo != null)
-	# ---- Board behind the logo, name on top of the board ----
-	if board != null and logo != null:
-		_check("logo: board and logo share one parent", board.get_parent() == logo.get_parent(), str(board.get_parent()))
-		_check("logo: board is added before the logo (drawn behind it)", board.get_index() < logo.get_index(), "%d vs %d" % [board.get_index(), logo.get_index()])
-		var brect: Rect2 = board.board_rect()
-		_check("logo: board is square", is_equal_approx(brect.size.x, brect.size.y), str(brect.size))
-		_check("logo: board is small (300px, far below the 680px match board)", absf(brect.size.x - 300.0) <= 1.0 and brect.size.x < 680.0, str(brect.size))
-		_check("logo: board does not eat taps", board.mouse_filter == Control.MOUSE_FILTER_IGNORE)
-		_check("logo: logo does not eat taps", logo.mouse_filter == Control.MOUSE_FILTER_IGNORE)
-		# Board geometry: 4 pockets near the corners, 8 base circles
-		# inside the surface (same ICF layout as the match board).
-		if board_script != null:
-			var pockets: Array = board_script.pocket_centers_for(board.size)
-			_check("logo: board has 4 corner pockets", pockets.size() == 4, str(pockets.size()))
-			var pockets_ok := pockets.size() == 4
-			for p in pockets:
-				if not brect.has_point(p):
-					pockets_ok = false
-				var corner_d := 1e9
-				for corner in [brect.position, brect.position + Vector2(brect.size.x, 0), brect.position + Vector2(0, brect.size.y), brect.position + brect.size]:
-					corner_d = minf(corner_d, (p as Vector2).distance_to(corner))
-				if corner_d < 10.0 or corner_d > 60.0:
-					pockets_ok = false
-			_check("logo: pockets sit inside the board, near the corners", pockets_ok)
-			var circles: Array = board_script.base_circle_centers_for(board.size)
-			_check("logo: board has 8 base circles", circles.size() == 8, str(circles.size()))
-			var circles_ok := circles.size() == 8
-			var min_gap := 1e9
-			for i in range(circles.size()):
-				if not brect.has_point(circles[i]):
-					circles_ok = false
-				if (circles[i] as Vector2).distance_to(brect.get_center()) > brect.size.x * 0.45:
-					circles_ok = false
-				for j in range(i + 1, circles.size()):
-					min_gap = minf(min_gap, (circles[i] as Vector2).distance_to(circles[j] as Vector2))
-			if min_gap < 8.0:
+	_check("logo: no code-drawn logo doubles the baked art", logo == null)
+	# Baked-board pixels, read off the art image itself (thresholds
+	# from the PIL pass that built the art: crown gold 4514, BMS gold
+	# 2935, ribbon red 8251, board light 3097 — the checks sit far
+	# below those, and the no-button counts far above the measured
+	# noise: arena-red 13, carrom-green 38, friends-blue 0, pill
+	# gold 0).
+	var img := Image.new()
+	var img_ok := img.load("res://art/bg_home_user.jpg") == OK
+	_check("logo: baked art image loads", img_ok)
+	if img_ok:
+		_check("logo: baked crown reads gold in the art", _count_pixels(img, 300, 420, 100, 180, "gold") > 1000)
+		_check("logo: baked BMS reads gold in the art", _count_pixels(img, 280, 440, 270, 330, "gold") > 1000)
+		_check("logo: baked CARROM ribbon reads red in the art", _count_pixels(img, 200, 520, 330, 400, "red") > 2000)
+		_check("logo: baked board surface is light wood in the art", _count_pixels(img, 300, 420, 420, 450, "light") > 1500)
+		_check("logo: no baked Arena red survives in the button band", _count_pixels(img, 0, 720, 500, 850, "arena_red", 2) < 25)
+		_check("logo: no baked Carrom green survives in the button band", _count_pixels(img, 0, 720, 500, 850, "carrom_green", 2) < 25)
+		_check("logo: no baked Friends blue survives in the button band", _count_pixels(img, 0, 720, 500, 850, "friends_blue", 2) < 25)
+		_check("logo: no baked SIGN IN pill survives above the nav", _count_pixels(img, 450, 700, 1150, 1250, "pill_gold") == 0)
+	# ---- Board geometry, pure (the class is still the board's math —
+	# the scene test above covers the live home; this pins the class
+	# so it can never drift from the match board's ICF layout).
+	if board_script != null:
+		var rect: Rect2 = board_script.board_rect_for(Vector2(506, 300))
+		_check("logo: board is the 300px square in a 506x300 wrap", rect == Rect2(Vector2(103, 0), Vector2(300, 300)), str(rect))
+		_check("logo: board is square", is_equal_approx(rect.size.x, rect.size.y), str(rect.size))
+		_check("logo: board is small (300px, far below the 680px match board)", absf(rect.size.x - 300.0) <= 1.0 and rect.size.x < 680.0, str(rect.size))
+		var pockets: Array = board_script.pocket_centers_for(Vector2(506, 300))
+		_check("logo: board has 4 corner pockets", pockets.size() == 4, str(pockets.size()))
+		var pockets_ok := pockets.size() == 4
+		for p in pockets:
+			if not rect.has_point(p):
+				pockets_ok = false
+			var corner_d := 1e9
+			for corner in [rect.position, rect.position + Vector2(rect.size.x, 0), rect.position + Vector2(0, rect.size.y), rect.position + rect.size]:
+				corner_d = minf(corner_d, (p as Vector2).distance_to(corner))
+			if corner_d < 10.0 or corner_d > 60.0:
+				pockets_ok = false
+		_check("logo: pockets sit inside the board, near the corners", pockets_ok)
+		var circles: Array = board_script.base_circle_centers_for(Vector2(506, 300))
+		_check("logo: board has 8 base circles", circles.size() == 8, str(circles.size()))
+		var circles_ok := circles.size() == 8
+		var min_gap := 1e9
+		for i in range(circles.size()):
+			if not rect.has_point(circles[i]):
 				circles_ok = false
-			_check("logo: base circles sit inside the surface, none on top of another", circles_ok, "min gap %.1f" % min_gap)
-			var pal: Dictionary = board_script.palette()
-			var classic: Dictionary = ShopData.board_by_id("classic")
-			_check("logo: board uses the classic match-board palette", (pal["surface"] as Color).is_equal_approx(classic["surface"]) and (pal["frame"] as Color).is_equal_approx(classic["frame"]) and (pal["accent"] as Color).is_equal_approx(classic["accent"]))
-		else:
-			_check("logo: pockets checked (needs the board script)", false)
-			_check("logo: base circles checked (needs the board script)", false)
-			_check("logo: board palette checked (needs the board script)", false)
-		# The name sits ON the board: the logo's centre is inside the
-		# board's square, and the two rects overlap.
-		var board_global: Rect2 = board.get_global_transform() * brect
-		var logo_global := logo.get_global_rect()
-		_check("logo: logo overlaps the board", board_global.intersects(logo_global), "%s vs %s" % [str(board_global), str(logo_global)])
-		_check("logo: logo centre sits on the board", board_global.has_point(logo_global.get_center()), "%s centre %s" % [str(board_global), str(logo_global.get_center())])
+			if (circles[i] as Vector2).distance_to(rect.get_center()) > rect.size.x * 0.45:
+				circles_ok = false
+			for j in range(i + 1, circles.size()):
+				min_gap = minf(min_gap, (circles[i] as Vector2).distance_to(circles[j] as Vector2))
+		if min_gap < 8.0:
+			circles_ok = false
+		_check("logo: base circles sit inside the surface, none on top of another", circles_ok, "min gap %.1f" % min_gap)
+		var pal: Dictionary = board_script.palette()
+		var classic: Dictionary = ShopData.board_by_id("classic")
+		_check("logo: board uses the classic match-board palette", (pal["surface"] as Color).is_equal_approx(classic["surface"]) and (pal["frame"] as Color).is_equal_approx(classic["frame"]) and (pal["accent"] as Color).is_equal_approx(classic["accent"]))
 	else:
-		_check("logo: board/logo order checked (needs both)", false)
-		_check("logo: board size checked (needs both)", false)
-		_check("logo: logo overlaps the board (needs both)", false)
-		_check("logo: logo centre sits on the board (needs both)", false)
+		_check("logo: pockets checked (needs the board script)", false)
+		_check("logo: base circles checked (needs the board script)", false)
+		_check("logo: board palette checked (needs the board script)", false)
 	# ---- Name readable on top of the board ----
 	# Gold BMS keeps its dark outline (that is what reads on light
 	# wood), cream CARROM sits on the red ribbon with a big luminance
-	# gap, and the board surface itself is light wood.
+	# gap, and the board surface itself is light wood. (PlayLogo is
+	# still drawn by the play menu — its constants stay pinned here.)
 	var logo_consts := (load("res://scripts/play_logo.gd") as GDScript).get_script_constant_map()
 	_check("logo: PlayLogo names its BMS outline (testable readability)", logo_consts.has("BMS_OUTLINE"))
 	if logo_consts.has("BMS_OUTLINE"):
@@ -241,8 +316,9 @@ func _run() -> void:
 	_check("logo: board surface is light wood (gold + dark outline read on it)", surf.get_luminance() > 0.5, str(surf))
 	# ---- Layout intact: baseline pins from the pre-fix probe ----
 	# (headless viewport 1280x1280): the mode buttons and bottom nav
-	# sit exactly where they sat before the board was added, the logo
-	# itself has not moved, and the hero still fits its own height.
+	# sit exactly where they sat before the board was added, the hero
+	# spacer sits exactly where the old logo wrap sat, and the hero
+	# still fits its own height.
 	# v8 home audit: the logo's x pin is 383, not the pre-scroll 387
 	# — the ScrollContainer reserves 8 px for its vertical scrollbar
 	# (headless content always overflows: inflated font metrics), so
@@ -262,16 +338,22 @@ func _run() -> void:
 		_check("logo: bottom-nav Home tab unmoved", absf(nav_home.get_global_rect().position.y - 1507.0) <= 1.0, str(nav_home.get_global_rect()))
 	else:
 		_check("logo: bottom-nav Home tab found for its position check", false)
-	if logo != null:
-		var lg := logo.get_global_rect()
-		_check("logo: logo itself unmoved", absf(lg.position.x - 383.0) <= 1.0 and absf(lg.position.y - 305.0) <= 1.0 and absf(lg.size.x - 506.0) <= 1.0 and absf(lg.size.y - 170.0) <= 1.0, str(lg))
-		var hero: Control = logo
+	# v8.5: the old logo (383, 305, 506x170) sat centred in the
+	# 506x300 wrap — so the empty spacer that replaced the wrap sits
+	# at (383, 240, 506x300). Same centre, same footprint.
+	var spacer := _find_spacer(home)
+	if spacer != null:
+		var sg := spacer.get_global_rect()
+		_check("logo: hero spacer unmoved (old logo wrap's place)", absf(sg.position.x - 383.0) <= 1.0 and absf(sg.position.y - 240.0) <= 1.0 and absf(sg.size.x - 506.0) <= 1.0 and absf(sg.size.y - 300.0) <= 1.0, str(sg))
+		_check("logo: hero spacer does not eat taps", spacer.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+		var hero: Control = spacer
 		while hero != null and not (hero is HBoxContainer):
 			hero = hero.get_parent()
 		_check("logo: hero row height unchanged", hero != null and absf(hero.size.y - 477.0) <= 1.0, str(hero.size.y) if hero != null else "hero not found")
 	else:
-		_check("logo: logo itself unmoved (needs the logo)", false)
-		_check("logo: hero row height unchanged (needs the logo)", false)
+		_check("logo: hero spacer found for its position check", false)
+		_check("logo: hero spacer does not eat taps (needs the spacer)", false)
+		_check("logo: hero row height unchanged (needs the spacer)", false)
 	# v8 home audit: the root VBox lives inside the home's
 	# ScrollContainer now, not directly under the home.
 	var root_vbox: VBoxContainer = null

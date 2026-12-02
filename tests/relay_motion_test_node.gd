@@ -30,10 +30,15 @@ extends Node
 ##       shooter's slide position (sx) in one frame.
 ## The fix (scripts/match.gd only): the shot carries the shooter's
 ## true speed ("spd"); the online-2p waiting striker sits on the
-## local (bottom) baseline, which is where the absolute-space
-## protocol shoots from; a mid-settle remote shot is queued and
+## SHOOTER's baseline, which is where the absolute-space protocol
+## shoots from once the received shot is mirrored to the opposite
+## side (v8.5 — each phone renders itself at the bottom and the
+## opponent at the top); a mid-settle remote shot is queued and
 ## played when the board is free; the state snapshot eases in over
-## 0.2 s; the striker glides to (sx, sy) before the shot starts.
+## 0.2 s; the striker glides to the mirrored (sx, sy) before the shot
+## starts. Every check below is mirror-aware: a receiver's board is
+## the 180° mirror of the shooter's, and a receiver's replay runs the
+## mirrored direction at the shooter's speed.
 ## Run: godot --headless --path . res://tests/relay_motion_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -238,6 +243,41 @@ func _max_piece_diff(a: MatchScreen, b: MatchScreen) -> float:
 			worst = maxf(worst, (pa["pos"] as Vector2).distance_to(pb["pos"] as Vector2))
 	return worst
 
+## v8.5: the 180° board mirror (board centre 360, 590) — the
+## receiver's board is the mirror of the shooter's, so a cross-phone
+## comparison mirrors one side first.
+func _mirror_pos(p: Vector2) -> Vector2:
+	return Vector2(720.0 - p.x, 1180.0 - p.y)
+
+## Max distance between board a's pieces and board b's pieces MIRRORED
+## (v8.5 opposite sides: b renders the same game from the other side).
+func _max_piece_diff_mirrored(a: MatchScreen, b: MatchScreen) -> float:
+	var worst := 0.0
+	for i in range(mini(a.pieces.size(), b.pieces.size())):
+		var pa: Dictionary = a.pieces[i]
+		var pb: Dictionary = b.pieces[i]
+		if bool(pa["active"]) != bool(pb["active"]):
+			worst = maxf(worst, 1000.0)
+		else:
+			worst = maxf(worst, (pa["pos"] as Vector2).distance_to(_mirror_pos(pb["pos"])))
+	return worst
+
+## Max distance between board a's COINS and board b's coins MIRRORED
+## (v8.5: the striker is excluded — each phone re-places it on its
+## OWN next-turn baseline after a resolve, so it never matches).
+func _max_coin_diff_mirrored(a: MatchScreen, b: MatchScreen) -> float:
+	var worst := 0.0
+	for i in range(mini(a.pieces.size(), b.pieces.size())):
+		var pa: Dictionary = a.pieces[i]
+		var pb: Dictionary = b.pieces[i]
+		if String(pa["kind"]) == "striker":
+			continue
+		if bool(pa["active"]) != bool(pb["active"]):
+			worst = maxf(worst, 1000.0)
+		else:
+			worst = maxf(worst, (pa["pos"] as Vector2).distance_to(_mirror_pos(pb["pos"])))
+	return worst
+
 # -------------------------------------------------------------------- run
 
 func _run() -> void:
@@ -277,12 +317,26 @@ func _test_shot_speed_fidelity() -> void:
 			break
 		b._process(1.0 / 60.0)
 	var vel_b: Vector2 = (b.pieces[b.pieces.size() - 1] as Dictionary)["vel"]
-	_check("motion m1: receiver replays at the SHOOTER's speed, not its own striker's", absf(vel_b.y - (-spd_shooter)) < 1.0, "vel=%s want y=%s (classic alone would give %s)" % [str(vel_b), str(-spd_shooter), str(-power * ShopData.max_speed("classic"))])
+	# v8.5: the shot arrives in the shooter's frame (bottom, dir up)
+	# and replays MIRRORED here (top, dir down) at the shooter's
+	# speed — same speed, opposite side.
+	_check("motion m1: receiver replays at the SHOOTER's speed, not its own striker's", absf(vel_b.y - spd_shooter) < 1.0, "vel=%s want y=%s (classic alone would give %s)" % [str(vel_b), str(spd_shooter), str(power * ShopData.max_speed("classic"))])
 	var ticks_a := _step_until_settled(a)
 	var ticks_b := _step_until_settled(b)
 	_check("motion m1: both replays settle", a.phase != "shooting" and b.phase != "shooting", "a=%s b=%s" % [a.phase, b.phase])
-	var max_diff := _max_piece_diff(a, b)
-	_check("motion m1: receiver end board matches the shooter's (<=1px)", max_diff <= 1.0, "max_diff=%s ticks a=%d b=%d" % [str(max_diff), ticks_a, ticks_b])
+	# v8.5: the raw mirrored replays do NOT agree to 1 px — the
+	# fixed-step solver resolves collisions in index order, so a
+	# mirrored break scatters ~200 px apart (probe-verified, same
+	# pocketed sets). The design's guarantee is the SNAPSHOT: the
+	# shooter's end-of-shot state is the one truth, and the receiver
+	# eases to it. Feed A's snapshot to B and prove convergence.
+	var snap := a._serialize_state()
+	b._on_remote_state(snap)
+	for i in range(30): # 0.5 s — the 0.2 s ease has finished
+		b._process(1.0 / 60.0)
+	var max_diff := _max_coin_diff_mirrored(a, b)
+	_check("motion m1: receiver converges to the shooter's snapshot (mirror, <=0.5px)", max_diff <= 0.5, "max_diff=%s ticks a=%d b=%d" % [str(max_diff), ticks_a, ticks_b])
+	_check("motion m1: receiver's striker sits on its OWN next-turn baseline (bottom)", _striker_pos(b).distance_to(Vector2(360.0, 799.0)) <= 1.0, "pos=%s" % str(_striker_pos(b)))
 	a.queue_free()
 	b.queue_free()
 	await _frames(2)
@@ -294,7 +348,12 @@ func _test_state_snapshot_interpolates() -> void:
 	var snap_pieces: Array = []
 	for piece in ms.pieces:
 		var d: Dictionary = (piece as Dictionary).duplicate()
-		snap_pieces.append({"kind": d["kind"], "x": float((d["pos"] as Vector2).x), "y": float((d["pos"] as Vector2).y), "active": bool(d["active"])})
+		# v8.5: a snapshot travels in the PEER's frame — build it
+		# from the peer's (mirrored) positions, then shift piece 0
+		# 120 px in the peer's +x. The local target is the mirror
+		# of that: the local piece ends 120 px the OTHER way.
+		var mp := _mirror_pos(d["pos"])
+		snap_pieces.append({"kind": d["kind"], "x": float(mp.x), "y": float(mp.y), "active": bool(d["active"])})
 	snap_pieces[0]["x"] = float(snap_pieces[0]["x"]) + 120.0
 	var snap_rules: Dictionary = (ms.rules_state as Dictionary).duplicate(true)
 	snap_rules["turn"] = 0
@@ -312,7 +371,7 @@ func _test_state_snapshot_interpolates() -> void:
 		prev = cur
 	var final_pos: Vector2 = (ms.pieces[0] as Dictionary)["pos"]
 	_check("motion m2: snapshot glides in small steps (<=15px/frame)", max_step <= 15.0, "max_step=%s" % str(max_step))
-	_check("motion m2: snapshot converges to the target (<=0.5px)", final_pos.distance_to(Vector2(before.x + 120.0, before.y)) <= 0.5, "final=%s want=%s" % [str(final_pos), str(Vector2(before.x + 120.0, before.y))])
+	_check("motion m2: snapshot converges to the mirrored target (<=0.5px)", final_pos.distance_to(Vector2(before.x - 120.0, before.y)) <= 0.5, "final=%s want=%s" % [str(final_pos), str(Vector2(before.x - 120.0, before.y))])
 	ms.queue_free()
 	await _frames(2)
 
@@ -370,7 +429,8 @@ func _test_queued_remote_shot() -> void:
 	ms._resolve_shot()
 	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
 	_check("motion m3: queued remote shot plays after the board settles", ms.phase == "shooting", "phase=%s" % ms.phase)
-	_check("motion m3: queued shot uses its own speed", absf(vel.y - (-750.0)) < 1.0 and absf(vel.x) < 1.0, "vel=%s" % str(vel))
+	# v8.5: the queued shot replays MIRRORED (top, dir down).
+	_check("motion m3: queued shot uses its own speed", absf(vel.y - 750.0) < 1.0 and absf(vel.x) < 1.0, "vel=%s" % str(vel))
 	# Negative case: the turn passed to us while it waited — the
 	# queued shot must be dropped, never played late.
 	var ms2 := await _make_board(null, 1)
@@ -392,8 +452,9 @@ func _test_remote_shot_glides_striker() -> void:
 	# (0.5 x 1725 = 862.5) — the speed check must fail pre-fix too.
 	Save.equipped_striker = "diamond"
 	var ms := await _make_board(null, 1)
-	# The striker waits at bottom-centre; the remote shot starts
-	# 160 px to the left.
+	# v8.5: the striker waits at TOP-centre (the remote player's
+	# side); the remote shot starts 160 px to the right of it —
+	# the mirror of the sender's bottom-left (200, 798.85).
 	var shot := {"sx": 200.0, "sy": 798.85, "seat": 0, "dx": 0.0, "dy": -1.0, "power": 0.5, "spd": 750.0}
 	var before := _striker_pos(ms)
 	ms._on_remote_shot(shot)
@@ -413,8 +474,8 @@ func _test_remote_shot_glides_striker() -> void:
 			break
 	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
 	_check("motion m5: glide moves in small steps (<=30px/frame)", max_step <= 30.0, "max_step=%s" % str(max_step))
-	_check("motion m5: shot starts after the glide, from the shot's own spot", started and _striker_pos(ms).distance_to(Vector2(200.0, 798.85)) <= 1.0, "started=%s pos=%s" % [str(started), str(_striker_pos(ms))])
-	_check("motion m5: glided shot uses its own speed", absf(vel.y - (-750.0)) < 1.0, "vel=%s" % str(vel))
+	_check("motion m5: shot starts after the glide, from the shot's own mirrored spot", started and _striker_pos(ms).distance_to(Vector2(520.0, 381.15)) <= 1.0, "started=%s pos=%s" % [str(started), str(_striker_pos(ms))])
+	_check("motion m5: glided shot uses its own speed", absf(vel.y - 750.0) < 1.0, "vel=%s" % str(vel))
 	Save.equipped_striker = "classic"
 	ms.queue_free()
 	await _frames(2)
@@ -433,11 +494,17 @@ func _test_state_restarts_striker_glide() -> void:
 	ms._on_remote_shot(shot)
 	for i in range(3): # glide partway (striker leaves the centre)
 		ms._process(1.0 / 60.0)
-	_check("motion m7: glide is running before the state", ms.phase == "place" and _striker_pos(ms).x < 350.0, "phase=%s pos=%s" % [ms.phase, str(_striker_pos(ms))])
+	# v8.5: the glide runs from top-centre toward the mirrored shot
+	# spot (520, 381.15) — rightwards, not leftwards.
+	_check("motion m7: glide is running before the state", ms.phase == "place" and _striker_pos(ms).x > 370.0, "phase=%s pos=%s" % [ms.phase, str(_striker_pos(ms))])
 	var snap_pieces: Array = []
 	for piece in ms.pieces:
 		var d: Dictionary = (piece as Dictionary).duplicate()
-		snap_pieces.append({"kind": d["kind"], "x": float((d["pos"] as Vector2).x), "y": float((d["pos"] as Vector2).y), "active": bool(d["active"])})
+		# v8.5: the snapshot travels in the PEER's frame — mirror
+		# each position, so the ease targets the current board and
+		# the test proves the glide survives, not a coin jump.
+		var mp := _mirror_pos(d["pos"])
+		snap_pieces.append({"kind": d["kind"], "x": float(mp.x), "y": float(mp.y), "active": bool(d["active"])})
 	var snap_rules: Dictionary = (ms.rules_state as Dictionary).duplicate(true)
 	# Still the remote player's turn — written in the PEER's frame
 	# (v8.4: snapshots travel in the sender's frame; turn 0 there
@@ -452,8 +519,8 @@ func _test_state_restarts_striker_glide() -> void:
 			break
 	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
 	_check("motion m7: shot survives a mid-glide state and still starts", started, "phase=%s" % ms.phase)
-	_check("motion m7: restarted shot starts from the shot's own spot", _striker_pos(ms).distance_to(Vector2(200.0, 798.85)) <= 1.0, "pos=%s" % str(_striker_pos(ms)))
-	_check("motion m7: restarted shot uses its own speed", absf(vel.y - (-750.0)) < 1.0, "vel=%s" % str(vel))
+	_check("motion m7: restarted shot starts from the shot's own mirrored spot", _striker_pos(ms).distance_to(Vector2(520.0, 381.15)) <= 1.0, "pos=%s" % str(_striker_pos(ms)))
+	_check("motion m7: restarted shot uses its own speed", absf(vel.y - 750.0) < 1.0, "vel=%s" % str(vel))
 	ms.queue_free()
 	await _frames(2)
 
@@ -492,17 +559,20 @@ func _test_relay_end_to_end_motion() -> void:
 	var ms_a := await _make_board(_net_a, 0 if bool(pa.get("you_break", true)) else 1)
 	Save.equipped_striker = "diamond"
 	var ms_b := await _make_board(_net_b, 0 if bool(pb.get("you_break", true)) else 1)
-	# Fix 2: B's waiting striker must already sit on the bottom
-	# baseline — the shot starts there, so no 418 px jump when it
-	# arrives. (Pre-fix it waits on the top baseline.)
-	_check("motion m4: receiver's waiting striker sits on the shot's baseline", _striker_pos(ms_b).distance_to(Vector2(360.0, 799.0)) <= 1.0, "waiting=%s" % str(_striker_pos(ms_b)))
+	# v8.5 Fix 2: B's waiting striker must already sit on the TOP
+	# baseline — the shot starts there, mirrored from A's bottom
+	# (pre-v8.5 it waited on the bottom baseline; the striker only
+	# switched sides when the shot arrived).
+	_check("motion m4: receiver's waiting striker sits on the shooter's (top) baseline", _striker_pos(ms_b).distance_to(Vector2(360.0, 381.0)) <= 1.0, "waiting=%s" % str(_striker_pos(ms_b)))
 	Save.equipped_striker = "classic"
 	ms_a._shoot(Vector2(0.0, -1.0), 0.6, true) # A breaks; send_shot -> relay
 	Save.equipped_striker = "diamond"
 	_pump_match(match_id) # shot arrives on B; its board replays it
 	await _frames(1)
 	var vel_b: Vector2 = (ms_b.pieces[ms_b.pieces.size() - 1] as Dictionary)["vel"]
-	_check("motion m4: relayed replay runs at the shooter's speed (900)", absf(vel_b.y - (-900.0)) < 1.0, "vel=%s" % str(vel_b))
+	# v8.5: the replay runs mirrored (top, dir down) at the shooter's
+	# speed (900).
+	_check("motion m4: relayed replay runs at the shooter's speed (900)", absf(vel_b.y - 900.0) < 1.0, "vel=%s" % str(vel_b))
 	# Step both replays together, pumping the relay every tick: the
 	# end-of-shot state snapshots flow here too. Sample B's COINS
 	# every tick — a snap shows up as one huge step. (The striker is
@@ -543,8 +613,8 @@ func _test_relay_end_to_end_motion() -> void:
 		ms_b._process(1.0 / 60.0)
 	_check("motion m4: both replays settle", ms_a.phase != "shooting" and ms_b.phase != "shooting", "a=%s b=%s ticks=%d" % [ms_a.phase, ms_b.phase, ticks])
 	_check("motion m4: receiver pieces never jump mid-replay (<=40px/tick)", max_step_b <= 40.0, "max_step_b=%s" % str(max_step_b))
-	var max_diff := _max_piece_diff(ms_a, ms_b)
-	_check("motion m4: end boards agree after the relay resync (<=1px)", max_diff <= 1.0, "max_diff=%s" % str(max_diff))
+	var max_diff := _max_piece_diff_mirrored(ms_a, ms_b)
+	_check("motion m4: end boards agree after the relay resync (mirror, <=1px)", max_diff <= 1.0, "max_diff=%s" % str(max_diff))
 	Save.equipped_striker = saved
 	ms_a.queue_free()
 	ms_b.queue_free()

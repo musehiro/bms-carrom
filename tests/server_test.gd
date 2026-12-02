@@ -5,6 +5,9 @@ extends SceneTree
 ## Drives the real server script's queue + _try_match directly and checks
 ## the pairing rules from the design doc (6.5): same table, ±2 levels,
 ## widen to ±4 after 30 s. v6: separate 2p/4p queues, rooms, dissolve.
+## v8.5 (fault 5, user rule 2026-12-02): EQUAL STAKES only — the stake
+## filter never widens (a 250-staker meets only 250-stakers, even after
+## the level window widens). Stake-less entries default to 0.
 ## Run: godot --headless --path . -s tests/server_test.gd
 
 var _passed := 0
@@ -196,6 +199,41 @@ func _initialize() -> void:
 				legit_ok = false
 		t2 += 1.0
 	_check("server f13: normal relay rate (3/s) never dropped", legit_ok)
+	# --- v8.5: equal-stake pairing (fault 5, user rule 2026-12-02) ---
+	# 25. 2p, same table/level, UNEQUAL stakes -> no match (250 vs 300
+	# share band 1, so this is exactly the case the old band rule got
+	# wrong). Both stay queued.
+	_reset(server)
+	(server._queue as Array).append({"id": 201, "name": "A", "level": 5, "table": 0, "mode": "2p", "stake": 250, "at": now})
+	(server._queue as Array).append({"id": 202, "name": "B", "level": 5, "table": 0, "mode": "2p", "stake": 300, "at": now})
+	server._try_match()
+	_check("server v8.5: 2p unequal stakes (250 vs 300) do not match", _room_count(server) == 0 and (server._queue as Array).size() == 2)
+	# 26. Same pair, equal stakes -> match, queue drained.
+	(server._queue as Array)[1]["stake"] = 250
+	server._try_match()
+	_check("server v8.5: 2p equal stakes (250 vs 250) match", _room_count(server) == 1 and (server._queue as Array).is_empty())
+	# 27. 4p: three at 200 + one at 150 -> no group; the 150 is never
+	# in it. A fourth 200 completes the group and the 150 stays queued.
+	_reset(server)
+	for k in range(3):
+		(server._queue as Array).append({"id": 211 + k, "name": "P%d" % k, "level": 5, "table": 0, "mode": "4p", "stake": 200, "at": now})
+	(server._queue as Array).append({"id": 214, "name": "Odd", "level": 5, "table": 0, "mode": "4p", "stake": 150, "at": now})
+	server._try_match()
+	_check("server v8.5: 4p three 200s + one 150 do not match", _room_count(server) == 0 and (server._queue as Array).size() == 4)
+	(server._queue as Array).append({"id": 215, "name": "P3", "level": 5, "table": 0, "mode": "4p", "stake": 200, "at": now})
+	server._try_match()
+	_check("server v8.5: 4p fourth 200 completes the group, 150 stays queued", _room_count(server) == 1 and (server._queue as Array).size() == 1 and int((server._queue as Array)[0]["id"]) == 214)
+	# 28. The stake filter NEVER widens: levels 3 apart after a 40 s
+	# wait widen the level window to ±4, but unequal stakes still do
+	# not match — while equal stakes at the same levels/ages do.
+	_reset(server)
+	(server._queue as Array).append({"id": 221, "name": "A", "level": 5, "table": 0, "mode": "2p", "stake": 250, "at": now - 40.0})
+	(server._queue as Array).append({"id": 222, "name": "B", "level": 8, "table": 0, "mode": "2p", "stake": 300, "at": now - 40.0})
+	server._try_match()
+	_check("server v8.5: widened level window still refuses unequal stakes", _room_count(server) == 0 and (server._queue as Array).size() == 2)
+	(server._queue as Array)[1]["stake"] = 250
+	server._try_match()
+	_check("server v8.5: widened level window matches equal stakes", _room_count(server) == 1)
 	print("=== %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 

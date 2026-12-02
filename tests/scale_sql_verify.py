@@ -32,6 +32,13 @@ mock when done.
       client's bounded-list query (updated_at freshness, level band,
       limit) — the server-side bound the Nov 28 round could only prove
       by the pure test, because the mock ignored the query.
+  (h) v8.5 equal-stake pairing (2026-12-02, fault 5): find_match pairs
+      ONLY players who staked the EXACT same amount — same-stake 2p
+      pairs, 250 vs 300 (same band 1) never pairs, same-stake 4p forms
+      a group, one different stake in a 4p pool is never in the group,
+      and stake 0 pairs with stake 0. Uses the mock-only p_caller_id
+      seam. Level 8 isolates the (h) players from the level-5 rows
+      scenario (b) left behind (same trick as (e)'s table-2).
 
 Stale rows are produced with client-supplied created_at (the mock's
 POST setdefault honours it) and the /__test__/set_created_at seam
@@ -505,6 +512,88 @@ def scenario_bounded_presence():
     }
 
 
+# ------------------------------------------------------------------ (h)
+
+def scenario_equal_stake_pairing():
+    print("== (h) v8.5 equal-stake pairing: only the SAME stake pairs ==", flush=True)
+    conn = Conn()
+
+    def seed(pid, stake, mode="2p"):
+        # The real band for the stake (Stakes.band_for_stake), so the
+        # 250-vs-300 case shares band 1 — exactly what the old band
+        # rule got wrong. Level 8 isolates these players from the
+        # level-5 rows scenario (b) left behind.
+        table = 0 if stake < 250 else (1 if stake < 1000 else 2)
+        conn.call("POST", "/rest/v1/profiles",
+                  {"id": pid, "display_name": "H-%s" % pid[:8],
+                   "coins": 100000, "xp": 3500})
+        conn.call("POST", "/rest/v1/matchmaking_queue",
+                  {"id": pid, "user_id": pid, "display_name": "H-%s" % pid[:8],
+                   "level": 8, "table": table, "stake": stake, "mode": mode})
+
+    def find(mode, caller):
+        _, data = conn.call("POST", "/rest/v1/rpc/find_match",
+                            {"p_mode": mode, "p_widen": False,
+                             "p_caller_id": caller})
+        return data or {}
+
+    def queued(pid):
+        return pid in {r["id"] for r in fetch_queue()}
+
+    def all_staked(players, stake):
+        return (len(players) > 0
+                and all(p.get("stake") == stake for p in players))
+
+    # h1: equal stakes pair (2p, 250 + 250).
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    seed(a, 250)
+    seed(b, 250)
+    d1 = find("2p", a)
+    # h2: UNEQUAL stakes never pair — 250 vs 300 share band 1.
+    c, d = str(uuid.uuid4()), str(uuid.uuid4())
+    seed(c, 250)
+    seed(d, 300)
+    d2a = find("2p", c)
+    d2b = find("2p", d)
+    # h3: equal stakes form a 4p group (4 x 200).
+    four = [str(uuid.uuid4()) for _ in range(4)]
+    for pid in four:
+        seed(pid, 200, "4p")
+    d3 = find("4p", four[0])
+    # h4: one different stake in a 4p pool is never in the group.
+    three = [str(uuid.uuid4()) for _ in range(3)]
+    for pid in three:
+        seed(pid, 200, "4p")
+    odd = str(uuid.uuid4())
+    seed(odd, 150, "4p")
+    d4a = find("4p", three[0])
+    d4d = find("4p", odd)
+    # h5: friendly 0 pairs with 0.
+    z1, z2 = str(uuid.uuid4()), str(uuid.uuid4())
+    seed(z1, 0)
+    seed(z2, 0)
+    d5 = find("2p", z1)
+    return {
+        "h1_matched": bool(d1.get("matched")),
+        "h1_players": sorted(p.get("id") for p in d1.get("players", [])),
+        "h1_expected": sorted([a, b]),
+        "h1_all_staked_250": all_staked(d1.get("players", []), 250),
+        "h1_rows_left_queue": not queued(a) and not queued(b),
+        "h2_caller_250_matched": bool(d2a.get("matched")),
+        "h2_caller_300_matched": bool(d2b.get("matched")),
+        "h2_both_still_queued": queued(c) and queued(d),
+        "h3_matched": bool(d3.get("matched")),
+        "h3_four_players": len(d3.get("players", [])) == 4,
+        "h3_all_staked_200": all_staked(d3.get("players", []), 200),
+        "h3_rows_left_queue": all(not queued(pid) for pid in four),
+        "h4_three_200s_matched": bool(d4a.get("matched")),
+        "h4_odd_150_matched": bool(d4d.get("matched")),
+        "h4_all_still_queued": all(queued(pid) for pid in three) and queued(odd),
+        "h5_matched": bool(d5.get("matched")),
+        "h5_all_staked_0": all_staked(d5.get("players", []), 0),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--players", type=int, default=600)
@@ -597,6 +686,21 @@ def main():
         check("(g) other band (viewer 20) -> 0 rows", r["viewer_20_rows"] == 0, r["viewer_20_rows"])
         check("(g) 15 rows past 90 s -> 45 fresh rows left", r["viewer_10_after_backdate"] == 45, r["viewer_10_after_backdate"])
         check("(g) all returned rows are fresh (<90 s)", r["viewer_10_all_fresh"])
+
+        results["equal_stake_pairing"] = scenario_equal_stake_pairing()
+        r = results["equal_stake_pairing"]
+        check("(h) equal stakes pair (2p, 250+250)", r["h1_matched"] and r["h1_players"] == r["h1_expected"], r)
+        check("(h) paired players both staked 250", r["h1_all_staked_250"], r)
+        check("(h) paired rows leave the queue", r["h1_rows_left_queue"], r)
+        check("(h) 250-staker is NOT matched with a 300-staker", not r["h2_caller_250_matched"], r)
+        check("(h) 300-staker is NOT matched with a 250-staker", not r["h2_caller_300_matched"], r)
+        check("(h) both unequal rows stay queued", r["h2_both_still_queued"], r)
+        check("(h) equal stakes form a 4p group (4x200)", r["h3_matched"] and r["h3_four_players"] and r["h3_all_staked_200"], r)
+        check("(h) 4p group rows leave the queue", r["h3_rows_left_queue"], r)
+        check("(h) three 200s + one 150 do NOT form a 4p group", not r["h4_three_200s_matched"], r)
+        check("(h) the 150-staker is not matched into a 200 group", not r["h4_odd_150_matched"], r)
+        check("(h) all four 4p rows stay queued", r["h4_all_still_queued"], r)
+        check("(h) stake 0 pairs with stake 0 (friendly)", r["h5_matched"] and r["h5_all_staked_0"], r)
     finally:
         stop_mock(proc)
     print(json.dumps(results, indent=2), flush=True)

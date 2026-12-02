@@ -126,8 +126,12 @@ func _run() -> void:
 	# ---- Layout: directly under the board, clear of everything ----
 	# Design height 1280: board frame bottom = 590+306+34 = 930;
 	# power bar top = 1280-196 = 1084; bottom panel top = 1280-176 = 1104.
-	_check("t1: slider strip sits at y 994..1046", slider.offset_top == 994.0 and slider.offset_bottom == 1046.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
-	_check("t1: slider top clears the board frame bottom (930)", slider.offset_top > 930.0, str(slider.offset_top))
+	# v8.5: the strip is the whole free band (970..1080) — a 110 px
+	# forgiving touch target around the 26 px track, and _input keeps
+	# a started drag alive even off the strip (drift proof lives in
+	# the v8.5 suite, S7).
+	_check("t1: slider strip sits at y 970..1080", slider.offset_top == 970.0 and slider.offset_bottom == 1080.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
+	_check("t1: slider top clears the board shadow (~967)", slider.offset_top > 967.0, str(slider.offset_top))
 	_check("t1: slider bottom clears the power bar top (1084)", slider.offset_bottom < 1084.0, str(slider.offset_bottom))
 	_check("t1: slider bottom clears the bottom panel top (1104)", slider.offset_bottom < 1104.0, str(slider.offset_bottom))
 	_check("t1: slider is NOT inside the bottom panel", not m._my_panel.is_ancestor_of(slider))
@@ -256,7 +260,7 @@ func _run() -> void:
 	_force_local_turn(m)
 	m._slide_striker_to(0.5)
 	m._sync_slider_to_striker()
-	var cy := 26.0 # local y of the track centre inside the strip
+	var cy := StrikerSlider.TRACK_Y_LOCAL # local y of the track centre inside the strip (v8.5: 50)
 	# Touch tap on the track at screen x 500 -> value ~0.804, x ~478.
 	slider._gui_input(_touch(Vector2(500, cy), true))
 	slider._gui_input(_touch(Vector2(500, cy), false))

@@ -18,7 +18,13 @@ extends Control
 ## board, the power bar, the bottom panel (top 1104), or the pot
 ## display at the top. Handle is 44 px across, the same size as the
 ## pause and AIM buttons. The control itself is a full-width strip
-## (0, 994)-(720, 1046); local x == screen x.
+## (0, 970)-(720, 1080) — 110 px tall, more than twice the visible
+## track, so the touch target is forgiving: a finger that lands
+## anywhere near the track grabs it. And once a drag starts, _input
+## keeps it captured even if the finger drifts off the strip
+## vertically (v8.5 — _gui_input alone stops delivering once the
+## pointer leaves the control rect, which is what made the drag
+## STICK). Local x == screen x (the strip is full-width at x 0).
 
 signal value_changed(v: float)
 
@@ -27,13 +33,18 @@ const TRACK_RIGHT := 590.0
 const TRACK_Y := 1020.0
 const TRACK_HALF_H := 13.0
 const HANDLE_R := 22.0
-const STRIP_TOP := TRACK_Y - HANDLE_R - 4.0
-const STRIP_BOTTOM := TRACK_Y + HANDLE_R + 4.0
+## v8.5 (user 2026-12-02: the drag STUCK when the finger drifted off
+## the slider line): the strip is the whole free band between the
+## board shadow (~967) and the power bar top (1084) — 110 px tall
+## around a 26 px track — so a finger anywhere near the line grabs
+## it, and _input (below) keeps a started drag alive off the strip.
+const STRIP_TOP := TRACK_Y - 50.0
+const STRIP_BOTTOM := TRACK_Y + 60.0
 ## Local y of the track centre inside the strip: the strip is
-## STRIP_TOP..STRIP_BOTTOM, so its middle is 26 px from its top.
+## STRIP_TOP..STRIP_BOTTOM, so its middle is 50 px from its top.
 ## Drawing uses this, never position — the strip is full-width at
 ## x 0, so local x == screen x.
-const TRACK_Y_LOCAL := 26.0
+const TRACK_Y_LOCAL := 50.0
 
 ## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
 var value := 0.5
@@ -120,6 +131,40 @@ func _gui_input(event: InputEvent) -> void:
 		# Deliberately NOT accepted: a release that started as a
 		# board drag (finger slid down onto the track mid-aim) must
 		# still reach the match screen so the shot fires.
+
+## v8.5 (user 2026-12-02: the slider drag STUCK when the finger
+## drifted off the line): _gui_input only delivers while the pointer
+## is inside this control's rect, so a finger that wanders above or
+## below the strip stops the drag dead. _input sees EVERY input event
+## anywhere on screen, so once a drag started on the track it keeps
+## following the finger's x — however far off the line it drifts —
+## until the finger lifts. It never STARTS a drag (only _gui_input
+## does, on a press inside the strip), so a board drag passing over
+## the strip can never hijack the slider; and nothing here is ever
+## accepted, so releases still reach the match screen (see above).
+## Viewport x == local x (the strip is full-width at x 0).
+func _input(event: InputEvent) -> void:
+	if not _dragging or slider_disabled:
+		return
+	var pos := Vector2.ZERO
+	var dragged := false
+	var released := false
+	if event is InputEventScreenDrag:
+		pos = event.position
+		dragged = true
+	elif event is InputEventScreenTouch and not event.pressed:
+		pos = event.position
+		released = true
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		pos = event.position
+		dragged = true
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		pos = event.position
+		released = true
+	if dragged:
+		_set_from_x(pos.x)
+	elif released:
+		_dragging = false
 
 func _draw() -> void:
 	var cy := TRACK_Y_LOCAL
