@@ -467,7 +467,9 @@ func is_anonymous() -> bool:
 ## still disabled in the dashboard) it returns {ok:false, error} and
 ## the caller continues local-only — home is NEVER blocked on this
 ## call. Save.account_gmail stays "", player_name stays "Player"
-## until the name sheet claims one.
+## until the name sheet claims one. The failure dict also carries
+## "status" (the HTTP status, 0 = transport failure) so the caller
+## can name a server refusal instead of blaming the network (v8.3).
 func ensure_anonymous_session() -> Dictionary:
 	if Supabase.user_id != "":
 		return {"ok": true, "error": ""}
@@ -476,7 +478,11 @@ func ensure_anonymous_session() -> Dictionary:
 	var res := await Supabase.signup_anonymous()
 	if not bool(res.get("ok", false)):
 		push_warning("Anonymous sign-in failed (%s) — continuing local-only." % String(res.get("error", "unknown error")))
-		return {"ok": false, "error": String(res.get("error", "Could not sign in anonymously."))}
+		# v8.3: carry the HTTP status so the caller can tell a server
+		# refusal (status != 0, e.g. 400) from a transport failure
+		# (status 0 — offline/timeout) instead of blaming the network
+		# for a server error.
+		return {"ok": false, "status": int(res.get("status", 0)), "error": String(res.get("error", "Could not sign in anonymously."))}
 	Save.account_id = Supabase.user_id
 	_persist_session()
 	Save.save()

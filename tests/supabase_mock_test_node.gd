@@ -175,6 +175,22 @@ func _run() -> void:
 	# --- Auth: anonymous signup (client capability) ---
 	var anon := await Supabase.signup_anonymous()
 	_check("mock: anonymous signup returns a session", bool(anon.get("ok", false)) and Supabase.user_id != "" and Supabase.access_token != "")
+	# --- v8.3 regression: the client _http POST with {} must put "{}"
+	# on the wire, and the mock must reject an empty body like GoTrue
+	# (the v8.2 client sent an EMPTY body, GoTrue 400'd bad_json, and
+	# the gate misread it as "offline"). Check the wire bytes FIRST:
+	# the raw POSTs below overwrite last_post.
+	var last_res := await Supabase._http(HTTPClient.METHOD_GET, "/__test__/last_post", {}, true)
+	var last: Dictionary = last_res.get("data", {})
+	_check("mock v8.3: client signup POST put \"{}\" on the wire", String(last.get("path", "")) == "/auth/v1/signup" and String(last.get("raw_body", "")) == "{}", str(last))
+	var empty_post := await _raw_post("/auth/v1/signup", "")
+	var empty_data: Dictionary = empty_post.get("data", {})
+	_check("mock v8.3: empty POST body is rejected like GoTrue", int(empty_post.get("status", 0)) == 400 and String(empty_data.get("error_code", "")) == "bad_json", str(empty_post))
+	var ok_post := await _raw_post("/auth/v1/signup", "{}")
+	var ok_data: Dictionary = ok_post.get("data", {})
+	_check("mock v8.3: POST with \"{}\" body returns a session", int(ok_post.get("status", 0)) == 200 and String(ok_data.get("access_token", "")) != "", str(ok_post))
+	# The raw "{}" signup above created a session server-side; the
+	# client state below is the local fresh-install state again.
 	Supabase.access_token = ""
 	Supabase.user_id = ""
 	# --- Register (local only — no session yet) ---
@@ -1038,6 +1054,19 @@ func _run() -> void:
 	Accounts.link_name_suggestion = ""
 	Friends.stop_listening()
 	_finish()
+
+## v8.3: raw POST bypassing the client, so the mock's own body
+## strictness can be tested directly (an empty body must 400 like
+## GoTrue; "{}" must succeed). Returns {status, data}.
+func _raw_post(path: String, body: String) -> Dictionary:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request(MOCK_URL + path, ["Content-Type: application/json"], HTTPClient.METHOD_POST, body)
+	var res: Array = await http.request_completed
+	http.queue_free()
+	var raw: PackedByteArray = res[3]
+	var data: Variant = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else null
+	return {"status": int(res[1]), "data": data if data is Dictionary else {}}
 
 ## Test seam: toggle the mock's fresh-project OTP behaviour (reject
 ## OTP requests that carry redirect_to). Returns true on a 200.

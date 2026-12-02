@@ -175,6 +175,7 @@ func _run() -> void:
 	await _test_saved_anon_restore()
 	await _test_expired_session()
 	await _test_offline()
+	await _test_server_error_toast()
 	await _test_save_banner()
 	_finish()
 
@@ -249,6 +250,40 @@ func _test_offline() -> void:
 	_check("entry: offline online tap says You're offline", toast_ok, _main._toast_label.text if _main._toast_label != null and is_instance_valid(_main._toast_label) else "")
 	_check("entry: offline online tap starts no matchmaking", _main._vs == null and _main._name_sheet == null)
 	Supabase.set_config(MOCK_URL, "test-anon-key", "")
+
+# --- server refusal: the gate names the error, never "offline" ---
+# v8.3: the server is reachable but POST /auth/v1/signup answers
+# 400 (the v8.2 empty-body bad_json failure). The online tap must
+# say what actually went wrong — status + server message — and must
+# NOT blame the network.
+func _test_server_error_toast() -> void:
+	_check("entry: fail_signup seam turns on", await _set_fail_signup(true))
+	_reset_save_fresh()
+	await _free_main()
+	_new_main()
+	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
+	_check("entry: server-error launch still reaches home", home_ok)
+	_check("entry: server-error launch has no identity", not Accounts.has_identity())
+	if not home_ok:
+		await _set_fail_signup(false)
+		return
+	_main._home.carrom_chosen.emit()
+	var toast_ok := await _wait_for_condition(func() -> bool: return _main._toast_label != null and is_instance_valid(_main._toast_label) and str(_main._toast_label.text).contains("HTTP 400"), 8.0)
+	_check("entry: server-error online tap names the HTTP status", toast_ok, _main._toast_label.text if _main._toast_label != null and is_instance_valid(_main._toast_label) else "")
+	var toast_text: String = str(_main._toast_label.text) if _main._toast_label != null and is_instance_valid(_main._toast_label) else ""
+	_check("entry: server-error online tap never says offline", not toast_text.contains("offline"), toast_text)
+	_check("entry: server-error online tap starts no matchmaking", _main._vs == null and _main._name_sheet == null)
+	_check("entry: fail_signup seam turns off", await _set_fail_signup(false))
+
+## Test seam (v8.3): toggle the mock's signup-failure behaviour
+## (POST /auth/v1/signup answers 400 bad_json). Returns true on a 200.
+func _set_fail_signup(enabled: bool) -> bool:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request(MOCK_URL + "/__test__/fail_signup", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"enabled": enabled}))
+	var res: Array = await http.request_completed
+	http.queue_free()
+	return int(res[1]) == 200
 
 # --- home with the SAVE banner (anon guest): texts, scroll, entries ---
 func _test_save_banner() -> void:

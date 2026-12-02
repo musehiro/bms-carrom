@@ -69,6 +69,13 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
            realtime:public:invites is answered with phx_reply ok, and
            every invite INSERT/UPDATE is broadcast as postgres_changes.
 
+v8.3: POST with an empty or invalid JSON body is rejected with
+HTTP 400 {"code":400,"error_code":"bad_json","msg":"Could not parse
+request body as JSON: unexpected end of JSON input"} — exactly like
+GoTrue. Every POST must carry a JSON object body (use "{}" for
+no-arg calls). GET /__test__/last_post reports the last POST's
+parsed "body" AND its exact "raw_body" bytes.
+
 Run: python3 tests/mock_supabase.py --port 18080
 Health: GET /health -> {"ok": true}
 Test seams: POST /__test__/otp_redirect_fail {"enabled": bool} — reject
@@ -140,6 +147,10 @@ class State:
         # link id_token grant answers 422 identity_already_exists.
         self.claim_conflict_once = False  # v8.2 test seam: the NEXT
         # claim_display_name call answers 409 duplicate key once.
+        self.fail_signup = False  # v8.3 test seam: POST /auth/v1/signup
+        # answers 400 bad_json while set — the server-refusal path
+        # (the v8.2 empty-body failure) must NOT be reported as
+        # "offline" by the online gate.
         self.identities = {}  # v8.2: uid -> [{"provider", "email"}]
         self.last_post = None  # test seam: the last POST seen
         # {"method", "path", "headers", "body"} — read back via
@@ -545,12 +556,23 @@ class Handler(BaseHTTPRequestHandler):
     def _read_body(self):
         n = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(n) if n > 0 else b""
+        # v8.3: GoTrue rejects an empty / unparsable POST body with
+        # HTTP 400 bad_json — the mock does the same (see do_POST).
+        # _body_raw keeps the exact bytes so tests can assert what
+        # the client actually put on the wire; _body_valid is False
+        # for an empty body, invalid JSON, or a JSON non-object.
+        self._body_raw = raw.decode("utf-8", "replace")
+        self._body_valid = False
         if not raw:
             return {}
         try:
-            return json.loads(raw.decode("utf-8"))
+            parsed = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return {}
+        if not isinstance(parsed, dict):
+            return {}
+        self._body_valid = True
+        return parsed
 
     def _eq(self, query, key):
         vals = query.get(key, [])
@@ -714,8 +736,24 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_body()
         with STATE.lock:
             STATE.last_post = {"method": "POST", "path": self.path,
-                               "headers": dict(self.headers), "body": body}
+                               "headers": dict(self.headers), "body": body,
+                               "raw_body": self._body_raw}
+        # v8.3: GoTrue rejects an empty or invalid JSON body on POST
+        # with HTTP 400 bad_json ("Could not parse request body as
+        # JSON: unexpected end of JSON input") — the v8.2 client sent
+        # an EMPTY body for POST {} and the gate 400'd on a live
+        # server. The mock enforces the same rule so a client that
+        # regresses to an empty body fails here first. A valid "{}"
+        # body still succeeds.
+        if not self._body_valid:
+            self._json(400, {"code": 400, "error_code": "bad_json",
+                             "msg": "Could not parse request body as JSON: unexpected end of JSON input"})
+            return
         if path == "/auth/v1/signup":
+            if STATE.fail_signup:
+                self._json(400, {"code": 400, "error_code": "bad_json",
+                                 "msg": "Could not parse request body as JSON: unexpected end of JSON input"})
+                return
             uid = STATE.new_user()
             self._json(200, STATE.session(uid))
             return
@@ -739,6 +777,12 @@ class Handler(BaseHTTPRequestHandler):
             # Test seam (v8.2): the NEXT claim answers 409 once.
             STATE.claim_conflict_once = bool(body.get("enabled", False))
             self._json(200, {"ok": True, "enabled": STATE.claim_conflict_once})
+            return
+        if path == "/__test__/fail_signup":
+            # Test seam (v8.3): POST /auth/v1/signup answers 400
+            # bad_json while set (the server-refusal path).
+            STATE.fail_signup = bool(body.get("enabled", False))
+            self._json(200, {"ok": True, "enabled": STATE.fail_signup})
             return
         if path == "/__test__/set_created_at":
             # Test seam (scale round, 2026-11-28): backdate one row's

@@ -344,9 +344,19 @@ func _ensure_online_identity_and_name(players: int, then: Callable) -> void:
 	if not Accounts.has_identity():
 		var anon := await Accounts.ensure_anonymous_session()
 		if not Accounts.has_identity():
-			# Offline (or anonymous sign-in disabled): say so plainly
-			# instead of opening a sheet that cannot save.
-			_toast("You're offline — connect to play online.")
+			# v8.3: a SERVER refusal (status != 0, e.g. HTTP 400 from
+			# GoTrue) is not "offline" — say what actually went
+			# wrong. Only a transport failure (status 0: connection
+			# failed / timeout) keeps the offline wording.
+			var status := int(anon.get("status", 0))
+			if status != 0:
+				var detail := String(anon.get("error", "sign-in failed")).substr(0, 60)
+				push_warning("[Gate] anonymous sign-in refused by the server (HTTP %d): %s" % [status, detail])
+				_toast("Sign-in failed (HTTP %d): %s" % [status, detail])
+			else:
+				# Offline (or anonymous sign-in disabled): say so plainly
+				# instead of opening a sheet that cannot save.
+				_toast("You're offline — connect to play online.")
 			return
 	if Save.player_name == "" or Save.player_name == "Player":
 		_show_name_sheet(then)

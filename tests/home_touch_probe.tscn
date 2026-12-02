@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarromhometouchprobe"]
+
+[ext_resource type="Script" path="res://tests/home_touch_probe_node.gd" id="1"]
+
+[node name="HomeTouchProbe" type="Node"]
+script = ExtResource("1")

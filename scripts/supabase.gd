@@ -333,7 +333,16 @@ func _http(method: int, path: String, body: Dictionary = {}, auth: bool = true, 
 	var headers := _headers(auth)
 	for extra in extra_headers:
 		headers.append(extra)
-	var payload := JSON.stringify(body) if not body.is_empty() else ""
+	# v8.3: GoTrue rejects an EMPTY POST body with HTTP 400 bad_json
+	# ("Could not parse request body as JSON: unexpected end of JSON
+	# input") — an empty Dictionary must still go out as "{}" for
+	# body-bearing methods. That was the v8.2 online-gate failure:
+	# signup_anonymous POSTs {} and the empty body 400'd, so the gate
+	# showed the misleading "You're offline" toast on a live server.
+	# GET/DELETE keep no body ("").
+	var payload := ""
+	if method == HTTPClient.METHOD_POST or method == HTTPClient.METHOD_PUT or method == HTTPClient.METHOD_PATCH:
+		payload = JSON.stringify(body)
 	var url := base_url + path
 	var err := req.request(url, headers, method, payload)
 	if err != OK:
