@@ -64,8 +64,13 @@ static func from_matched(data: Dictionary, local_name: String, local_level: int,
 		lobby.expected = 2
 		var you_break := bool(data.get("you_break", true))
 		lobby.your_seat = 0 if you_break else 1
-		lobby.breaker_seat = lobby.your_seat
+		# v8.4 fix: the breaker is MY seat only when I break — when
+		# the opponent breaks, the breaker is THEIR seat. The old
+		# code always set breaker_seat = your_seat, so the lobby
+		# (and anything reading breaker_seat) named the wrong
+		# breaker — and the wrong colour — half the time.
 		var opp_seat := 1 - lobby.your_seat
+		lobby.breaker_seat = lobby.your_seat if you_break else opp_seat
 		lobby.players = [
 			{"name": "", "level": 0, "stake": 0, "seat": 0, "is_local": false, "ready": false},
 			{"name": "", "level": 0, "stake": 0, "seat": 1, "is_local": false, "ready": false},

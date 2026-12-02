@@ -479,6 +479,12 @@ func _test_timeout_after_real_play() -> void:
 	# consecutive remote timeouts still forfeit the opponent — the
 	# gate must not swallow legitimate forfeits.
 	var ms := await _make_online_screen(true)
+	# v8.4: the forfeit is the AUTHORITY's decision — this phone
+	# breaks the tie only as the authority (the breaker). The
+	# harness has no peer, so the forfeit logic is driven as the
+	# authority; the non-authority side (never decides a started
+	# match) is covered by tests/v8_4_match_authority_test_node.gd.
+	ms.rules_state["breaker"] = 0
 	var won0 := Save.online_wins
 	# The opponent's real break shot, replayed onto this board.
 	ms._on_remote_shot({"sx": 360.0, "sy": 300.0, "seat": 1, "dx": 0.0, "dy": 1.0, "power": 0.6})

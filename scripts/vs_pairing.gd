@@ -73,6 +73,8 @@ var _right_cards: Array = [] # AvatarView, seat-ordered (their team)
 var _my_team_seats: Array = []
 var _opp_team_seats: Array = []
 var _pot_label: Label = null
+var _colour_label: Label = null # v8.4: "You break — YOU ARE WHITE"
+	# / "<name> breaks — YOU ARE BLACK", set in show_found
 var _back_button: Button = null
 var _vs_label: Label = null
 var _sparkle_label: Label = null
@@ -301,6 +303,22 @@ func _build() -> void:
 	_pot_label.offset_top = -150
 	_pot_label.offset_bottom = -96
 	add_child(_pot_label)
+	# v8.4: colour announcement line, above the pot total — the
+	# player learns their colour BEFORE the board opens, not from
+	# an unlabeled turn pill mid-game.
+	_colour_label = Label.new()
+	_colour_label.name = "ColourLabel"
+	_colour_label.text = ""
+	_colour_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_colour_label.add_theme_font_size_override("font_size", 26)
+	_colour_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_colour_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_colour_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_colour_label.offset_left = -360
+	_colour_label.offset_right = 360
+	_colour_label.offset_top = -208
+	_colour_label.offset_bottom = -160
+	add_child(_colour_label)
 	# BACK button — the ONLY control on this screen, in BOTH states
 	# (searching AND match-found, through the coin-drop, until the
 	# board opens). A big labelled gold pill, bottom-left: the old
@@ -430,6 +448,8 @@ func _refresh_cards() -> void:
 func show_found(payload: Dictionary) -> void:
 	if payload.has("your_seat"):
 		my_seat = int(payload.get("your_seat", 0))
+	if String(payload.get("mode", "2p")) == "4p":
+		player_count = 4
 	var players: Array = payload.get("players", [])
 	pot_total = 0
 	var by_seat := {}
@@ -442,6 +462,21 @@ func show_found(payload: Dictionary) -> void:
 		pot_total = int(payload.get("opp_stake", 0)) + _my_stake_fallback()
 		by_seat = {1: {"name": String(payload.get("opponent", "Player")),
 			"level": int(payload.get("opp_level", 1)), "stake": int(payload.get("opp_stake", 0)), "seat": 1}}
+	# v8.4: colour announcement — the breaker seat comes from the
+	# payload (2p: you_break; 4p: breaker_seat) and the line names
+	# YOUR colour before play starts.
+	var breaker_seat := 0
+	var breaker_name := my_name
+	if player_count == 4:
+		breaker_seat = int(payload.get("breaker_seat", 0))
+	else:
+		breaker_seat = my_seat if bool(payload.get("you_break", true)) else 1 - my_seat
+	if breaker_seat == my_seat:
+		breaker_name = my_name
+	elif by_seat.has(breaker_seat):
+		breaker_name = String((by_seat[breaker_seat] as Dictionary).get("name", breaker_name))
+	if _colour_label != null:
+		_colour_label.text = CarromRules.announce_line(my_seat, breaker_seat, breaker_name, player_count)
 	for card in _left_cards + _right_cards:
 		var av: AvatarView = card["view"]
 		var nm: Label = card["name_label"]

@@ -90,6 +90,11 @@ func _ready() -> void:
 	# F13 Phase 2 (v11): the server's authoritative payout, forwarded
 	# to the match screen (ignored when no match is running).
 	Net.settlement_received.connect(_on_settlement)
+	# v8.4: the authority's result decision, forwarded to the match
+	# screen (ignored when no match is running; MatchScreen also
+	# connects directly, and its per-sender seq dedupe makes the
+	# double delivery harmless).
+	Net.auth_result_received.connect(_on_auth_result)
 	Net.connected_to_server.connect(_on_net_connected)
 	Net.lan_host_found.connect(_on_lan_host_found)
 	Net.lan_discovery_failed.connect(_on_lan_discovery_failed)
@@ -1760,6 +1765,13 @@ func _open_lobby(data: Dictionary) -> void:
 		var row := UiKit.body_label(OnlineLobby.row_text(p, _lobby.mode == "4p"), 22)
 		_lobby_row_labels[int(p["seat"])] = row
 		box.add_child(row)
+	# v8.4: colour announcement in the lobby — the player learns
+	# their colour before READY, not mid-game from a turn pill.
+	var breaker_name := Save.player_name
+	for p in _lobby.players:
+		if int(p["seat"]) == _lobby.breaker_seat:
+			breaker_name = String(p.get("name", breaker_name))
+	box.add_child(UiKit.body_label(CarromRules.announce_line(_lobby.your_seat, _lobby.breaker_seat, breaker_name, 4 if _lobby.mode == "4p" else 2), 22))
 	box.add_child(UiKit.body_label("Your match points: %d (%s) — 10 pts per coin you pocket, +25 for a covered queen, +%d win bonus." % [Save.match_points, MatchPoints.tier_name(Save.match_points), MatchPoints.WIN_BONUS], 18))
 	_lobby_countdown = UiKit.body_label("", 18)
 	box.add_child(_lobby_countdown)
@@ -1865,6 +1877,13 @@ func _start_match_from_lobby() -> void:
 func _on_settlement(data: Dictionary) -> void:
 	if _match:
 		_match.apply_server_settlement(data)
+
+## v8.4: the match authority's result decision. Forwarded to the
+## match screen, which renders the authoritative winner (or confirms
+## a locally shown one). Ignored when no match is running.
+func _on_auth_result(data: Dictionary) -> void:
+	if _match:
+		_match.apply_authoritative_result(data)
 
 ## Leave the lobby before the match starts: tell the room (the
 ## server dissolves it; the rest get opponent_left), drop the

@@ -439,7 +439,10 @@ func _test_state_restarts_striker_glide() -> void:
 		var d: Dictionary = (piece as Dictionary).duplicate()
 		snap_pieces.append({"kind": d["kind"], "x": float((d["pos"] as Vector2).x), "y": float((d["pos"] as Vector2).y), "active": bool(d["active"])})
 	var snap_rules: Dictionary = (ms.rules_state as Dictionary).duplicate(true)
-	snap_rules["turn"] = 1 # still the remote player's turn
+	# Still the remote player's turn — written in the PEER's frame
+	# (v8.4: snapshots travel in the sender's frame; turn 0 there
+	# is the peer's own turn, which is seat 1 here).
+	snap_rules["turn"] = 0
 	ms._on_remote_state({"pieces": snap_pieces, "rules": snap_rules, "is_break": false})
 	var started := false
 	for i in range(30):

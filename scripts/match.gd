@@ -89,6 +89,53 @@ var turn_time_left := 20.0
 var turn_time_max := 20.0
 var timeouts_in_a_row := 0
 var remote_timeouts := 0
+## v8.4 TURN/RESULT AUTHORITY (Dec 2 mirrored-win fix): ONE phone
+## decides turns, timeouts and forfeit results — the BREAKER
+## (rules_state["breaker"] == local_seat; in 2p the local frame puts
+## me at seat 0, so the breaker is exactly one phone). The other
+## phone NEVER decides: it displays the timer the authority
+## broadcasts, applies turns only from sequenced authority messages,
+## and renders results only from the authoritative result message.
+## A fixed 20 s turn applies online (never the local striker's
+## _shot_time, which differed per phone and desynced the timers).
+const TURN_TIME_SECONDS := 20.0
+## v8.4: the opponent has 10 s to come back after a disconnect
+## before the non-authority phone awards the win on its own (the
+## authority normally decides at once; a gone authority cannot).
+const OPPONENT_LEFT_GRACE_S := 10.0
+var _turn_seq := 0 # my outgoing turn-message sequence
+var _shot_seq := 0 # my outgoing shot sequence
+var _state_seq := 0 # my outgoing state-snapshot sequence
+var _auth_result_seq := 0 # my outgoing authoritative-result sequence
+var _last_turn_seq := {} # sender seat -> last applied turn seq
+var _last_shot_seq := {} # sender seat -> last played shot seq
+var _last_state_seq := {} # sender seat -> last applied state seq
+var _last_auth_seq := {} # sender seat -> last applied auth-result seq
+var _remote_shot_in_flight := false # a remote shot arrived, its
+	# settle snapshot has not landed yet — the (display) timer
+	# must not expire the shooter meanwhile
+var _pending_remote_state: Dictionary = {} # state snapshot that
+	# arrived mid-shot: queued, applied in _resolve_shot (v8.4 —
+	# the old code dropped it outright)
+var _result_confirmed := true # online non-authority win: false
+	# until the authoritative result arrives (pot held, COLLECT
+	# disabled meanwhile); always true solo/tour, for a loss/draw,
+	# for the authority, and when there is no live peer (net null)
+var _authoritative_result_received := false # an auth_result has
+	# arrived for this match (its winner is the result, whatever
+	# the local copy computed)
+var _auth_result_pending: Dictionary = {} # the authority's result
+	# awaiting its peer ack (resent every 2 s until acked)
+var _result_acked := false
+var _auth_resend_accum := 0.0
+var _opponent_left_pending := false # non-authority: peer left,
+	# waiting out the grace period for the authority's decision
+var _opponent_left_grace_left := 0.0
+var _pending_left_winner := -1
+var _my_color_label: Label = null # persistent "YOU ARE ● WHITE/BLACK"
+var _balance_label: Label = null # win screen "Balance ◉ a → ◉ b ✓"
+var _sync_label: Label = null # win screen cloud-sync status line
+var _sync_retry_button: Button = null # shown only when a collect sync fails
 ## v8 both-joined gate + phantom-win fix (2026-12-01): a match only
 ## really starts when BOTH players are confirmed in AND at least one
 ## real shot has been played. _both_joined comes from the `matched`
@@ -303,16 +350,50 @@ func _connect_net_signals() -> void:
 		net.state_received.connect(_on_remote_state)
 	if not net.opponent_left.is_connected(_on_opponent_left):
 		net.opponent_left.connect(_on_opponent_left)
+	# v8.4 authority messages (Main also forwards auth_result — the
+	# direct connect here covers matches built without Main).
+	if not net.auth_result_received.is_connected(_on_authoritative_result):
+		net.auth_result_received.connect(_on_authoritative_result)
+	if not net.result_ack_received.is_connected(_on_result_ack):
+		net.result_ack_received.connect(_on_result_ack)
+	if not net.turn_received.is_connected(_on_turn_message):
+		net.turn_received.connect(_on_turn_message)
+	if not net.resync_requested.is_connected(_on_resync_requested):
+		net.resync_requested.connect(_on_resync_requested)
+
+## v8.4: the ONE turn/result authority for this online match is the
+## breaker — the phone whose seat broke. Both phones know the breaker
+## (matched payload / rules_state), so exactly one phone holds it.
+## Solo/tour have no peer, so the local phone always decides.
+func _is_turn_authority() -> bool:
+	if mode != "online":
+		return true
+	return int(rules_state.get("breaker", local_seat)) == local_seat
+
+## v8.4: true when this sequence number from this sender is stale or
+## a duplicate (already seen). Records fresh ones. Sequence numbers
+## are per-sender (each phone counts its own messages), so the store
+## is keyed by sender seat — a 4p peer's seq 3 is not my seq 3.
+func _seq_seen(store: Dictionary, seat: int, seq: int) -> bool:
+	if seq < 0:
+		return false
+	var last := int(store.get(seat, -1))
+	if seq <= last:
+		return true
+	store[seat] = seq
+	return false
 
 ## The "X breaks" banner (4p: the breaker seat's name + their team
 ## plays white; 2p: breaker vs opponent). Shown by _ready() and again
 ## by _rederive_after_setup() when the real breaker is only known late.
+## v8.4: names YOUR colour explicitly — "You break — YOU ARE WHITE" /
+## "Vishan breaks — YOU ARE BLACK" (was: "Breaker plays WHITE",
+## which never said which colour YOU are).
 func _show_breaker_message(breaker: int) -> void:
+	var bname := opponent_name
 	if player_count == 4:
-		var bname := String(players4[breaker].get("name", "Player")) if breaker < players4.size() else "Player"
-		_show_message("%s breaks — their team plays WHITE" % bname, 2.5)
-	else:
-		_show_message("Breaker plays WHITE" if breaker == 0 else "Opponent breaks — plays WHITE", 2.5)
+		bname = String(players4[breaker].get("name", "Player")) if breaker < players4.size() else "Player"
+	_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count), 2.5)
 
 ## Gold-check round 3 (F2): full-width "Your Turn" intro banner at match
 ## start (measured arc: fade-in 0.3 s, hold 1.3 s, fade-out 0.5 s). Their
@@ -397,6 +478,10 @@ func _ready() -> void:
 	_show_breaker_message(breaker)
 	_show_turn_banner(breaker)
 	_connect_net_signals()
+	# v8.4: the authority announces the opening turn + its fixed
+	# length, so the peer's display timer starts from the same value.
+	if mode == "online" and net != null and _is_turn_authority():
+		_send_turn_message("start")
 	_ready_done = true
 	# F11: a fresh match starts with no missed breaks.
 	break_misses = 0
@@ -412,6 +497,11 @@ func _ready() -> void:
 		_show_message("Recovered ◉ %d winnings from your last match!" % recovered, 3.0)
 
 func _shot_time() -> float:
+	# v8.4: ONE fixed turn length online — the old per-phone striker
+	# time (+5 s aim-assist) gave the two phones different timers,
+	# so one phone's turn expired while the other was still playing.
+	if mode == "online":
+		return TURN_TIME_SECONDS
 	var t := ShopData.shot_time(Save.equipped_striker)
 	if Save.aim_assist_active():
 		t += 5.0
@@ -705,7 +795,11 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		# v8 motion: it also carries the striker's true speed ("spd") —
 		# the receiver must replay the SHOOTER's velocity, not its own
 		# equipped striker's (see _shoot).
-		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd})
+		# v8.4: every shot carries my sequence number — the receiver
+		# dedupes replays and never silently drops a shot (see
+		# _on_remote_shot).
+		_shot_seq += 1
+		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "seq": _shot_seq})
 
 func _physics_process(delta: float) -> void:
 	if phase != "shooting":
@@ -823,17 +917,27 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
-	# Timeout counters reset only on a REAL shot (F4): a timeout resolve
-	# must leave them alone, so two CONSECUTIVE timeouts can reach 2 and
-	# forfeit. A real shot by the remote player resets their counter, so
-	# only consecutive remote timeouts forfeit the opponent.
+	# Timeout counters reset only on a REAL shot (F4) — and v8.4: a
+	# real shot by EITHER side resets BOTH counters, so only
+	# CONSECUTIVE expiries of the same side with no intervening real
+	# shot can ever forfeit. (A timeout turn-pass must NOT reset the
+	# expiring side's counter, or two consecutive timeouts could
+	# never reach 2 — that is why the reset lives here, on real
+	# shots only, and not on every turn change.)
 	if not from_timeout:
-		if shooter == local_seat:
-			timeouts_in_a_row = 0
-		else:
-			remote_timeouts = 0
+		timeouts_in_a_row = 0
+		remote_timeouts = 0
+	# v8.4: a state snapshot that arrived mid-shot is applied now
+	# that the board is free (it was queued, not dropped — see
+	# _on_remote_state), BEFORE my own snapshot goes out.
+	_apply_pending_remote_state()
 	if net:
 		net.send_state(_serialize_state())
+	# v8.4: the authority broadcasts the new turn + its fixed length
+	# after every resolve, so the peer applies the turn from the
+	# authority instead of advancing it on its own timer.
+	if mode == "online" and net != null and _is_turn_authority():
+		_send_turn_message("timeout" if from_timeout else "pass")
 	# v8 motion: play a remote shot that arrived while this stroke was
 	# still settling (see _on_remote_shot) — the board is free now.
 	_play_pending_remote_shot()
@@ -899,12 +1003,94 @@ func _serialize_state() -> Dictionary:
 	var arr: Array = []
 	for p in pieces:
 		arr.append({"kind": p["kind"], "x": p["pos"].x, "y": p["pos"].y, "active": p["active"]})
-	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break}
+	# v8.4: the snapshot carries the turn length the authority fixed
+	# + my sequence number, so the peer applies the timer from the
+	# authority and can tell a fresh snapshot from a stale replay.
+	_state_seq += 1
+	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break,
+		"turn_time_max": turn_time_max, "seq": _state_seq}
 
-func _on_remote_shot(data: Dictionary) -> void:
+## v8.4: broadcast the current turn from the authority. Only the
+## authority sends these; the peer applies them in _on_turn_message.
+func _send_turn_message(reason: String) -> void:
+	if net == null:
+		return
+	_turn_seq += 1
+	net.send_turn({"turn": int(rules_state["turn"]), "time_left": turn_time_left,
+		"time_max": turn_time_max, "seq": _turn_seq, "reason": reason})
+
+## v8.4: apply a turn broadcast from the authority. The authority
+## never applies another phone's turn message; a stale/duplicate
+## sequence is ignored. Applies the turn + the authority's timer,
+## then replays any shot that was queued on a turn mismatch.
+## v8.4: translate a seat/frame-dependent rules dict from the PEER's
+## 2p local frame into mine. In 2p each phone normalises ITSELF to
+## seat 0, so the peer's seat numbers are MIRRORED (their 0 is my 1):
+## turn/breaker/winner/queen_owner flip, and the team-indexed
+## pocketed/due arrays swap. 4p seats are real on both phones, so
+## nothing translates there. Without this, an authority turn message
+## ("turn 0" = the sender's turn) lands as MY turn on the peer, and
+## a state snapshot lands with the turn, colours and counts mirrored
+## (the v8.3 snapshot was usually dropped mid-shot, which hid it).
+func _translate_remote_rules(remote_rules: Dictionary) -> Dictionary:
+	var r := remote_rules.duplicate(true)
+	if mode != "online" or player_count != 2:
+		return r
+	for key in ["turn", "breaker", "winner", "queen_owner"]:
+		if r.has(key) and int(r[key]) >= 0:
+			r[key] = 1 - int(r[key])
+	for key in ["pocketed", "due"]:
+		var arr: Array = r.get(key, [])
+		if arr.size() == 2:
+			r[key] = [arr[1], arr[0]]
+	return r
+
+## v8.4: translate one seat number from the peer's 2p local frame
+## into mine (4p seats are real — no translation). Turn, winner and
+## shooter seats all travel in the sender's frame.
+func _translate_remote_seat(seat: int) -> int:
+	if mode == "online" and player_count == 2 and seat >= 0:
+		return 1 - seat
+	return seat
+
+func _on_turn_message(data: Dictionary) -> void:
+	if mode != "online" or _is_turn_authority():
+		return
+	if _seq_seen(_last_turn_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+		return
+	# The turn travels in the SENDER's frame — translate it (2p
+	# frames are mirrored; see _translate_remote_rules).
+	rules_state["turn"] = _translate_remote_seat(int(data.get("turn", int(rules_state.get("turn", 0)))))
+	turn_time_max = float(data.get("time_max", TURN_TIME_SECONDS))
+	turn_time_left = float(data.get("time_left", turn_time_max))
+	_remote_shot_in_flight = false
+	_place_striker_for_turn()
+	_update_hud()
+	_play_pending_remote_shot()
+
+## v8.4: answer a resync request with my freshest snapshot (+ the
+## turn, when I am the authority) — the requester queued a shot on
+## a turn mismatch and needs ground truth, not a guess.
+func _on_resync_requested(_data: Dictionary) -> void:
+	if net == null:
+		return
+	net.send_state(_serialize_state())
+	if mode == "online" and _is_turn_authority():
+		_send_turn_message("resync")
+
+func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 	if phase == "over":
 		return
+	# v8.4: duplicate/replayed shots (same seq from the same sender)
+	# are dropped — but a shot that arrives on a turn mismatch is
+	# NEVER silently dropped: it is queued and a resync is requested.
+	if not from_queue and _seq_seen(_last_shot_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+		return
+	_remote_shot_in_flight = true
 	if int(rules_state["turn"]) == local_seat:
+		_pending_remote_shot = data.duplicate()
+		if net != null:
+			net.send_resync_request()
 		return
 	# v8 motion: a shot that arrives while the board is still settling
 	# the previous stroke is QUEUED, not dropped — the old early return
@@ -926,7 +1112,9 @@ func _on_remote_shot(data: Dictionary) -> void:
 		# fallback only knew top/bottom, so a seat-2/3 shot landed
 		# on the wrong side of the board.
 		var shooter_seat := int(data.get("seat", 1 - local_seat))
-		target = CarromPhysics.baseline_pos(clampi(shooter_seat, 0, 3))
+		# v8.4: the seat travels in the SENDER's frame — translate
+		# it (2p frames are mirrored) before taking the baseline.
+		target = CarromPhysics.baseline_pos(clampi(_translate_remote_seat(shooter_seat), 0, 3))
 	# v8 motion: the striker GLIDES to the shooter's slide position
 	# instead of teleporting there — it waits at the baseline centre
 	# and the shooter may have slid it up to a full baseline away.
@@ -952,18 +1140,21 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 ## Play a remote shot that arrived while the board was settling (see
 ## _on_remote_shot). Called at the end of _resolve_shot, once the
 ## board is back in "place".
+## v8.4: a shot whose turn is still ours is KEPT queued (a resync
+## was already requested when it arrived) — the old code cleared the
+## slot first and then returned, silently dropping it.
 func _play_pending_remote_shot() -> void:
 	if _pending_remote_shot.is_empty():
 		return
-	var pending := _pending_remote_shot
-	_pending_remote_shot = {}
 	# Only still valid if it is still the remote player's turn — a
 	# timeout may have passed the turn to us while it waited.
 	if int(rules_state["turn"]) == local_seat:
 		return
 	if phase != "place":
 		return
-	_on_remote_shot(pending)
+	var pending := _pending_remote_shot
+	_pending_remote_shot = {}
+	_on_remote_shot(pending, true)
 
 func _cancel_striker_glide() -> void:
 	_striker_glide_shot = {}
@@ -988,7 +1179,15 @@ func _tick_striker_glide(delta: float) -> void:
 
 func _on_remote_state(data: Dictionary) -> void:
 	if phase == "shooting":
+		# v8.4: a snapshot that arrives mid-shot is QUEUED, not
+		# dropped — _resolve_shot applies it once the board is free.
+		_pending_remote_state = data.duplicate()
 		return
+	# v8.4: stale/duplicate snapshots (same seq from the same sender)
+	# are ignored — a replayed snapshot must never rewind the board.
+	if mode == "online" and _seq_seen(_last_state_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+		return
+	_remote_shot_in_flight = false
 	# A state resync moves the striker (placement below). A striker
 	# glide in progress is NOT dropped outright: the shot is still
 	# valid unless the resync moved the turn to us — it restarts from
@@ -1002,14 +1201,23 @@ func _on_remote_state(data: Dictionary) -> void:
 	# piece must vanish at once, a returned one must reappear — but
 	# positions glide to their targets over 0.2 s, so any residual
 	# replay divergence resolves as a smooth slide, not a teleport.
-	rules_state = data["rules"]
+	# v8.4: the snapshot travels in the SENDER's frame — translate
+	# it (2p frames are mirrored) before it becomes my rules.
+	rules_state = _translate_remote_rules(data["rules"])
 	is_break = bool(data["is_break"])
 	for i in range(mini(data["pieces"].size(), pieces.size())):
 		var sp: Dictionary = data["pieces"][i]
 		(pieces[i] as Dictionary)["active"] = bool(sp["active"])
 	_place_striker_for_turn()
-	turn_time_max = _shot_time()
-	turn_time_left = turn_time_max
+	# v8.4: the timer comes from the AUTHORITY's snapshot when it
+	# carries one (fixed 20 s online) — never the local striker's
+	# _shot_time(), which differed per phone.
+	if data.has("turn_time_max"):
+		turn_time_max = float(data["turn_time_max"])
+		turn_time_left = turn_time_max
+	else:
+		turn_time_max = _shot_time()
+		turn_time_left = turn_time_max
 	_update_hud()
 	if gliding:
 		if int(rules_state["turn"]) == local_seat:
@@ -1029,6 +1237,18 @@ func _on_remote_state(data: Dictionary) -> void:
 		else:
 			targets.append(Vector2(float(sp2["x"]), float(sp2["y"])))
 	_start_remote_sync(targets)
+	# v8.4: the resync may have moved the turn back to the remote
+	# side — replay a shot that was queued on a turn mismatch.
+	_play_pending_remote_shot()
+
+## v8.4: apply a state snapshot queued while a shot was settling
+## (see _on_remote_state). Called at the end of _resolve_shot.
+func _apply_pending_remote_state() -> void:
+	if _pending_remote_state.is_empty():
+		return
+	var st := _pending_remote_state
+	_pending_remote_state = {}
+	_on_remote_state(st)
 
 ## v8 motion: a remote state snapshot eases in over
 ## REMOTE_SYNC_DURATION instead of teleporting the pieces to the
@@ -1075,15 +1295,98 @@ func _on_opponent_left() -> void:
 		return
 	# 4p: the server tells us which seat left (Net.last_opponent_left_seat).
 	# If my PARTNER left, my team forfeits; if an opponent left, my team wins.
+	var win_seat := local_seat
 	if player_count == 4 and net != null and net.last_opponent_left_seat >= 0 and CarromRules.team_of(rules_state, net.last_opponent_left_seat) == CarromRules.team_of(rules_state, local_seat):
-		_show_message("Your partner left — your team loses.", 2.5)
-		rules_state["over"] = true
-		rules_state["winner"] = (local_seat + 1) % player_count
-	else:
+		win_seat = (local_seat + 1) % player_count
+	# v8.4: a disconnect is NOT an instant win on the non-authority
+	# phone — a transient relay drop mid-match is indistinguishable
+	# from a real leave, and the Dec 2 match proved a locally
+	# computed win can be wrong. The AUTHORITY decides at once (and
+	# sends the authoritative result); the other phone waits out a
+	# grace period for that decision and only then awards the win
+	# itself (the authority may itself be the one that dropped).
+	if mode == "online" and net != null and not _is_turn_authority():
+		_opponent_left_pending = true
+		_pending_left_winner = win_seat
+		_opponent_left_grace_left = OPPONENT_LEFT_GRACE_S
+		_show_message("Opponent disconnected — confirming…", 2.5)
+		return
+	if win_seat == local_seat:
 		_show_message("Opponent left — you win!", 2.5)
-		rules_state["over"] = true
-		rules_state["winner"] = local_seat
+	else:
+		_show_message("Your partner left — your team loses.", 2.5)
+	rules_state["over"] = true
+	rules_state["winner"] = win_seat
+	rules_state["lose_reason"] = "opponent_left"
 	_show_result()
+
+## v8.4: the grace period ran out with no word from the authority —
+## the peer is gone for good, so award the pending outcome now.
+func _apply_pending_opponent_left() -> void:
+	if not _opponent_left_pending or result_shown:
+		_opponent_left_pending = false
+		return
+	_opponent_left_pending = false
+	if _pending_left_winner == local_seat:
+		_show_message("Opponent left — you win!", 2.5)
+	else:
+		_show_message("Your partner left — your team loses.", 2.5)
+	rules_state["over"] = true
+	rules_state["winner"] = _pending_left_winner
+	rules_state["lose_reason"] = "opponent_left"
+	_show_result()
+
+## v8.4: the authority's ONE result decision, sent by the authority
+## (see _show_result) and applied here. Public — Main forwards
+## Net.auth_result_received to this. If a local result is already
+## showing with the SAME winner, this only confirms it (enabling
+## COLLECT); if no result is showing yet, the authoritative winner
+## IS the result. A conflicting local result is left standing — a
+## rules win is computed from the same shot on both phones, so the
+## two can only disagree on a forfeit, which the non-authority
+## never computes any more.
+func apply_authoritative_result(data: Dictionary) -> void:
+	_on_authoritative_result(data)
+
+func _on_authoritative_result(data: Dictionary) -> void:
+	if mode != "online":
+		return
+	if _seq_seen(_last_auth_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+		return
+	_opponent_left_pending = false
+	_authoritative_result_received = true
+	# v8.4: the winner travels in the AUTHORITY's frame — translate
+	# it (2p frames are mirrored) before comparing or rendering.
+	var auth_winner := _translate_remote_seat(int(data.get("winner", -1)))
+	if net != null and int(data.get("seq", -1)) >= 0:
+		net.send_result_ack(int(data.get("seq", -1)))
+	if result_shown:
+		if auth_winner == int(rules_state.get("winner", -2)):
+			_confirm_result()
+		return
+	rules_state["over"] = true
+	rules_state["winner"] = auth_winner
+	rules_state["lose_reason"] = String(data.get("reason", ""))
+	_result_confirmed = true
+	_show_result()
+
+## v8.4: the peer confirmed my authoritative result — stop resending.
+func _on_result_ack(data: Dictionary) -> void:
+	if int(data.get("seq", -1)) == _auth_result_seq:
+		_result_acked = true
+		_auth_result_pending = {}
+
+## v8.4: confirm a locally shown result against the authority's
+## decision — the held pot becomes collectable.
+func _confirm_result() -> void:
+	_result_confirmed = true
+	if _collect_button != null:
+		_collect_button.disabled = false
+	if _double_button != null:
+		_double_button.disabled = false
+	if _double_label != null and _double_label.text.contains("Waiting for result confirmation"):
+		_double_label.text = "Result confirmed — collect your winnings!"
+	_show_message("Result confirmed.", 2.0)
 
 # ---------------------------------------------------------------------- AI
 
@@ -1113,17 +1416,70 @@ func _process(delta: float) -> void:
 		_power_bar.value = lerpf(_power_bar.value, _power_target, minf(1.0, delta * 14.0))
 	if phase == "place" and not result_shown:
 		# Turn timer (local player only in solo/tour; both seats online).
+		# v8.4: online, ONLY the authority runs the deciding timer.
+		# The other phone counts its DISPLAY timer down (never below
+		# 0, never deciding) and freezes it while a remote shot is in
+		# flight, so it cannot time out a player who already shot.
 		if _is_local_ai_mode():
 			if int(rules_state["turn"]) == local_seat:
 				_tick_timer(delta)
-		else:
+		elif mode == "online" and not _is_turn_authority():
+			# v8.4: a STARTED match only ever displays the authority's
+			# timer (never decides). A match that NEVER started (no
+			# real shot by either side) is different: either phone
+			# may cancel it — the cancel pays nothing and refunds
+			# both stakes, so it cannot create a mirrored win, and a
+			# phone whose peer never joined must be able to escape
+			# the dead board even when the ABSENT peer is the
+			# authority. See _tick_timer's matching guard.
+			if _any_real_shot:
+				_tick_display_timer(delta)
+			else:
+				_tick_timer(delta)
+		elif not _remote_shot_in_flight:
 			_tick_timer(delta)
 		# AI move.
 		if _is_local_ai_mode() and int(rules_state["turn"]) != local_seat:
 			_run_ai(delta)
 	_update_timer_bar()
+	# v8.4: the authority re-sends its result every 2 s until the
+	# peer acks it (the relay is best-effort — a dropped result
+	# must not strand the peer on an unconfirmed win screen).
+	if mode == "online" and not _auth_result_pending.is_empty() and not _result_acked and result_shown:
+		_auth_resend_accum += delta
+		if _auth_resend_accum >= 2.0:
+			_auth_resend_accum = 0.0
+			if net != null:
+				net.send_authoritative_result(int(_auth_result_pending["winner"]),
+					String(_auth_result_pending["reason"]), int(_auth_result_pending["seq"]),
+					int(_auth_result_pending["board_score"]))
+	# v8.4: opponent-left grace period on the non-authority phone.
+	if _opponent_left_pending and not result_shown:
+		_opponent_left_grace_left -= delta
+		if _opponent_left_grace_left <= 0.0:
+			_apply_pending_opponent_left()
+
+## v8.4: display-only countdown for the non-authority phone. It
+## never expires, never passes a turn, never counts a timeout — it
+## only shows the time the authority broadcast, frozen at 0 while
+## waiting for the authority's next turn message.
+func _tick_display_timer(delta: float) -> void:
+	if _remote_shot_in_flight:
+		return
+	turn_time_left = maxf(0.0, turn_time_left - delta)
 
 func _tick_timer(delta: float) -> void:
+	# v8.4: the non-authority phone NEVER decides a STARTED match on
+	# its timer — a direct call (or a future _process path) is a
+	# no-op there. The one exception is a match that never started
+	# (no real shot by either side): either phone may cancel it,
+	# because the cancel pays nothing, refunds both stakes, and
+	# cannot create a mirrored win — and the peer that never joined
+	# may itself be the authority. Turn-passing and forfeits stay
+	# authority-only: they live behind _any_real_shot below, which
+	# this guard already excluded for the non-authority phone.
+	if mode == "online" and not _is_turn_authority() and _any_real_shot:
+		return
 	turn_time_left -= delta
 	if turn_time_left <= 0.0:
 		turn_time_left = turn_time_max
@@ -1147,6 +1503,7 @@ func _tick_timer(delta: float) -> void:
 				rules_state["over"] = true
 				# Winner is a seat on the opposing team (2p: 1 - local).
 				rules_state["winner"] = (local_seat + 1) % player_count
+				rules_state["lose_reason"] = "timeout_forfeit"
 				_show_result()
 				return
 		else:
@@ -1172,6 +1529,7 @@ func _tick_timer(delta: float) -> void:
 					rules_state["winner"] = (local_seat + 1) % player_count
 				else:
 					rules_state["winner"] = local_seat
+				rules_state["lose_reason"] = "timeout_forfeit"
 				_show_result()
 				return
 		# Missed shot: resolve an empty stroke. This is a timeout, not a
@@ -1294,6 +1652,24 @@ func _show_result() -> void:
 	var won := false
 	if not is_draw:
 		won = CarromRules.team_of(rules_state, winner) == CarromRules.team_of(rules_state, local_seat)
+	# v8.4 RESULT AUTHORITY (online, live peer): only the authority
+	# (the breaker) decides a forfeit/timeout result. A non-authority
+	# phone that computed a rules win locally holds the pot
+	# UNCONFIRMED until the authoritative result arrives — COLLECT
+	# stays disabled and the exit backstop does not credit until then
+	# (see _on_collect_pot / _exit_result_home). No live peer (net
+	# null — tests, solo-forced online) means the local result IS
+	# confirmed, as before. The decision itself is SENT below, after
+	# the settlement report, so it is the last message out.
+	if mode == "online" and net != null:
+		if _is_turn_authority():
+			_result_confirmed = true
+		elif won:
+			_result_confirmed = _authoritative_result_received
+		else:
+			_result_confirmed = true
+	else:
+		_result_confirmed = true
 	if won:
 		Sfx.win()
 		Sfx.cheer()
@@ -1330,6 +1706,12 @@ func _show_result() -> void:
 	# stands. Tour/solo/bot matches never report (no server, no stakes).
 	if mode == "online" and net != null:
 		net.send_result("win" if won else ("draw" if is_draw else "loss"))
+		# v8.4: the authority's decision goes out AFTER the report,
+		# so it is the last message the peer sees — and the one its
+		# ack answers. The peer renders from this, never from its
+		# own timeout counters.
+		if _is_turn_authority():
+			_send_authoritative_result()
 	# Economy (v5): solo vs AI is free practice — ZERO coins, win or lose.
 	# Staked modes pay the POT — but a WIN does not credit immediately:
 	# the premium win screen HOLDS the pot until the player COLLECTs it,
@@ -1500,6 +1882,18 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 				reason_text = "You win — the other team pocketed your team's last coin."
 			else:
 				reason_text = "You win — %s pocketed your last coin." % opponent_name
+		elif lose_reason == "timeout_forfeit":
+			# v8.4: the authority's decision — the opponent ran out of
+			# time twice in a row (consecutive timeouts, no shot).
+			if player_count == 4:
+				reason_text = "You win — the other team ran out of time twice."
+			else:
+				reason_text = "You win — %s ran out of time twice." % opponent_name
+		elif lose_reason == "opponent_left":
+			if player_count == 4:
+				reason_text = "You win — a player on the other team left the match."
+			else:
+				reason_text = "You win — %s left the match." % opponent_name
 		else:
 			reason_text = "You win — %s (%s)." % [opponent_name, lose_reason.replace("_", " ")]
 		box.add_child(UiKit.body_label(reason_text, 20))
@@ -1508,7 +1902,12 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 			if player_count == 4:
 				box.add_child(UiKit.body_label("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share], 20))
 			else:
-				box.add_child(UiKit.body_label("Your stake ◉ %d + Opponent stake ◉ %d" % [your_stake, opp_stake], 20))
+				# v8.4: named per-player stake lines + the pot total —
+				# "Your stake ◉ 100 + Opponent stake ◉ 100" never said
+				# WHO put in what, and the pot total was not shown.
+				box.add_child(UiKit.body_label("You put in ◉ %d — %s" % [your_stake, Save.player_name], 20))
+				box.add_child(UiKit.body_label("%s put in ◉ %d" % [opponent_name, opp_stake], 20))
+				box.add_child(UiKit.body_label("Pot ◉ %d — winner takes all" % pot, 20))
 			if mode == "tour":
 				# The opponent is a computer — say so right on the win screen.
 				box.add_child(UiKit.body_label("World Tour — you beat %s" % opponent_name, 20))
@@ -1585,6 +1984,30 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 			var capped := UiKit.muted_label("Ad limit reached today — come back tomorrow for ad coins.", 17)
 			capped.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(capped)
+	# v8.4: an online win the authority has not confirmed yet holds
+	# its pot — COLLECT / DOUBLE stay disabled until the authoritative
+	# result arrives (see _confirm_result). The buttons enable then;
+	# the exit backstop still cannot credit until confirmation either.
+	if mode == "online" and net != null and not _result_confirmed:
+		if _collect_button != null:
+			_collect_button.disabled = true
+		if _double_button != null:
+			_double_button.disabled = true
+		if _double_label != null:
+			_double_label.text = "Waiting for result confirmation…"
+	# v8.4: balance + cloud-sync lines, filled in by _on_collect_pot
+	# (and the double path) — the old screen never showed the balance
+	# change, so a collect looked like nothing happened.
+	_balance_label = UiKit.muted_label("", 18)
+	_balance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_balance_label)
+	_sync_label = UiKit.muted_label("", 17)
+	_sync_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_sync_label)
+	_sync_retry_button = UiKit.dark_button("RETRY SYNC", 20)
+	_sync_retry_button.visible = false
+	_sync_retry_button.pressed.connect(_retry_cloud_sync)
+	box.add_child(_sync_retry_button)
 	# Info line: XP / level / board score / match points.
 	var info := "XP: +%d" % xp_earned
 	if mode == "online":
@@ -1632,6 +2055,25 @@ func _stacked_button(lines: Array, style: String) -> Dictionary:
 		labels.append(l)
 	b.add_child(vb)
 	return {"button": b, "labels": labels}
+
+## v8.4: send the authority's ONE result decision (winner + reason
+## + board score, sequenced) and hold it for re-send until the peer
+## acks it. Called from _show_result, authority side only.
+func _send_authoritative_result() -> void:
+	if net == null:
+		return
+	_auth_result_seq += 1
+	var reason := String(rules_state.get("lose_reason", ""))
+	if reason == "":
+		reason = "board_win"
+	var bs := -1
+	if int(rules_state.get("winner", -1)) >= 0:
+		bs = CarromRules.board_score(rules_state, int(rules_state["winner"]))
+	_auth_result_pending = {"winner": int(rules_state.get("winner", -1)),
+		"reason": reason, "seq": _auth_result_seq, "board_score": bs}
+	_result_acked = false
+	_auth_resend_accum = 0.0
+	net.send_authoritative_result(int(_auth_result_pending["winner"]), reason, _auth_result_seq, bs)
 
 ## F13 Phase 2 (v11): apply the server's authoritative settlement for
 ## this online match. Called by Main when Net.settlement_received fires.
@@ -1683,8 +2125,17 @@ func _collect_pot_if_pending() -> void:
 func _on_collect_pot() -> void:
 	if _pot_credited:
 		return
+	# v8.4: an unconfirmed online win cannot be collected yet — the
+	# authority's result is still on its way. (The exit backstop is
+	# gated the same way; the pot stays held in Save.pending_pot and
+	# is recovered at the next match if the result never confirms.)
+	if mode == "online" and net != null and not _result_confirmed:
+		_show_message("Waiting for the other player to confirm the result…", 2.5)
+		return
+	var before := Save.coins
 	var amount := _pot_pending
 	_collect_pot_if_pending()
+	_refresh_balance_line(before, Save.coins, amount)
 	if _collect_amount_label:
 		_collect_amount_label.text = "COLLECTED ✓ ◉ %d" % amount
 	if _collect_button:
@@ -1693,6 +2144,41 @@ func _on_collect_pot() -> void:
 		_double_button.disabled = true
 	if _double_label:
 		_double_label.text = "Collected ◉ %d ✓" % amount
+	_sync_collect_to_cloud()
+
+## v8.4: show the balance change on the win screen ("Balance
+## ◉ 900 → ◉ 1,100 ✓") and refresh the top-bar coin pill — the old
+## collect only rewrote the button label, so nothing visibly changed.
+func _refresh_balance_line(before: int, after: int, _amount: int) -> void:
+	if _balance_label != null:
+		_balance_label.text = "Balance ◉ %d → ◉ %d ✓" % [before, after]
+	_update_hud()
+
+## v8.4: sync the new balance to the cloud at collect time, with a
+## visible result + retry — the old code relied on the silent
+## fire-and-forget home sync, so a failed sync left the cloud row
+## stale with no sign anything was wrong. Runs async (the caller
+## never awaits it); a failure never touches the local coins.
+func _sync_collect_to_cloud() -> void:
+	if _sync_label != null:
+		_sync_label.text = "Saving to cloud…"
+	var res: Dictionary = await Accounts.sync_to_cloud()
+	if bool(res.get("ok", false)):
+		if _sync_label != null:
+			_sync_label.text = "✓ Saved to cloud"
+		if _sync_retry_button != null:
+			_sync_retry_button.visible = false
+	else:
+		if _sync_label != null:
+			_sync_label.text = "Cloud sync failed — coins are safe on this device, will retry at home."
+		if _sync_retry_button != null:
+			_sync_retry_button.visible = true
+
+## v8.4: retry a failed collect sync from the win screen.
+func _retry_cloud_sync() -> void:
+	if _sync_retry_button != null:
+		_sync_retry_button.visible = false
+	_sync_collect_to_cloud()
 
 func _on_double_pressed() -> void:
 	if _pot_credited or _double_ads >= 2:
@@ -1736,11 +2222,14 @@ func on_double_ad_watched() -> void:
 		# the win screen and the tests) — 2 ads double the SETTLED pot
 		# (which a server settlement may already have re-priced).
 		var doubled := Stakes.doubled_winnings(_pot_pending, _double_ads)
+		var before := Save.coins
 		_pot_credited = true
 		_pot_pending = 0
 		Save.pending_pot = 0
 		Save.add_coins(doubled)
 		Save.save()
+		_refresh_balance_line(before, Save.coins, doubled)
+		_sync_collect_to_cloud()
 		if _collect_button:
 			_collect_button.disabled = true
 		if _double_button:
@@ -1783,12 +2272,22 @@ func on_double_ad_failed() -> void:
 
 ## Exit paths from the win screen: credit the base pot first if it is
 ## still held, then leave (coins are never lost by closing the screen).
+## v8.4: an UNCONFIRMED online win is the one exception — crediting
+## it on exit would pay a pot the authority never agreed to. The pot
+## stays held in Save.pending_pot and is recovered at the next match
+## start (the same recovery that covers a kill on the win screen).
 func _exit_result_home() -> void:
-	_collect_pot_if_pending()
+	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
+		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
+	else:
+		_collect_pot_if_pending()
 	exit_to_home.emit()
 
 func _exit_result_rematch() -> void:
-	_collect_pot_if_pending()
+	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
+		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
+	else:
+		_collect_pot_if_pending()
 	rematch_requested.emit()
 
 # ---------------------------------------------------------------------- HUD
@@ -2078,6 +2577,14 @@ func _build_hud() -> void:
 	my_lv.add_theme_font_size_override("font_size", 20)
 	my_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	my_top.add_child(my_lv)
+	# v8.4: persistent colour indicator — "YOU ARE ● WHITE/BLACK"
+	# beside the name for the whole match (the turn pill only ever
+	# showed the colour of whoever's turn it was, unlabeled).
+	_my_color_label = Label.new()
+	_my_color_label.name = "MyColour"
+	_my_color_label.add_theme_font_size_override("font_size", 20)
+	_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	my_top.add_child(_my_color_label)
 	# Aim-line switch (user 2026-11-30): bottom panel, right side,
 	# next to pause. A toggle button — ON shows the guide line the
 	# player is entitled to, OFF hides it. It sits inside the panel,
@@ -2262,10 +2769,12 @@ func _update_hud() -> void:
 				stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
 			else:
 				stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
-			# VS pairing pot pill: the pooled pot from the pairing
-			# screen replaces the stakes line in the top bar.
+			# VS pairing pot pill: the pooled pot is APPENDED to the
+			# per-player stakes line (v8.4 — the old code REPLACED
+			# the line with just "Pot ◉ 200", hiding who put in what
+			# for the whole match).
 			if pot_from_pairing > 0:
-				stake_l.text = "Pot ◉ %d" % pot_from_pairing
+				stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d  •  Pot ◉ %d" % [your_stake, opp_stake, pot_from_pairing]
 	if player_count == 4:
 		# Top panel lists the three other players in seat order, with
 		# a team tag (PARTNER = my team, OPP = the other team).
@@ -2304,6 +2813,12 @@ func _update_hud() -> void:
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins
+	# v8.4: persistent colour indicator in MY panel — "YOU ARE ●
+	# WHITE" / "YOU ARE ● BLACK", refreshed with the dots.
+	if _my_color_label != null:
+		_my_color_label.text = "YOU ARE ● %s" % my_color.to_upper()
+		_my_color_label.add_theme_color_override("font_color",
+			Color(0.94, 0.92, 0.86) if my_color == "white" else Color(0.62, 0.62, 0.66))
 	# Dots show pocketed coins of each TEAM's colour.
 	_opp_dots.filled = int(rules_state["pocketed"][1 - my_team])
 	_opp_dots.color = Color(0.15, 0.15, 0.17) if opp_color == "black" else Color(0.94, 0.92, 0.86)

@@ -42,6 +42,23 @@ static func own_color(state: Dictionary, player: int) -> String:
 static func opp_color(state: Dictionary, player: int) -> String:
 	return "black" if team_of(state, player) == team_of(state, int(state["breaker"])) else "white"
 
+## v8.4 colour announcement: one explicit line naming YOUR colour,
+## computed from the breaker seat alone (2p local frame: breaker 0 =
+## I break, 1 = opponent breaks; 4p: real seats, teams 0,2 vs 1,3).
+## "You break — YOU ARE WHITE" / "<name> breaks — YOU ARE BLACK".
+## 4p adds the team clause (the breaker’s team plays white).
+static func announce_line(my_seat: int, breaker: int, breaker_name: String, player_count: int = 2) -> String:
+	var state := {"breaker": breaker, "players": player_count}
+	var mine := own_color(state, my_seat)
+	if player_count == 4:
+		var team_white := "their team plays WHITE"
+		if breaker == my_seat:
+			return "You break — your team plays WHITE — YOU ARE WHITE"
+		return "%s breaks — %s — YOU ARE %s" % [breaker_name, team_white, mine.to_upper()]
+	if breaker == my_seat:
+		return "You break — YOU ARE WHITE"
+	return "%s breaks — YOU ARE %s" % [breaker_name, mine.to_upper()]
+
 ## Resolve one completed stroke.
 ## pocketed_kinds: kinds pocketed this stroke, e.g. ["white", "queen"].
 ## striker_pocketed: whether the striker went in.

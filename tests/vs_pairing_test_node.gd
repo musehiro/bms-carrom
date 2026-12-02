@@ -344,8 +344,11 @@ func _run() -> void:
 		str(_main._match.pot_from_pairing) if _main._match else "no match")
 	if _main._match != null:
 		var stake_l: Label = _main._match._opp_panel.get_node_or_null("OppBox/StakeLine")
+		# v8.4: the pooled pot is APPENDED to the per-player stakes
+		# line now — the old code replaced the line with just the
+		# pot, hiding who put in what for the whole match.
 		_check("vs B2: board top bar shows the pot pill",
-			stake_l != null and String(stake_l.text) == "Pot ◉ 200",
+			stake_l != null and String(stake_l.text) == "Your stake ◉ 100  •  Opponent stake ◉ 100  •  Pot ◉ 200",
 			stake_l.text if stake_l != null else "no StakeLine")
 
 	# B3: back-arrow cancels a random search -> mode select, no match.

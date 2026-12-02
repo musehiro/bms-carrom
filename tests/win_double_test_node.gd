@@ -397,6 +397,100 @@ func _run() -> void:
 	await _frames(2)
 	_check("f8: failed double ad does not count as watched", m7._double_ads == 0)
 	_check("f8: pot still held after the failed ad", not m7._pot_credited and m7._pot_pending == 100 and Save.coins == coins6)
+	# Drain the f8 simulated ad before Win 7 captures its baseline:
+	# show_rewarded() starts a 1.2 s headless timer that the
+	# simulated failure does NOT cancel, so it still pays the ladder
+	# ~1.2 s later (and pokes the match's double handler). If it
+	# landed mid-Win-7 it would move the coin baseline between two
+	# exact-coin checks (that is what failed this section on the
+	# first run: +200 between the re-collect and exit checks).
+	await get_tree().create_timer(1.5).timeout
+	# --- Win 7 (v8.4 collect): online win 100/100 — pot held, COLLECT
+	# credits exactly once, the balance line + coin pill show it, and
+	# the collect-time cloud sync reports visibly. The f8 held pot is
+	# cleared first so the "coins unchanged at the win screen" check
+	# below is meaningful (no recovery credit in between).
+	Save.pending_pot = 0
+	var coins7 := Save.coins
+	Save.interstitial_counter = 0
+	await _force_online_win(100, 100)
+	var m8 = _main._match
+	_check("v84-collect: match exists", m8 != null)
+	if m8 == null:
+		_finish()
+		return
+	_check("v84-collect: at win screen coins unchanged, pot held 200", Save.coins == coins7 and m8._pot_pending == 200 and not m8._pot_credited and Save.pending_pot == 200, "coins=%d pot=%d pending_pot=%d" % [Save.coins, m8._pot_pending, Save.pending_pot])
+	_check("v84-collect: named stake lines shown", _find_label(_main, "You put in ◉ 100 — Test Player") != null and _find_label(_main, "Medium Bot put in ◉ 100") != null)
+	_check("v84-collect: pot total shown on the win screen", _find_label(_main, "Pot ◉ 200 — winner takes all") != null)
+	var collect7 := _find_button_with_label(_main, "◉ 200")
+	_check("v84-collect: COLLECT button found", collect7 != null)
+	if collect7:
+		collect7.pressed.emit()
+		await _frames(2)
+	_check("v84-collect: COLLECT credits the base pot once", Save.coins == coins7 + 200 and m8._pot_credited and m8._pot_pending == 0 and Save.pending_pot == 0, "coins=%d expected=%d" % [Save.coins, coins7 + 200])
+	_check("v84-collect: balance line shows old → new", _find_label(_main, "Balance ◉ %d → ◉ %d ✓" % [coins7, coins7 + 200]) != null)
+	_check("v84-collect: coin pill shows the new total", m8._opp_coins_label != null and m8._opp_coins_label.text == "◉ %d" % (coins7 + 200), str(m8._opp_coins_label.text) if m8._opp_coins_label != null else "no pill")
+	# The collect-time sync runs async (fire-and-forget from the
+	# button) — poll on WALL time for its terminal label. The live
+	# backend is unreachable headless, so the attempt runs to the
+	# HTTP layer's 15 s timeout (x2 with a 401 retry) before it can
+	# report failure; a frame-count poll expires in under a second
+	# headless and would always see "Saving to cloud…". The mock
+	# suite proves the success path against the mock server.
+	var sync_deadline := Time.get_ticks_msec() + 35000
+	var sync_settled := false
+	while Time.get_ticks_msec() < sync_deadline:
+		await _frames(2)
+		if m8._sync_label != null and m8._sync_label.text != "" and m8._sync_label.text != "Saving to cloud…":
+			sync_settled = true
+			break
+	_check("v84-collect: cloud sync reports visibly (success or failure)", sync_settled and (m8._sync_label.text == "✓ Saved to cloud" or m8._sync_label.text.begins_with("Cloud sync failed")), str(m8._sync_label.text) if m8._sync_label != null else "no label")
+	_check("v84-collect: sync never changes the local coins", Save.coins == coins7 + 200)
+	# Double-tap + exit must never pay twice: exactly +200 total.
+	if collect7:
+		collect7.pressed.emit()
+		await _frames(2)
+	_check("v84-collect: double-tap pays nothing extra", Save.coins == coins7 + 200, "coins=%d" % Save.coins)
+	m8._collect_pot_if_pending()
+	_check("v84-collect: re-collect pays nothing extra", Save.coins == coins7 + 200)
+	m8._exit_result_home()
+	await _frames(2)
+	_check("v84-collect: exit after collect pays nothing extra", Save.coins == coins7 + 200, "coins=%d" % Save.coins)
+	# --- Win 8 (v8.4 kill recovery): a pot held when the app was
+	# killed on the win screen is recovered exactly once at the next
+	# match start — and never again after that.
+	var coins8 := Save.coins
+	Save.pending_pot = 200
+	Save.save()
+	_main._start_solo(1)
+	await _wait_for_match()
+	var m9 = _main._match
+	_check("v84-recovery: match exists", m9 != null)
+	if m9 != null:
+		_check("v84-recovery: killed win screen recovers exactly 200 once", Save.coins == coins8 + 200 and Save.pending_pot == 0, "coins=%d expected=%d pending=%d" % [Save.coins, coins8 + 200, Save.pending_pot])
+		_check("v84-recovery: recovery toast shown", _find_label_containing(_main, "Recovered ◉ 200") != null)
+		_main._start_solo(1)
+		await _wait_for_match()
+		_check("v84-recovery: no second recovery on the next match", Save.coins == coins8 + 200, "coins=%d" % Save.coins)
+	# --- Draw (v8.4 regression): a draw refunds the own stake
+	# immediately — no hold, no collect step. (The 2-ads-pay-400-once
+	# half is Win 1 above: doubled 400 + ladder, collect disabled.)
+	var coinsD := Save.coins
+	_main._start_solo(1)
+	await _wait_for_match()
+	var mD = _main._match
+	_check("v84-draw: match exists", mD != null)
+	if mD != null:
+		mD.mode = "online"
+		mD.your_stake = 100
+		mD.opp_stake = 100
+		mD._any_real_shot = true
+		mD.rules_state["over"] = true
+		mD.rules_state["winner"] = -1
+		mD._show_result()
+		await _frames(3)
+		_check("v84-draw: own stake refunded immediately", Save.coins == coinsD + 100, "coins=%d expected=%d" % [Save.coins, coinsD + 100])
+		_check("v84-draw: draw screen shown", _find_label(_main, "DRAW") != null)
 	# Restore the sandbox save so later runs start clean.
 	# F8 leaves a 100-coin pot held (Save.pending_pot); the next run's
 	# match _ready would recover it as +100 coins, so clear it here.

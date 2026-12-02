@@ -1052,6 +1052,20 @@ func _run() -> void:
 	var col_row := await Supabase.get_profile_by_gmail("collision@gmail.com")
 	_check("mock v8.2: collision created no cloud row yet (upsert skipped)", bool(col_row.get("ok", false)) and (col_row.get("data", {}) as Dictionary).is_empty())
 	Accounts.link_name_suggestion = ""
+	# --- v8.4: collect-time cloud sync — a collect credits the local
+	# balance and sync_to_cloud() must push that exact balance to the
+	# cloud row (the old code only synced silently on the way home,
+	# so a failed sync left the cloud row stale with no sign). Here
+	# the collect itself is simulated by the coin change (2500 -> 2700,
+	# the 100/100 pot from the Dec 2 match), then the sync the win
+	# screen now awaits at collect time runs against the mock.
+	Save.coins = 2700
+	Save.save()
+	var sync_res: Dictionary = await Accounts.sync_to_cloud()
+	_check("mock v8.4: collect-time sync succeeds", bool(sync_res.get("ok", false)), str(sync_res.get("error", "")))
+	_check("mock v8.4: sync never changes the local coins", Save.coins == 2700)
+	var sync_row := await Supabase.get_profile_by_gmail("collision@gmail.com")
+	_check("mock v8.4: cloud row coins equal the local coins after sync", bool(sync_row.get("ok", false)) and int((sync_row.get("data", {}) as Dictionary).get("coins", 0)) == 2700, str(sync_row.get("data", {})))
 	Friends.stop_listening()
 	_finish()
 

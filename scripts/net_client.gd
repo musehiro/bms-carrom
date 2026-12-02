@@ -101,6 +101,19 @@ signal queue_failed(message: String)
 ## Main does not consume this yet; it exists so the report is no
 ## longer silently dropped, and so tests can prove it arrives.
 signal result_received(data: Dictionary)
+## v8.4 turn/result authority: the match authority (the breaker — see
+## MatchScreen._is_turn_authority) is the ONLY phone that decides
+## turn-passing, timeouts and forfeit results. Its decisions travel
+## as authoritative messages the other phone applies, never computes:
+## "turn" (turn + timer), "auth_result" (winner + reason + seq),
+## "result_ack" (peer confirmed the result), "resync_request"
+## (a queued shot needs the authority's fresh state). Main forwards
+## auth_result to MatchScreen; result_ack/turn/resync are consumed
+## there directly.
+signal auth_result_received(data: Dictionary)
+signal result_ack_received(data: Dictionary)
+signal turn_received(data: Dictionary)
+signal resync_requested(data: Dictionary)
 ## Non-fatal matchmaking notice (2026-11-28): a join/validation problem
 ## worth showing the player WITHOUT killing the search — Main toasts it
 ## and the search keeps polling. queue_failed is fatal (it closes the
@@ -364,6 +377,11 @@ var _sb_override: Node = null
 ## for a superseded match is ignored in _p2p_maybe_connected.
 var _p2p_epoch := 0
 var _p2p_match_epoch := -1 # epoch the current match began under (-1 = none)
+
+## v8.4: the last message handed to _send (see send_* above).
+## Tests read this — a headless NetClient has no transport, so the
+## send itself is the observable fact.
+var last_sent: Dictionary = {}
 
 ## Current P2P match id ("" = none). Main reads this when cancelling
 ## the VS screen so a late `matched` for THAT match can be ignored
@@ -2310,7 +2328,42 @@ func send_result(outcome: String) -> void:
 		return
 	_send(msg)
 
+## v8.4: the authority's ONE result decision for a forfeit/timeout
+## (and, for rules wins, the authoritative copy of the shared win).
+## {type:"auth_result", winner:int, reason:String, seq:int,
+## board_score:int}. The peer renders from this, never from its own
+## timeout counters — the Dec 2 mirrored win was two phones each
+## computing winner = local_seat from their own unsynced counters.
+func send_authoritative_result(winner: int, reason: String, seq: int, board_score: int = -1) -> void:
+	_send({"type": "auth_result", "winner": winner, "reason": reason,
+		"seq": seq, "board_score": board_score})
+
+## v8.4: the peer's ack of an authoritative result (seq-matched).
+## The authority re-sends the result until this arrives.
+func send_result_ack(seq: int) -> void:
+	_send({"type": "result_ack", "seq": seq})
+
+## v8.4: the authority's turn broadcast {type:"turn", turn:int,
+## time_left:float, time_max:float, seq:int, reason:String}.
+## The non-authority applies the turn ONLY from this (and from a
+## newer sequenced state snapshot) — it never advances the turn
+## on its own timer.
+func send_turn(data: Dictionary) -> void:
+	data["type"] = "turn"
+	_send(data)
+
+## v8.4: ask the peer (authority/shooter) for a fresh state snapshot
+## — sent when a shot arrived on a turn mismatch and was QUEUED
+## instead of dropped. The peer answers with send_state().
+func send_resync_request() -> void:
+	_send({"type": "resync_request"})
+
 func _send(data: Dictionary) -> void:
+	# v8.4 diagnostics/test seam: the last message handed to the
+	# transport, whatever the transport did with it (mesh, relay,
+	# or nowhere — headless tests have no transport, so the send
+	# still lands here and is observable).
+	last_sent = data.duplicate()
 	# v7 relay: no mesh and no ENet peer — the match plays over the
 	# Broadcast channel _begin_p2p_match already joined. Each message
 	# is wrapped as a "game" message on that channel and unwrapped by
@@ -2367,6 +2420,10 @@ func _relay(payload: String) -> void:
 ## (P2P settlement itself stays local — there is no server to settle
 ## the pot — but the report must arrive, and tests prove it does).
 func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
+	# v8.4: stamp the sender's seat so MatchScreen's per-sender
+	# sequence dedupe can tell one peer's seq 3 from another's.
+	if sender_seat >= 0:
+		data["from_seat"] = sender_seat
 	match String(data.get("type", "")):
 		"matched":
 			matched.emit(data)
@@ -2392,6 +2449,16 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 			opponent_left.emit()
 		"result":
 			result_received.emit(data)
+		"auth_result":
+			# v8.4: the authority's result decision — MatchScreen
+			# applies it (Main forwards it there).
+			auth_result_received.emit(data)
+		"result_ack":
+			result_ack_received.emit(data)
+		"turn":
+			turn_received.emit(data)
+		"resync_request":
+			resync_requested.emit(data)
 		"opponent_left":
 			last_opponent_left_seat = int(data.get("seat", -1))
 			opponent_left.emit()
