@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarromentrylook"]
+
+[ext_resource type="Script" path="res://tests/entry_form_look_test_node.gd" id="1"]
+
+[node name="EntryFormLookTest" type="Node"]
+script = ExtResource("1")

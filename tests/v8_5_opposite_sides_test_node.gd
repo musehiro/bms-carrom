@@ -451,7 +451,7 @@ func _test_slider_drag_survives_drift() -> void:
 		m.queue_free()
 		_finish()
 		return
-	_check("v8.5 S7: strip is the wide 970..1080 band", slider.offset_top == 970.0 and slider.offset_bottom == 1080.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
+	_check("v8.5 S7: strip is the wide 968..1118 band (v10.1: thicker)", slider.offset_top == 968.0 and slider.offset_bottom == 1118.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
 	var cy := StrikerSlider.TRACK_Y_LOCAL
 	m._slide_striker_to(0.5)
 	m._sync_slider_to_striker()
@@ -460,24 +460,24 @@ func _test_slider_drag_survives_drift() -> void:
 	slider._gui_input(_sdrag(Vector2(400, cy)))
 	_check("v8.5 S7: on-track drag follows (x ~394)", absf(float(m._striker["pos"].x) - 394.0) <= 1.5, "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
 	# THE FAULT: the finger drifts far BELOW the strip (viewport
-	# y 1150 is 70 px under the strip's bottom edge) and keeps
+	# y 1190 is 72 px under the strip's bottom edge) and keeps
 	# dragging left — the drag must NOT stick; the striker follows
 	# the finger's x through _input.
-	slider._input(_sdrag(Vector2(250, 1150)))
+	slider._input(_sdrag(Vector2(250, 1190)))
 	_check("v8.5 S7: drag drifting BELOW the strip still follows (x ~267)", absf(float(m._striker["pos"].x) - 267.0) <= 1.5, "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
-	# Then far ABOVE the strip (viewport y 900 is 70 px over its
+	# Then far ABOVE the strip (viewport y 898 is 70 px over its
 	# top edge) and back right — still following.
-	slider._input(_sdrag(Vector2(450, 900)))
+	slider._input(_sdrag(Vector2(450, 898)))
 	_check("v8.5 S7: drag drifting ABOVE the strip still follows (x ~436)", absf(float(m._striker["pos"].x) - 436.0) <= 1.5, "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
 	# Release off-strip ends the drag; a later stray drag moves nothing.
-	slider._input(_touch(Vector2(450, 900), false))
-	slider._input(_sdrag(Vector2(200, 1150)))
+	slider._input(_touch(Vector2(450, 898), false))
+	slider._input(_sdrag(Vector2(200, 1190)))
 	_check("v8.5 S7: after release the drag is over (striker stays)", absf(float(m._striker["pos"].x) - 436.0) <= 1.5, "x=%s" % str(m._striker["pos"].x))
 	# Mouse equivalent: press, then motion far off the strip.
 	slider._gui_input(_mbtn(Vector2(550, cy), true))
-	slider._input(_mmotion(Vector2(300, 1150)))
+	slider._input(_mmotion(Vector2(300, 1190)))
 	_check("v8.5 S7: mouse drag drifting off the strip still follows (x ~309)", absf(float(m._striker["pos"].x) - 309.0) <= 1.5, "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
-	slider._input(_mbtn(Vector2(300, 1150), false))
+	slider._input(_mbtn(Vector2(300, 1190), false))
 	# Disabled slider: _input never moves it (no drag was started).
 	m.rules_state["turn"] = 1
 	m._refresh_slider_state()

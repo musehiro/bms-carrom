@@ -54,7 +54,9 @@ var is_open := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.08, 0.06, 0.04, 0.97), UiKit.GOLD, 16, 2))
+	# v10.1: the video's quick-chat menu is a deep-red/gold panel
+	# with the same window look as every other popup.
+	add_theme_stylebox_override("panel", UiKit.window_panel_style(16, 3))
 	custom_minimum_size = Vector2(PANEL_W, PANEL_HEIGHT)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
@@ -123,7 +125,7 @@ func toggle() -> void:
 static func show_bubble(parent: Control, text: String, sender_side: String) -> Control:
 	var bubble := PanelContainer.new()
 	bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bubble.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.05, 0.05, 0.05, 0.95), UiKit.GOLD, 18, 2))
+	bubble.add_theme_stylebox_override("panel", UiKit.window_panel_style(18, 2))
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", 22)

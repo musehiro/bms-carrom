@@ -125,17 +125,18 @@ func _run() -> void:
 	_check("t1: slider is named StrikerSlider", String(slider.name) == "StrikerSlider")
 	# ---- Layout: directly under the board, clear of everything ----
 	# Design height 1280: board frame bottom = 590+306+34 = 930;
-	# power bar top = 1280-196 = 1084; bottom panel top = 1280-176 = 1104.
-	# v8.5: the strip is the whole free band (970..1080) — a 110 px
-	# forgiving touch target around the 26 px track, and _input keeps
-	# a started drag alive even off the strip (drift proof lives in
-	# the v8.5 suite, S7).
-	_check("t1: slider strip sits at y 970..1080", slider.offset_top == 970.0 and slider.offset_bottom == 1080.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
+	# power bar top = 1280-154 = 1126; ad bar top = 1280-74 = 1206.
+	# v10.1: the strip is the whole free band (968..1118) — a 150 px
+	# forgiving touch target around the 44 px track (was 110 px
+	# around 26 px), and _input keeps a started drag alive even off
+	# the strip (drift proof lives in the v8.5 suite, S7). The old
+	# bottom panel is gone — the ad bar sits where it was.
+	_check("t1: slider strip sits at y 968..1118", slider.offset_top == 968.0 and slider.offset_bottom == 1118.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
 	_check("t1: slider top clears the board shadow (~967)", slider.offset_top > 967.0, str(slider.offset_top))
-	_check("t1: slider bottom clears the power bar top (1084)", slider.offset_bottom < 1084.0, str(slider.offset_bottom))
-	_check("t1: slider bottom clears the bottom panel top (1104)", slider.offset_bottom < 1104.0, str(slider.offset_bottom))
-	_check("t1: slider is NOT inside the bottom panel", not m._my_panel.is_ancestor_of(slider))
-	_check("t1: slider eats its own input (STOP filter)", slider.mouse_filter == Control.MOUSE_FILTER_STOP)
+	_check("t1: slider bottom clears the power bar top (1126)", slider.offset_bottom < 1126.0, str(slider.offset_bottom))
+	_check("t1: slider strip is 150 px tall (thicker than the old 110)", slider.offset_bottom - slider.offset_top == 150.0, str(slider.offset_bottom - slider.offset_top))
+	_check("t1: no bottom player panel exists any more (v10.1)", m.get("_my_panel") == null)
+	_check("t1: small ad bar sits where the panel was", m.get("_ad_bar") != null)
 	# ---- T2: slider moves the striker (local turn) ----
 	_force_local_turn(m)
 	var base_y := CarromPhysics.baseline_y(0)

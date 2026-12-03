@@ -12,16 +12,16 @@ extends Control
 ## it back whenever the striker moves another way).
 ##
 ## Geometry (720x1280 design size, board coords == screen coords):
-## the track spans x 130..590, centred on the board (360), at y 1020
+## the track spans x 130..590, centred on the board (360), at y 1043
 ## — in the free band between the board frame bottom (~930, shadow
-## to ~967) and the power bar top (1084), so it never overlaps the
-## board, the power bar, the bottom panel (top 1104), or the pot
-## display at the top. Handle is 44 px across, the same size as the
-## pause and AIM buttons. The control itself is a full-width strip
-## (0, 970)-(720, 1080) — 110 px tall, more than twice the visible
-## track, so the touch target is forgiving: a finger that lands
-## anywhere near the track grabs it. And once a drag starts, _input
-## keeps it captured even if the finger drifts off the strip
+## to ~967) and the power bar top (1126), so it never overlaps the
+## board, the power bar, the control row, or the ad bar at the
+## bottom. Handle is 60 px across, the same presence as the pause
+## and AIM buttons. The control itself is a full-width strip
+## (0, 968)-(720, 1118) — 150 px tall, more than three times the
+## visible track, so the touch target is forgiving: a finger that
+## lands anywhere near the track grabs it. And once a drag starts,
+## _input keeps it captured even if the finger drifts off the strip
 ## vertically (v8.5 — _gui_input alone stops delivering once the
 ## pointer leaves the control rect, which is what made the drag
 ## STICK). Local x == screen x (the strip is full-width at x 0).
@@ -30,21 +30,22 @@ signal value_changed(v: float)
 
 const TRACK_LEFT := 130.0
 const TRACK_RIGHT := 590.0
-const TRACK_Y := 1020.0
-const TRACK_HALF_H := 13.0
-const HANDLE_R := 22.0
-## v8.5 (user 2026-12-02: the drag STUCK when the finger drifted off
-## the slider line): the strip is the whole free band between the
-## board shadow (~967) and the power bar top (1084) — 110 px tall
-## around a 26 px track — so a finger anywhere near the line grabs
-## it, and _input (below) keeps a started drag alive off the strip.
-const STRIP_TOP := TRACK_Y - 50.0
-const STRIP_BOTTOM := TRACK_Y + 60.0
+const TRACK_Y := 1043.0
+const TRACK_HALF_H := 22.0
+const HANDLE_R := 30.0
+## v10.1 (user 2026-12-03: the strip is too thin): the track is
+## 44 px tall (was 26) with a 60 px handle (was 44), and the strip
+## is the whole free band between the board shadow (~967) and the
+## power bar top (1126) — 150 px tall (was 110), so a finger
+## anywhere near the line grabs it, and _input (below) keeps a
+## started drag alive off the strip.
+const STRIP_TOP := TRACK_Y - 75.0
+const STRIP_BOTTOM := TRACK_Y + 75.0
 ## Local y of the track centre inside the strip: the strip is
-## STRIP_TOP..STRIP_BOTTOM, so its middle is 50 px from its top.
+## STRIP_TOP..STRIP_BOTTOM, so its middle is 75 px from its top.
 ## Drawing uses this, never position — the strip is full-width at
 ## x 0, so local x == screen x.
-const TRACK_Y_LOCAL := 50.0
+const TRACK_Y_LOCAL := 75.0
 
 ## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
 var value := 0.5

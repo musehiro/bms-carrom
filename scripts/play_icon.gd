@@ -5,8 +5,9 @@ extends Control
 ## Everything is drawn with canvas primitives in `icon_color` — no image
 ## assets, no font glyphs (Baloo 2 has no people/globe/wifi glyphs).
 ## `kind` is one of: robot, people, globe, group, wifi, trophy, star,
-## info, gift, film, target, help, home, gear, cart, striker. The
-## control is square-ish; drawing scales to min(size).
+## info, gift, film, target, help, home, gear, cart, striker, mail,
+## wheel, coin. The control is square-ish; drawing scales to
+## min(size).
 ## mouse_filter is IGNORE by default so taps pass to the parent button.
 
 const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
@@ -233,3 +234,42 @@ func _draw() -> void:
 			draw_arc(sc, s * 0.42, 0.0, TAU, 40, col, sw, true)
 			draw_arc(sc, s * 0.24, 0.0, TAU, 32, col, sw, true)
 			draw_circle(sc, s * 0.07, col)
+		"mail":
+			# Envelope: rounded body + the V flap (two diagonals
+			# from the top corners meeting at the centre).
+			var mc := Vector2(size.x * 0.5, size.y * 0.52)
+			var mw := maxf(2.5, s * 0.07)
+			_rr(Rect2(size.x * 0.10, size.y * 0.22, size.x * 0.80, size.y * 0.60), s * 0.08, col)
+			var flap_col := Color(0.10, 0.08, 0.05)
+			draw_line(Vector2(size.x * 0.12, size.y * 0.24), Vector2(mc.x, size.y * 0.58), flap_col, mw, true)
+			draw_line(Vector2(size.x * 0.88, size.y * 0.24), Vector2(mc.x, size.y * 0.58), flap_col, mw, true)
+		"wheel":
+			# Lucky-spin wheel: eight alternating slices under a rim,
+			# a hub, and a pointer at the top — the free daily spin.
+			var wc := size * 0.5
+			var wr := s * 0.44
+			var slice_a := Color(0.85, 0.10, 0.15)
+			var slice_b := Color(1.0, 0.85, 0.30)
+			for k in range(8):
+				var a0 := TAU * float(k) / 8.0 - PI * 0.5
+				var a1 := TAU * float(k + 1) / 8.0 - PI * 0.5
+				var mid := (a0 + a1) * 0.5
+				draw_colored_polygon(PackedVector2Array([
+					wc, wc + Vector2(cos(a0), sin(a0)) * wr,
+					wc + Vector2(cos(mid), sin(mid)) * wr,
+					wc + Vector2(cos(a1), sin(a1)) * wr]),
+					slice_a if k % 2 == 0 else slice_b)
+			draw_arc(wc, wr, 0.0, TAU, 40, Color(1, 1, 1, 0.9), maxf(2.5, s * 0.05), true)
+			draw_circle(wc, s * 0.12, Color(0.83, 0.69, 0.22))
+			draw_arc(wc, s * 0.12, 0.0, TAU, 24, Color(0.10, 0.08, 0.05), maxf(2.0, s * 0.04), true)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(wc.x - s * 0.09, size.y * 0.02),
+				Vector2(wc.x + s * 0.09, size.y * 0.02),
+				Vector2(wc.x, size.y * 0.14)]), Color(0.85, 0.10, 0.15))
+		"coin":
+			# A gold coin: outer disc, darker inner ring, highlight.
+			var cc := size * 0.5
+			var cr := s * 0.44
+			draw_circle(cc, cr, Color(1.0, 0.80, 0.25))
+			draw_arc(cc, cr * 0.72, 0.0, TAU, 32, Color(0.75, 0.52, 0.08), maxf(2.5, s * 0.06), true)
+			draw_arc(cc, cr * 0.62, PI * 0.9, PI * 1.7, 24, Color(1, 1, 1, 0.85), maxf(2.0, s * 0.05), true)

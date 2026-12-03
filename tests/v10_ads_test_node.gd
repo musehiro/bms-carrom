@@ -1,7 +1,8 @@
 extends Node
 
 ## v10 real-ads tests (TEST AdMob IDs only, real rewarded/interstitial
-## wiring, no banner ads, ad audio at game volume).
+## wiring, banner on the match screen only (v10.1), ad audio at game
+## volume).
 ## Scene test (not -s): the code under test touches the Save/Ads
 ## autoloads, which -s entry scripts cannot resolve — same pattern as
 ## the v9 rewards scene tests.
@@ -22,8 +23,10 @@ extends Node
 ##   * Chrome: close X ALWAYS visible (t=0 and mid-ad), skip gated 5 s
 ##     then tappable, progress bar + countdown badge + mute + info
 ##     present, SIMULATED label present.
-##   * No banner ads: show_home_banner() is a no-op, no banner unit ID
-##     is configured any more.
+##   * Banner ONLY on the match screen (v10.1, user 2026-12-03):
+##     show_home_banner() is still a no-op and the home screen gets
+##     no banner; the match ad bar uses AdsConfig.BANNER_UNIT_ID,
+##     which is Google's TEST banner ID (never a real ID).
 ##   * Ad audio: AD_VOLUME is 1.0 (game volume, never louder) and
 ##     apply_ad_audio_settings() runs clean on every build.
 ## Run headless: godot --headless --path . res://tests/v10_ads_test.tscn
@@ -99,8 +102,13 @@ func _test_ids_only() -> void:
 	_check("v10 ids: rewarded unit is the Google test rewarded ID", AdsConfig.REWARDED_UNIT_ID == "ca-app-pub-3940256099942544/5224354917", AdsConfig.REWARDED_UNIT_ID)
 	_check("v10 ids: interstitial unit is the Google test interstitial ID", AdsConfig.INTERSTITIAL_UNIT_ID == "ca-app-pub-3940256099942544/1033173712", AdsConfig.INTERSTITIAL_UNIT_ID)
 	_check("v10 ids: rewarded and interstitial are different units", AdsConfig.REWARDED_UNIT_ID != AdsConfig.INTERSTITIAL_UNIT_ID)
+	# v10.1 match banner: the banner unit is Google's TEST banner ID
+	# (developers.google.com/admob) — and a different unit from the
+	# other two. Home still gets no banner (see _test_no_banner).
+	_check("v10.1 ids: banner unit is the Google test banner ID", AdsConfig.BANNER_UNIT_ID == "ca-app-pub-3940256099942544/6300978111", AdsConfig.BANNER_UNIT_ID)
+	_check("v10.1 ids: banner is a different unit from rewarded/interstitial", AdsConfig.BANNER_UNIT_ID != AdsConfig.REWARDED_UNIT_ID and AdsConfig.BANNER_UNIT_ID != AdsConfig.INTERSTITIAL_UNIT_ID)
 	var cfg_text := FileAccess.get_file_as_string("res://scripts/ads_config.gd")
-	_check("v10 ids: no banner unit ID configured any more", not cfg_text.contains("BANNER_UNIT_ID"))
+	_check("v10.1 ids: banner unit ID is configured (match screen only)", cfg_text.contains("BANNER_UNIT_ID"))
 	var regex := RegEx.new()
 	regex.compile("ca-app-pub-(\\d+)")
 	var scripts_ids: Array = []
@@ -302,7 +310,9 @@ func _test_ad_chrome_close_always() -> void:
 func _on_chrome_closed_early() -> void:
 	_chrome_closed_early = true
 
-# ------------------------------------------------------------------ no banner
+# ------------------------------------------------- no banner on home (v10.1:
+# the match screen has a banner now — see tests/match_ad_bar_test —
+# but home still gets none: show_home_banner stays a no-op).
 func _test_no_banner() -> void:
 	Ads.show_home_banner()
 	_check("v10 banner: show_home_banner shows nothing", not Ads._banner_shown)

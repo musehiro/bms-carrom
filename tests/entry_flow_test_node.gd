@@ -187,8 +187,13 @@ func _run() -> void:
 func _test_fresh_install() -> void:
 	_reset_save_fresh()
 	_new_main()
-	await _frames(2)
-	_check("entry: loading screen shows on a fresh install", _main._loading != null)
+	# v10.1: the animated intro runs FIRST (2.5 s) — the loading
+	# screen only mounts after it, so wait for it instead of
+	# expecting it 2 frames in (the pre-intro check could never
+	# pass on the v10 launch order, and it masked the fresh-install
+	# path in the runner).
+	var loading_ok := await _wait_for_condition(func() -> bool: return _main._loading != null, 10.0)
+	_check("entry: loading screen shows on a fresh install", loading_ok)
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry: login-choice screen shows on a fresh install", entry_ok)
 	_check("entry: auth screen NOT shown at launch", _main._auth == null)

@@ -92,6 +92,8 @@ var _slot_phase := 0.0 # 0..1 scroll phase of the opponent slot (round 3)
 var _built := false
 var _left_cards: Array = [] # AvatarView, seat-ordered (my team)
 var _right_cards: Array = [] # AvatarView, seat-ordered (their team)
+var _left_team_header: Label = null # v10.1 look pass: "YOUR TEAM" (4p only)
+var _right_team_header: Label = null # v10.1 look pass: "OPPONENTS" (4p only)
 var _my_team_seats: Array = []
 var _opp_team_seats: Array = []
 var _pot_label: Label = null
@@ -158,7 +160,7 @@ class StageBadge:
 
 	func _init(stage_name: String) -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(420, 92)
+		custom_minimum_size = Vector2(440, 150)
 		_name_label = UiKit.gold_title(stage_name, 30)
 		_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		UiKit.full_rect(_name_label)
@@ -247,7 +249,11 @@ class AvatarView:
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		var frame := StyleBoxFlat.new()
-		frame.bg_color = Color(0.13, 0.09, 0.05, 0.98)
+		# Look pass (v10.1): the avatar fill was near-black, so the
+		# VS row read as two dark holes with letters in them — the
+		# reference's avatars sit on a bright blue silhouette tile.
+		# Blue fill + gold initial, same frame, no photo anywhere.
+		frame.bg_color = Color(0.16, 0.44, 0.82, 0.98)
 		frame.border_color = UiKit.GOLD
 		frame.set_border_width_all(4)
 		frame.set_corner_radius_all(18)
@@ -337,14 +343,19 @@ func _build() -> void:
 	# Stage badge (v9 theme): our own shield + the table name as plain
 	# text — the arena banner, without any landmark art.
 	# v10-tourpass: a stage name overrides the table name here.
+	# Look pass (v10.1): the badge was a small 420x92 pennant pinned
+	# to the very top, leaving a ~270 px void above the VS row — the
+	# reference's badge is big (~260x170 at our scale) and sits in
+	# the upper-middle of the screen. Ours is now 440x150, centred
+	# around y 225, with the subtitle + mode lines under it.
 	var badge := StageBadge.new(stage_name if stage_name != "" else table_name)
 	badge.name = "ArenaBanner"
 	_stage_badge = badge
 	badge.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	badge.offset_left = -210
-	badge.offset_right = 210
-	badge.offset_top = 56
-	badge.offset_bottom = 148
+	badge.offset_left = -220
+	badge.offset_right = 220
+	badge.offset_top = 150
+	badge.offset_bottom = 300
 	add_child(badge)
 	var sub := UiKit.muted_label(vs_subtitle, 20)
 	sub.name = "VsSubtitle"
@@ -352,8 +363,8 @@ func _build() -> void:
 	sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	sub.offset_left = -360
 	sub.offset_right = 360
-	sub.offset_top = 152
-	sub.offset_bottom = 182
+	sub.offset_top = 306
+	sub.offset_bottom = 336
 	add_child(sub)
 	# Mode label (v9 theme): what kind of match this is, under the banner.
 	_mode_label = UiKit.muted_label("2 VS 2 — DOUBLES" if player_count == 4 else "1 VS 1", 22)
@@ -362,8 +373,8 @@ func _build() -> void:
 	_mode_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_mode_label.offset_left = -360
 	_mode_label.offset_right = 360
-	_mode_label.offset_top = 184
-	_mode_label.offset_bottom = 214
+	_mode_label.offset_top = 342
+	_mode_label.offset_bottom = 372
 	add_child(_mode_label)
 	_refresh_mode_labels()
 	# VS row: left team | VS | right team, vertically centred.
@@ -375,6 +386,19 @@ func _build() -> void:
 	left_col.name = "LeftTeam"
 	left_col.add_theme_constant_override("separation", 18)
 	left_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Look pass (v10.1): the video's 2v2 VS names the sides —
+	# "Your Team" left, "Opponents" right — above the panels.
+	# 4p only (the 1v1 VS has no team headers); visibility is set
+	# in _refresh_cards, which runs after every setup/show_found.
+	_left_team_header = Label.new()
+	_left_team_header.name = "LeftTeamHeader"
+	_left_team_header.text = "YOUR TEAM"
+	_left_team_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_left_team_header.add_theme_font_size_override("font_size", 20)
+	_left_team_header.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_left_team_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_left_team_header.visible = false
+	left_col.add_child(_left_team_header)
 	_row.add_child(left_col)
 	_vs_label = UiKit.gold_title("VS", 88)
 	_vs_label.name = "VsLabel"
@@ -391,6 +415,15 @@ func _build() -> void:
 	right_col.name = "RightTeam"
 	right_col.add_theme_constant_override("separation", 18)
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_team_header = Label.new()
+	_right_team_header.name = "RightTeamHeader"
+	_right_team_header.text = "OPPONENTS"
+	_right_team_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_right_team_header.add_theme_font_size_override("font_size", 20)
+	_right_team_header.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_right_team_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_team_header.visible = false
+	right_col.add_child(_right_team_header)
 	_row.add_child(right_col)
 	# Cards: my team left, their team right. 4p stacks two per side.
 	_left_cards.clear()
@@ -464,7 +497,7 @@ func _build() -> void:
 	# 72 px "←" arrow was easy to miss, and it hid once the match
 	# was found, leaving no escape at all. Position: bottom-left,
 	# below the pot label (pot sits at vp.y-150..vp.y-96, this at
-	# vp.y-96..vp.y-24) and clear of the VS row (ends ~vp.y*0.38+340)
+	# vp.y-96..vp.y-24) and clear of the VS row (ends ~vp.y*0.355+340)
 	# and the coin pile (vp.y*0.74); the home ad banner is hidden
 	# while this screen is up (Main._clear), so nothing sits under it.
 	_back_button = UiKit.gold_button("← BACK", 28)
@@ -521,8 +554,11 @@ func _layout() -> void:
 	if vp.x <= 0.0 or vp.y <= 0.0:
 		return
 	# VS row centred: card columns ~150 px wide each side, VS ~130 px.
+	# Look pass (v10.1): 0.355, not 0.38 — the bigger stage badge
+	# above fills the old void, so the row rides 32 px higher and
+	# the screen balances top-to-bottom.
 	var row_w := 150.0 * 2.0 + 130.0 + 28.0 * 2.0 + 30.0
-	_row.position = Vector2((vp.x - row_w) * 0.5, vp.y * 0.38)
+	_row.position = Vector2((vp.x - row_w) * 0.5, vp.y * 0.355)
 	_row.size = Vector2(row_w, 340.0)
 	if _back_button != null:
 		_back_button.position = Vector2(24, vp.y - 96)
@@ -577,6 +613,11 @@ func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_tab
 func _refresh_cards() -> void:
 	if _left_cards.is_empty():
 		return
+	# Look pass (v10.1): team headers show on the 2v2 VS only.
+	if _left_team_header != null:
+		_left_team_header.visible = player_count == 4
+	if _right_team_header != null:
+		_right_team_header.visible = player_count == 4
 	for card in _left_cards:
 		var av: AvatarView = card["view"]
 		var nm: Label = card["name_label"]
@@ -677,6 +718,12 @@ func show_found(payload: Dictionary) -> void:
 		breaker_name = String((by_seat[breaker_seat] as Dictionary).get("name", breaker_name))
 	if _colour_label != null:
 		_colour_label.text = CarromRules.announce_line(my_seat, breaker_seat, breaker_name, player_count)
+		# Look pass (v10.1): the 4p line names the team too
+		# ("Arjun breaks — their team plays WHITE — YOU ARE WHITE",
+		# ~50 chars, pinned by the v8.4 tests) and at 26 px it runs
+		# ~760 px — past the 720 px label, clipped at both edges.
+		# Shrink to 22 px for long lines only; the 2p line stays 26.
+		_colour_label.add_theme_font_size_override("font_size", 22 if _colour_label.text.length() > 40 else 26)
 	for card in _left_cards + _right_cards:
 		var av: AvatarView = card["view"]
 		var nm: Label = card["name_label"]

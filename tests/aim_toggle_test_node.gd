@@ -100,13 +100,16 @@ func _run() -> void:
 		return
 	_check("t1: toggle starts ON with the line on", tog.button_pressed and String(tog.text) == "AIM ON", tog.text)
 	_check("t1: board starts in full guide mode", m.board_view.aim_mode == "full", m.board_view.aim_mode)
-	# ---- Placement: bottom panel, right side, next to pause ----
-	_check("t2: toggle lives inside the bottom my-panel", m._my_panel.is_ancestor_of(tog))
+	# ---- Placement: control row above the ad bar, right side, next to pause ----
+	# (v10.1: the bottom panel is gone — the toggle moved up with
+	# pause into the slim control row; the row sits below the power
+	# bar, above the ad bar.)
+	_check("t2: toggle lives in the control row (no bottom panel any more)", tog.get_parent() != null and String(tog.get_parent().name) == "ControlRow")
 	var row: Node = tog.get_parent()
-	_check("t2: toggle sits in the my-panel top row", row is HBoxContainer)
+	_check("t2: toggle sits in the control row HBox", row is HBoxContainer)
 	var last = row.get_child(row.get_child_count() - 1)
 	_check("t2: toggle is right-side, pause button after it", tog.get_index() == row.get_child_count() - 2 and last is Button and String((last as Button).text) == "II", "idx=%d count=%d last=%s" % [tog.get_index(), row.get_child_count(), String((last as Button).text) if last is Button else "?"])
-	_check("t2: bottom panel sits below the power bar (no overlap)", m._my_panel.offset_top >= m._power_bar.offset_bottom, "panel_top=%d power_bottom=%d" % [m._my_panel.offset_top, m._power_bar.offset_bottom])
+	_check("t2: control row sits below the power bar (no overlap)", (row as Control).offset_top >= m._power_bar.offset_bottom, "row_top=%d power_bottom=%d" % [(row as Control).offset_top, m._power_bar.offset_bottom])
 	# ---- OFF hides the line ----
 	tog.button_pressed = false
 	_check("t3: OFF flips the saved choice", Save.aim_line_on == false)

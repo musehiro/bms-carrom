@@ -18,6 +18,12 @@ extends Node
 signal rewarded_earned(reason: String, simulated: bool)
 signal rewarded_failed(reason: String)
 signal interstitial_closed()
+# v10.1 match banner: the native banner reports through these so the
+# match screen can hide its labelled placeholder only once a real ad
+# is actually up (and show it again on no-fill). Headless/desktop
+# never fires either — the placeholder stays visible there.
+signal match_banner_loaded()
+signal match_banner_failed_to_load()
 # v10 ads: kept for API compat. No-fill/timeout on the real path now
 # falls back to the labelled simulated ad (see _fallback_to_simulated_*)
 # instead of emitting this, so it is no longer emitted in practice.
@@ -25,9 +31,24 @@ signal interstitial_failed()
 
 var _rewarded_ad: RewardedAd = null
 var _interstitial_ad: InterstitialAd = null
-# v10 ads: NO banner ads anywhere (policy). _banner_shown stays only
-# so old callers/tests can read it — it is always false now.
+# v10.1 match banner: _banner_shown is true while the match banner
+# is requested (a match is live). It says nothing about fill — on
+# Android the native view reports through _match_banner_loaded, and
+# everywhere else (editor/desktop/headless) there is no fill, so the
+# match screen keeps its labelled placeholder visible. The HOME
+# banner is still a no-op (show_home_banner below never touches this).
 var _banner_shown := false
+# v10.1 match banner: the single native AdView for the match ad bar,
+# created once per session and re-shown on every match (hide() between
+# matches, never destroyed — a reload per match would waste fill).
+# Null on non-Android builds and until the first show_match_banner().
+var _match_banner_view: AdView = null
+var _match_banner_loaded := false
+var _match_banner_loading := false
+# A show was requested and not yet hidden — a load that arrives after
+# a hide is stale and must never pop a banner over a later screen.
+var _match_banner_wanted := false
+var _match_banner_listener := AdListener.new()
 var _rewarded_reason := ""
 var _rewarded_load_cb := RewardedAdLoadCallback.new()
 var _rewarded_listener := OnUserEarnedRewardListener.new()
@@ -106,6 +127,10 @@ func _ready() -> void:
 	_interstitial_load_cb.on_ad_failed_to_load = _on_interstitial_failed_to_load
 	_interstitial_content_cb.on_ad_dismissed_full_screen_content = _on_interstitial_dismissed
 	_interstitial_content_cb.on_ad_failed_to_show_full_screen_content = _on_interstitial_show_failed
+	# v10.1 match banner: the native AdView reports through this
+	# listener (same pattern as the sample Banner tab).
+	_match_banner_listener.on_ad_loaded = _on_match_banner_loaded
+	_match_banner_listener.on_ad_failed_to_load = _on_match_banner_failed_to_load
 	# F9: NO SDK init here any more — see initialize_sdk().
 
 ## Warm up ads after the player is logged in and on the home screen:
@@ -130,14 +155,83 @@ func _ads_allowed() -> bool:
 	return Accounts.has_account()
 
 # ------------------------------------------------------------------ banner
-## v10 ads: NO banner ads anywhere in the game (policy, from the
-## reference study §4 — rewarded behind a clear value + interstitials
-## only after a match, never a banner). The v9 home banner is removed:
-## both functions below are deprecated no-ops kept only so old callers
-## and tests keep compiling; they never show anything, and
-## AdsConfig carries no banner unit ID any more.
+## v10.1 match banner (user 2026-12-03): a small ad bar at the bottom
+## of the MATCH screen only — the space the removed bottom player
+## panel left. The old v10 "no banner anywhere" policy is narrowed,
+## not dropped: the HOME screen still gets NO banner (show_home_banner
+## below stays a no-op — the v9 home banner is not coming back).
+## Same AdMob singleton + TEST-ID discipline as rewarded/interstitial
+## (see ads_config.gd: BANNER_UNIT_ID is Google's test banner ID).
+## The native view is anchored BOTTOM (AdPosition.Values.BOTTOM) in
+## the 320x50 BANNER size — it sits in the ad-bar slot below the
+## slider, never on the board, never over the slider or corner buttons.
+## No fill / still loading: the match screen keeps its labelled
+## "AD / Sponsored" placeholder visible, so the layout never has a
+## hole — a labelled placeholder, never a fake ad.
+func show_match_banner() -> bool:
+	# v9 ad gate — ZERO ads of any kind before registration.
+	if not _ads_allowed():
+		return false
+	initialize_sdk()
+	_match_banner_wanted = true
+	_banner_shown = true
+	if not _is_plugin_live():
+		# Editor/desktop/headless: no native plugin, so no fill —
+		# the match screen keeps its placeholder. Still "shown"
+		# (requested): the match flow and tests read _banner_shown.
+		return true
+	if _match_banner_view == null:
+		_match_banner_view = AdView.new(AdsConfig.BANNER_UNIT_ID, AdSize.BANNER, AdPosition.Values.BOTTOM)
+		_match_banner_view.ad_listener = _match_banner_listener
+		_match_banner_loading = true
+		_match_banner_view.load_ad(AdRequest.new())
+	elif _match_banner_loaded:
+		_match_banner_view.show()
+	elif not _match_banner_loading:
+		# A previous load failed (no fill) — retry for this match.
+		_match_banner_loading = true
+		_match_banner_view.load_ad(AdRequest.new())
+	return true
+
+## Hide the match banner: result screen, forfeit, back to home, exit.
+## Hides (never destroys) the native view so the next match re-shows
+## it without a reload. Safe to call when no banner was ever shown.
+func hide_match_banner() -> void:
+	_match_banner_wanted = false
+	_banner_shown = false
+	if _match_banner_view != null:
+		_match_banner_view.hide()
+
+## The native banner loaded — show it over the ad-bar slot and tell
+## the match screen to hide its placeholder. A load that arrives
+## after a hide is stale: hide the view again, never show it over a
+## later screen (same guard as the rewarded stale-load rule).
+func _on_match_banner_loaded() -> void:
+	_match_banner_loading = false
+	if not _match_banner_wanted:
+		if _match_banner_view != null:
+			_match_banner_view.hide()
+		return
+	_match_banner_loaded = true
+	if _match_banner_view != null:
+		_match_banner_view.show()
+	print("[Ads] Match banner loaded (TEST ID).")
+	match_banner_loaded.emit()
+
+## No fill on the native banner — nothing to show, and nothing to
+## fake: the match screen keeps its labelled placeholder visible.
+func _on_match_banner_failed_to_load(error: LoadAdError) -> void:
+	_match_banner_loading = false
+	_match_banner_loaded = false
+	print("[Ads] Match banner failed to load: ", error.message)
+	match_banner_failed_to_load.emit()
+
+## v10 ads: NO banner on the home screen (policy, from the reference
+## study §4 — the v9 home banner was removed with the v10 real-ads
+## wiring and stays removed). Deprecated no-op kept only so old
+## callers and tests keep compiling; it never shows anything.
 func show_home_banner() -> void:
-	print("[Ads] No banner ads (policy) — show_home_banner is a no-op.")
+	print("[Ads] No banner ads on home (policy) — show_home_banner is a no-op.")
 
 func hide_home_banner() -> void:
 	pass

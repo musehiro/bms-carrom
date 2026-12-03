@@ -9,15 +9,20 @@ extends Control
 ## to home as before; an existing local identity (upgrade from
 ## v8.5) skips this screen entirely.
 ##
-## Look: our own words and art — the green foliage background and
-## crown logo from the same family as the auth screen, two big
-## chunky 3-D buttons (ThreeDButton + sub_text, like the home mode
-## tiles). The Google button keeps Google's own white style with
-## the four-colour "G" (the same icon the auth screen draws).
+## Look: our own words and art — the deep-red gradient from the
+## same family as the home and VS screens (k_5's login-screen
+## shape: logo, benefit-led heading, three big chunky 3-D buttons
+## with a main label + a smaller yellow sub-label), the golden crown
+## "BMS CARROM" logo, and BMS buddhika branding throughout. The
+## Google button keeps Google's own white style with the
+## four-colour "G" (the same icon the auth screen draws).
 ##
 ## Google flow (mirrors AuthScreen): NATIVE Credential Manager
-## chooser first, browser PKCE fallback only when native genuinely
-## cannot run or just failed (one-shot _native_failed_once). Every
+## chooser first, browser PKCE fallback only on DESKTOP when native
+## genuinely cannot run or just failed (one-shot
+## _native_failed_once). v10.1: on Android there is NO browser path
+## at all — Accounts refuses it there, so a failed native attempt
+## retries the in-app chooser and points at Guest / Gmail + code.
 ## failure shows a visible error and the button comes back as the
 ## retry — never a silent hang: google_still_waiting (~20 s) says
 ## so early, and after 60 s the recovery row offers RETRY + CANCEL.
@@ -66,13 +71,11 @@ static func needs_entry_screen() -> bool:
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	var bg := TextureRect.new()
-	bg.texture = preload("res://art/bg_auth_green.jpg")
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_SCALE
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiKit.full_rect(bg)
-	add_child(bg)
+	# v10.1: full-screen deep-red gradient (the login-screen shape
+	# from the reference: deep red, logo, benefit heading, three
+	# chunky buttons) — the green foliage background is gone, so
+	# this screen reads as the same game as home, not a plain form.
+	add_child(UiKit.red_gradient_background())
 	var vp := get_viewport_rect().size
 	var content_w := vp.x - 48.0
 	var scroll := ScrollContainer.new()
@@ -89,39 +92,55 @@ func _ready() -> void:
 	var root := VBoxContainer.new()
 	root.custom_minimum_size = Vector2(content_w, vp.y - 48.0)
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 18)
+	# Look pass (v10.1): 16, not 18 — the top spacer below adds one
+	# more separation gap to the stack, and the look test pins the
+	# combined height (<= vp.y - 48). 16 keeps the total at 1212 px
+	# with the spacer in; 2 px per gap is invisible.
+	root.add_theme_constant_override("separation", 16)
 	scroll.add_child(root)
+	# Look pass (v10.1): the stack (logo + heading + 3 buttons) ended
+	# ~300 px above the benefits panel, leaving a big empty red void
+	# in the middle of the screen. A top spacer shares the slack with
+	# the bottom spacer, so the whole stack centres instead.
+	var top_spacer := Control.new()
+	top_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	top_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(top_spacer)
 	# Logo: the golden crown "BMS CARROM" + "PLAY & ENJOY" ribbon
 	# (the same artwork family as the loading and auth screens).
-	# Capped at 300 px tall: at full content width the logo alone
+	# Capped at 240 px tall: at full content width the logo alone
 	# is ~640 px and pushes the benefits panel below the fold on a
 	# 1280 px screen (seen on the first render). KEEP_ASPECT keeps
-	# it undistorted at the smaller height.
+	# it undistorted at the smaller height. v10.1: 240, not 300 —
+	# with the three chunky buttons the screen must fit 720x1280
+	# without scrolling (the look test pins the total height).
 	var logo := TextureRect.new()
 	logo.texture = preload("res://art/logo_carrom_loading.png")
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.custom_minimum_size = Vector2(content_w, 300.0)
+	logo.custom_minimum_size = Vector2(content_w, 240.0)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(logo)
-	# Benefit-led heading, in our own words.
-	var title := UiKit.title_label("Play Carrom with the World", 38)
+	# Benefit-led heading, in our own words (the reference's
+	# "Login to get bonus gems and coins — Save your stats!" shape).
+	var title := UiKit.title_label("Sign in to save your coins and level", 38)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(title)
-	var sub := UiKit.body_label("Sign in with Google to play online, save your coins and level, and keep your name forever. Or just play as a guest — no sign-in needed.", 20)
+	var sub := UiKit.body_label("Keep your name forever — and play players all over the world.", 20)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_color_override("font_color", Color(0.96, 0.95, 0.92))
 	root.add_child(sub)
-	# ---- Google first ----
+	# ---- Google first (white, chunky, main + yellow sub) ----
 	_google_button = _make_google_button()
 	root.add_child(_google_button)
-	# ---- Guest second, always offered ----
-	_guest_button = UiKit.gold_button("Play as Guest", 26)
-	_guest_button.custom_minimum_size = Vector2(0, 88)
-	_guest_button.sub_text = "No sign-in needed • Play right away"
-	_guest_button.pressed.connect(func() -> void: guest_chosen.emit())
+	# ---- Guest second, always offered (orange, chunky, main + sub) ----
+	_guest_button = _make_guest_button()
 	root.add_child(_guest_button)
+	# ---- Gmail + code third (green, chunky, main + sub — the
+	# in-app fallback when Google cannot run; never a dead screen) ----
+	_gmail_code_button = _make_gmail_code_button()
+	root.add_child(_gmail_code_button)
 	# ---- Messages (right under the buttons — always visible) ----
 	_error_label = Label.new()
 	_error_label.add_theme_font_size_override("font_size", 18)
@@ -148,20 +167,16 @@ func _ready() -> void:
 	_cancel_button.visible = false
 	_cancel_button.pressed.connect(_on_google_cancel_pressed)
 	root.add_child(_cancel_button)
-	# ---- Gmail + code escape (never a dead screen when Google
-	# cannot run at all — the full auth screen takes it from here) ----
-	_gmail_code_button = UiKit.dark_button("Sign in with Gmail + code instead", 20)
-	_gmail_code_button.custom_minimum_size = Vector2(0, 56)
-	_gmail_code_button.pressed.connect(func() -> void: gmail_code_chosen.emit())
-	root.add_child(_gmail_code_button)
 	# ---- Spacer + what signing in saves (fills the bottom) ----
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(spacer)
+	# v10.1: deep-red panel with a gold border (was dark green) —
+	# the benefits sit on the same red as the rest of the screen.
 	var benefits := PanelContainer.new()
 	var bstyle := StyleBoxFlat.new()
-	bstyle.bg_color = Color(0.06, 0.30, 0.25, 0.96)
+	bstyle.bg_color = Color(0.35, 0.06, 0.10, 0.96)
 	bstyle.border_color = Color(0.83, 0.69, 0.22, 0.55)
 	bstyle.set_border_width_all(1)
 	bstyle.set_corner_radius_all(16)
@@ -181,6 +196,13 @@ func _ready() -> void:
 	free.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	free.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	bcols.add_child(free)
+	# Legal line (the reference's "By playing our game, you confirm
+	# you accept our privacy policy and terms" shape — plain text,
+	# no links: there is no in-app terms page to link to).
+	var legal := UiKit.muted_label("By playing, you agree to our Terms & Conditions and Privacy Policy.", 15)
+	legal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	legal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(legal)
 	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play • by BMS buddhika", 16)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(foot)
@@ -224,6 +246,34 @@ func _set_message(label: Label, text: String) -> void:
 	label.text = text
 	label.visible = text != ""
 
+## Guest button: orange, chunky, main + yellow sub (the
+## reference's orange "Play as Guest" shape). ThreeDButton draws
+## the sub-label in gold/yellow with a dark outline, so it reads on
+## the orange face.
+func _make_guest_button() -> Button:
+	var b := ThreeDButton.new()
+	b.text = "Play as Guest"
+	b.custom_minimum_size = Vector2(0, 88)
+	b.add_theme_font_size_override("font_size", 26)
+	b.set_colors(Color(0.98, 0.58, 0.16), Color(0.85, 0.35, 0.05), Color(0.55, 0.20, 0.02), Color.WHITE)
+	b.sub_text = "No sign-in needed • Play right away"
+	b.pressed.connect(func() -> void: guest_chosen.emit())
+	return b
+
+## Gmail + code button: green, chunky, main + yellow sub (the
+## reference's green button shape). The in-app fallback when Google
+## cannot run — the full auth screen takes it from here, and the
+## code arrives by email, never through a browser.
+func _make_gmail_code_button() -> Button:
+	var b := ThreeDButton.new()
+	b.text = "Sign in with Gmail + code"
+	b.custom_minimum_size = Vector2(0, 88)
+	b.add_theme_font_size_override("font_size", 26)
+	b.set_colors(Color(0.35, 0.78, 0.28), Color(0.15, 0.55, 0.16), Color(0.08, 0.35, 0.08), Color.WHITE)
+	b.sub_text = "We email you a 6-digit code • No browser needed"
+	b.pressed.connect(func() -> void: gmail_code_chosen.emit())
+	return b
+
 ## Google-style button: white, dark text, the four-colour "G" at
 ## the left (the auth screen's icon, reused — one G in the game).
 ## Chunky 3-D like the home tiles, with a sub-label underneath.
@@ -235,6 +285,10 @@ func _make_google_button() -> Button:
 	b.set_colors(Color.WHITE, Color(0.87, 0.88, 0.90), Color(0.62, 0.63, 0.66), Color(0.12, 0.12, 0.12))
 	b.pill = true
 	b.sub_text = "Save progress • Keep your name forever"
+	# Look pass (v10.1): the pale-gold sub-label is barely readable
+	# on the white face — a darker amber with the same dark outline
+	# reads like the orange/green buttons' sub-labels do.
+	b.sub_color = Color(0.62, 0.38, 0.02)
 	b.pressed.connect(_on_google_pressed)
 	var gicon := AuthScreen.GoogleGIcon.new()
 	gicon.position = Vector2(24, 26)
@@ -278,15 +332,21 @@ func _on_google_pressed() -> void:
 	# The native chooser failed / timed out / was cancelled last
 	# time — do NOT send this tap straight back into the same native
 	# path. The browser path is the way in now (one-shot: the flag
-	# clears, so the tap after that tries native again).
+	# clears, so the tap after that tries native again) — on
+	# DESKTOP only. v10.1: on Android there is no browser path at
+	# all (it showed a blank authorize page and never came back), so
+	# the tap retries the in-app chooser instead.
 	if _native_failed_once:
 		_native_failed_once = false
-		if not Accounts.begin_google_sign_in():
-			_set_message(_error_label, "Google sign-in could not open your browser — play as a guest, or try again later.")
+		if not Accounts.browser_signin_allowed():
+			_set_message(_info_label, "The in-app Google sign-in didn't respond last time — trying it again.")
+		else:
+			if not Accounts.begin_google_sign_in():
+				_set_message(_error_label, "Google sign-in could not open your browser — play as a guest, or try again later.")
+				return
+			_set_google_pending(true)
+			_set_message(_info_label, "The in-app Google sign-in didn't respond last time — signing in through your browser instead.")
 			return
-		_set_google_pending(true)
-		_set_message(_info_label, "The in-app Google sign-in didn't respond last time — signing in through your browser instead.")
-		return
 	# Native first — the in-app account chooser (no browser). It
 	# refuses fast while the plugin or the Web client id is missing,
 	# and the browser path below runs then. Mark the attempt native
@@ -299,8 +359,15 @@ func _on_google_pressed() -> void:
 			_set_message(_info_label, "Connecting to Google — pick your account, then you're in.")
 		return
 	_set_google_pending(false)
+	# v10.1: on Android this is never a browser trip — the browser
+	# path is refused there, so a false here means the in-app
+	# chooser itself is unavailable; say so and point at Guest /
+	# Gmail + code, never at a browser.
 	if not Accounts.begin_google_sign_in():
-		_set_message(_error_label, "Google sign-in could not open your browser — play as a guest, or try again later.")
+		if Accounts.browser_signin_allowed():
+			_set_message(_error_label, "Google sign-in could not open your browser — play as a guest, or try again later.")
+		else:
+			_set_message(_error_label, "The in-app Google sign-in isn't available right now — play as a guest, or try Gmail + code below.")
 		return
 	_set_google_pending(true)
 	_set_message(_info_label, "Connecting to Google — pick your account in the browser, then come back here.")

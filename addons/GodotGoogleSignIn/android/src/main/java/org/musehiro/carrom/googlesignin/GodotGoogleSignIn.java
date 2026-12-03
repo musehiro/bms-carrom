@@ -23,6 +23,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.GodotPlugin;
 import org.godotengine.godot.plugin.SignalInfo;
+import org.godotengine.godot.plugin.UsedByGodot;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -105,12 +106,40 @@ public class GodotGoogleSignIn extends GodotPlugin {
     }
 
     /**
+     * v10.1 — METHOD REGISTRATION (the Dec 3 phone bug): Godot 4.3's
+     * GodotPlugin only exposes a method to GDScript when it is
+     * annotated {@link UsedByGodot} or listed in
+     * {@link #getPluginMethods()} — the default list is EMPTY, so
+     * before this fix NEITHER signIn nor cancelSignIn was ever
+     * registered. On the phone Engine.has_singleton() was true and
+     * the signals existed, but plugin.has_method("signIn") was false,
+     * so scripts/google_signin.gd read the chooser as unavailable and
+     * every Google tap fell back to the external browser (which then
+     * showed a blank Supabase authorize page). Both registration
+     * paths are set here on purpose: the annotation is the 4.3 way,
+     * the list is the backward-compatible one — if either is dropped
+     * in a later edit, the other still registers the methods. NEVER
+     * remove both.
+     */
+    @NonNull
+    @Override
+    public java.util.List<String> getPluginMethods() {
+        java.util.List<String> methods = new java.util.ArrayList<>();
+        methods.add("signIn");
+        methods.add("cancelSignIn");
+        return methods;
+    }
+
+    /**
      * Show the native in-app Google account chooser and mint a Google
      * ID token for the given Web OAuth client id (the server client
      * id). Answers on signInSucceeded(idToken, email, displayName),
      * signInFailed(message) or signInCancelled(). A second call while
      * one is in flight fails fast instead of stacking choosers.
+     * v10.1: @UsedByGodot (see getPluginMethods above) — without it
+     * this method is invisible to GDScript and the chooser never runs.
      */
+    @UsedByGodot
     public void signIn(final String serverClientId) {
         final Activity activity = getActivity();
         if (activity == null) {
@@ -140,7 +169,11 @@ public class GodotGoogleSignIn extends GodotPlugin {
      * of leaving the sheet open after the game gave up. No-op when
      * no sign-in is in flight. The GDScript wrapper guards this call
      * with has_method, so an older .aar without it simply skips it.
+     * v10.1: @UsedByGodot (see getPluginMethods above) — without it
+     * this method is invisible to GDScript and CANCEL cannot dismiss
+     * the chooser.
      */
+    @UsedByGodot
     public void cancelSignIn() {
         final Activity activity = getActivity();
         if (activity == null) {

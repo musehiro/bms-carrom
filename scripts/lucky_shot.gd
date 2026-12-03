@@ -40,6 +40,15 @@ class WheelView:
 	const STEP := TAU / 5.0
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The wheel spins by tweening this Control's `rotation` — the
+	# drawn wedges rotate with it, but the LABELS must not: a label
+	# is only readable when its SCREEN rotation is upright, and the
+	# screen rotation is the local rotation plus this Control's
+	# rotation. Re-draw whenever the transform changes so _draw can
+	# re-derive each label from its current screen angle.
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_TRANSFORM_CHANGED:
+			queue_redraw()
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
 		var c := size * 0.5
@@ -55,7 +64,16 @@ class WheelView:
 			draw_arc(c, r, a0, a1, 16, Color(0.95, 0.80, 0.30), 3.0)
 			var am := (a0 + a1) * 0.5
 			var tp := c + Vector2(cos(am), sin(am)) * r * 0.62
-			draw_set_transform(tp, am + PI / 2.0, Vector2.ONE)
+			# Look pass (v10.1): wedge labels must stay readable at
+			# EVERY wheel position, not just at rest — the first fix
+			# flipped them in wheel space, so the landed wedge (the
+			# one under the pointer, the one the result screen
+			# spotlights) came out upside-down ("0S2" for 250). The
+			# flip is computed from the wedge's SCREEN mid-angle
+			# (am + this Control's rotation) and the Control's
+			# rotation is subtracted back out, so the drawn label
+			# lands upright on screen at rest, mid-spin and landed.
+			draw_set_transform(tp, LuckyShot.label_rotation_for_mid_angle(am + rotation) - rotation, Vector2.ONE)
 			var txt := "◉ %d" % LuckyShot.REWARDS[i]
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24).x
 			draw_string(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, Color.WHITE)
@@ -139,15 +157,13 @@ func setup() -> void:
 	add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(640, 0)
-	panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.13, 0.10, 0.08), Color(0.85, 0.68, 0.30), 18, 3))
+	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
-	var title := UiKit.title_label("Lucky Shot", 34)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	box.add_child(title)
+	# v10.1: the wheel screen carries the shared orange ribbon header.
+	box.add_child(UiKit.ribbon_header("Lucky Shot", 34))
 	var sub := UiKit.body_label("One free spin every day — real coins, no ad needed.", 20)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -219,6 +235,19 @@ func _on_tick() -> void:
 		return
 	status_label.text = "Next free shot in %s" % format_countdown(seconds_left())
 
+## Wheel-label rotation for a wedge whose centre sits at `mid_angle`
+## (radians, SCREEN space — the angle the wedge is actually seen at):
+## the radial rotation, flipped by half a turn when it would read
+## upside-down. Pure — unit-tested (the bottom wedge at rest and the
+## landed wedge under the pointer must both come back upright, never
+## PI). The wheel calls it with (am + rotation) and subtracts the
+## Control's rotation back out (see WheelView._draw).
+static func label_rotation_for_mid_angle(mid_angle: float) -> float:
+	var rot := mid_angle + PI / 2.0
+	if cos(rot) < 0.0:
+		rot += PI
+	return rot
+
 ## Wheel rotation (radians) that puts wedge `index` under the top
 ## pointer. Wedge i is centred at -90° + (i + 0.5) * 72°.
 static func rotation_for_index(index: int) -> float:
@@ -256,6 +285,10 @@ func _land_on(index: int) -> void:
 	landed_index = index
 	_set_wheel_pivot()
 	wheel.rotation = rotation_for_index(index)
+	# Look pass (v10.1): the labels are derived from the screen angle
+	# (see WheelView._draw) — re-draw now that the rotation is set,
+	# so the landed wedge reads upright in the result.
+	wheel.queue_redraw()
 	granted_coins = claim(index)
 	if granted_coins <= 0:
 		# The shot was used up between spin and landing (e.g. the day

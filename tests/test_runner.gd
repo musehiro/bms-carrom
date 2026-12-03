@@ -81,13 +81,25 @@ func _initialize() -> void:
 	_test_home_redesign()
 	_test_home_logo_board()
 	_test_v9_home()
+	_test_home_look_v101()
 	_test_v9_entry()
+	_test_v101_startup_path()
+	_test_v101_entry_form_look()
 	_test_v9_match()
 	_test_v10_social()
 	_test_v9_motion()
 	_test_v10_launch()
+	_test_v101_launch_centre()
 	_test_v10_discpool()
 	_test_v10_equipment()
+	_test_match_layout_v101()
+	_test_match_ad_bar()
+	_test_striker_drag_smooth()
+	_test_stake_window_look()
+	_test_windows_look_v101()
+	_test_windows_look_v101_scene()
+	_test_lookpass_v101()
+	_test_shop_grid_v101()
 	_test_scale_v7_patch_gated()
 	_test_striker_slider()
 	_test_v9_theme()
@@ -1215,6 +1227,158 @@ func _test_v10_tourpass() -> void:
 func _test_v10_equipment() -> void:
 	_run_scene_suite("v10 equipment", "res://tests/v10_equipment_test.tscn")
 
+## v10.1 windows look — stake picker, restyled to the video's
+## stake/amount family (deep-red + gold, chunky 3-D, big amount
+## display, pot preview, big green confirm). Sync checks only (no
+## layout frames needed): the live viewport-fit check lives in the
+## scene suite below, alongside the stake_picker_test Part A checks
+## (balance line, FIND OPPONENT, over-balance refusal — unchanged).
+func _test_stake_window_look() -> void:
+	var confirmed := [-1]
+	var pop: Dictionary = UiKit.stake_picker(950, func(s: int) -> void: confirmed[0] = s)
+	var dim: Control = pop["dim"]
+	_check("stake look: picker returns the amount display", pop.has("stake_amount_display"))
+	_check("stake look: picker returns the pot preview", pop.has("pot_preview"))
+	_check("stake look: amount display starts at ◉ 0",
+		(pop["stake_amount_display"] as Label).text == "◉ 0")
+	_check("stake look: pot preview starts friendly",
+		(pop["pot_preview"] as Label).text == "Friendly match — no coins at stake.")
+	_check("stake look: ribbon header carries the title",
+		_v101_find_label(dim, "ONLINE — CHOOSE YOUR STAKE") != null)
+	_check("stake look: window panel is the video deep-red/gold panel",
+		_v101_panel_bg(dim).is_equal_approx(UiKit.WINDOW_BG), str(_v101_panel_bg(dim)))
+	_check("stake look: balance line still shows 950",
+		_v101_find_label(dim, "Your coins: ◉ 950") != null)
+	_check("stake look: confirm is the big green FIND OPPONENT button",
+		(pop["confirm"] as Button).text == "FIND OPPONENT" and pop["confirm"] is ThreeDButton)
+	# Typing 250 updates the big amount display AND the pot preview.
+	var edit := pop["stake_edit"] as LineEdit
+	edit.text = "250"
+	edit.text_changed.emit("250")
+	_check("stake look: typing 250 shows ◉ 250 big",
+		(pop["stake_amount_display"] as Label).text == "◉ 250")
+	_check("stake look: pot preview shows the winner takes ◉ 500",
+		(pop["pot_preview"] as Label).text.contains("◉ 500"),
+		(pop["pot_preview"] as Label).text)
+	# Quick 100 is one tap and updates the display too.
+	var q100 := _v101_find_button(dim, "100")
+	_check("stake look: quick 100 tile exists", q100 != null)
+	if q100 != null:
+		q100.pressed.emit()
+		_check("stake look: quick 100 sets the stake to 100", edit.text == "100")
+		_check("stake look: quick 100 updates the amount display",
+			(pop["stake_amount_display"] as Label).text == "◉ 100")
+	# Confirm still validates and calls back with the chosen stake.
+	edit.text = "250"
+	edit.text_changed.emit("250")
+	(pop["confirm"] as Button).pressed.emit()
+	_check("stake look: confirm calls back with the chosen stake 250", confirmed[0] == 250)
+	dim.queue_free()
+	# Over-balance is still refused plainly, picker stays open.
+	var confirmed2 := [-1]
+	var pop2: Dictionary = UiKit.stake_picker(950, func(s: int) -> void: confirmed2[0] = s)
+	(pop2["stake_edit"] as LineEdit).text = "9999"
+	(pop2["confirm"] as Button).pressed.emit()
+	_check("stake look: stake above balance is refused",
+		(pop2["error_label"] as Label).text == "Stake must be 0 to 950 coins (your balance).")
+	_check("stake look: refused stake does NOT confirm", confirmed2[0] == -1)
+	(pop2["dim"] as Control).queue_free()
+
+## v10.1 windows look — the shared video window kit itself: every
+## restyled window is built from these values, so pin them here and
+## let the scene suite check each window built on them.
+func _test_windows_look_v101() -> void:
+	_check("windows look: window panel bg is the video deep-red brown",
+		UiKit.WINDOW_BG.is_equal_approx(Color(0.16, 0.08, 0.05, 0.98)))
+	var sb := UiKit.window_panel_style()
+	_check("windows look: window panel has a thick gold border",
+		sb.bg_color.is_equal_approx(UiKit.WINDOW_BG)
+		and sb.border_color.is_equal_approx(UiKit.GOLD)
+		and sb.border_width_left == 3)
+	var rib := UiKit.ribbon_header("Coin Rewards", 32)
+	var rib_title := _v101_find_label(rib, "Coin Rewards")
+	_check("windows look: ribbon header carries its title verbatim", rib_title != null)
+	_check("windows look: ribbon title is white on orange",
+		rib_title != null and rib_title.get_theme_color("font_color").is_equal_approx(Color(1, 1, 1)))
+	_check("windows look: ribbon header has folded tails on both sides",
+		_v101_find_label(rib, "◀") != null and _v101_find_label(rib, "▶") != null)
+	var amt := UiKit.amount_display("◉ 500", 44)
+	_check("windows look: amount display is big gold text",
+		amt.text == "◉ 500" and amt.get_theme_color("font_color").is_equal_approx(UiKit.GOLD_LIGHT))
+	rib.queue_free()
+	amt.queue_free()
+	# popup_window (settings, how-to, result, free-coins, every
+	# popup) now uses the video panel + ribbon header.
+	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 420))
+	var pdim: Control = pop["dim"]
+	_check("windows look: popup window uses the video panel",
+		_v101_panel_bg(pdim).is_equal_approx(UiKit.WINDOW_BG))
+	_check("windows look: popup title sits on the orange ribbon",
+		_v101_find_label(pdim, "SETTINGS") != null)
+	_check("windows look: popup still has its red X close button",
+		pop["close"] != null and (pop["close"] as Button).text == "✕")
+	pdim.queue_free()
+
+## v10.1 windows look — live scene suite: every restyled window
+## mounted at 720x1280, ribbon + panel + contents checked on real
+## frames (see tests/windows_look_v101_test_node.gd).
+func _test_windows_look_v101_scene() -> void:
+	_run_scene_suite("v10.1 windows look", "res://tests/windows_look_v101_test.tscn")
+
+## v10.1 look pass (W6) — one named check per gap fixed in the final
+## full look pass (see tests/lookpass_v101_test_node.gd): stage-card
+## tile, upright wheel labels, toast hidden under quick chat, plain
+## coin-rewards numbers, shop/equipment thumbnails + USING, empty
+## chest outlines, big VS badge, centred entry, 350 px settings,
+## square profile avatar, fitting home side captions, winner tag.
+func _test_lookpass_v101() -> void:
+	_run_scene_suite("v10.1 look pass", "res://tests/lookpass_v101_test.tscn")
+
+## v10.1 shop grid (W8): the Shop screen is a 3-column grid of item
+## cards (video 11:10–11:19, k_672) — same items, prices, USING
+## states and buy/equip flow, new layout only.
+func _test_shop_grid_v101() -> void:
+	_run_scene_suite("v10.1 shop grid", "res://tests/shop_grid_v101_test.tscn")
+
+func _v101_find_label(root: Node, text: String) -> Label:
+	for n in root.get_children():
+		if n is Label and (n as Label).text == text:
+			return n
+		var found := _v101_find_label(n, text)
+		if found != null:
+			return found
+	return null
+
+func _v101_find_label_containing(root: Node, text: String) -> Label:
+	for n in root.get_children():
+		if n is Label and (n as Label).text.contains(text):
+			return n
+		var found := _v101_find_label_containing(n, text)
+		if found != null:
+			return found
+	return null
+
+func _v101_find_button(root: Node, text: String) -> Button:
+	for n in root.get_children():
+		if n is Button and (n as Button).text == text:
+			return n
+		var found := _v101_find_button(n, text)
+		if found != null:
+			return found
+	return null
+
+## Background colour of the first PanelContainer stylebox under root.
+func _v101_panel_bg(root: Node) -> Color:
+	for n in root.get_children():
+		if n is PanelContainer:
+			var sb := (n as PanelContainer).get_theme_stylebox("panel")
+			if sb is StyleBoxFlat:
+				return (sb as StyleBoxFlat).bg_color
+		var found := _v101_panel_bg(n)
+		if found.a > 0.0:
+			return found
+	return Color(0, 0, 0, 0)
+
 func _test_v10_lucky() -> void:
 	_run_scene_suite("v10 lucky", "res://tests/v10_lucky_test.tscn")
 
@@ -1977,8 +2141,8 @@ func _test_striker_slider() -> void:
 	_check("slider: track left edge -> 0", s._value_at_x(StrikerSlider.TRACK_LEFT) == 0.0)
 	_check("slider: track right edge -> 1", s._value_at_x(StrikerSlider.TRACK_RIGHT) == 1.0)
 	_check("slider: track middle -> 0.5", _approx(s._value_at_x(360.0), 0.5))
-	_check("slider: track sits under the board frame (994 > 930)", StrikerSlider.STRIP_TOP > 930.0)
-	_check("slider: track clears the power bar (1046 < 1084)", StrikerSlider.STRIP_BOTTOM < 1084.0)
+	_check("slider: track sits under the board frame (968 > 930)", StrikerSlider.STRIP_TOP > 930.0)
+	_check("slider: track clears the power bar (1118 < 1126)", StrikerSlider.STRIP_BOTTOM < 1126.0)
 	s.free()
 
 ## v9-home / v9-match / v9-motion scene suites (merge wiring — the
@@ -1988,12 +2152,33 @@ func _test_striker_slider() -> void:
 func _test_v9_home() -> void:
 	_run_scene_suite("v9 home", "res://tests/v9_home_test.tscn")
 
+## v101 home look: the restyle to the reference video's home (scene
+## suite — real HomeScreen + autoloads, so it runs as a subprocess
+## like the other scene suites). Same _run_scene_suite contract:
+## exit 0 and "0 failed ===".
+func _test_home_look_v101() -> void:
+	_run_scene_suite("home look v101", "res://tests/home_look_v101_test.tscn")
+
 ## v9-entry scene suite (the Gmail-first first screen: Google-first +
 ## Guest, taken-name refusal + suggestion, linked-name restore,
 ## existing-identity skip, visible Google failure + retry). Same
 ## _run_scene_suite contract: exit 0 + "0 failed ===".
 func _test_v9_entry() -> void:
 	_run_scene_suite("v9 entry", "res://tests/v9_entry_test.tscn")
+
+## v10.1 startup-path scene suite (fresh-install launch: intro ->
+## loading -> entry with no exit; Guest -> home; native Google
+## (mocked chooser) -> home; no external browser on the sign-in
+## path; launch watchdog forces home on a stalled launch). Same
+## _run_scene_suite contract: exit 0 + "0 failed ===".
+func _test_v101_startup_path() -> void:
+	_run_scene_suite("v10.1 startup path", "res://tests/startup_path_test.tscn")
+
+## v10.1 entry-form look scene suite (deep-red login-screen shape,
+## three chunky colour-coded buttons with sub-labels, BMS branding,
+## fits 720x1280, no reference-game strings). Same contract.
+func _test_v101_entry_form_look() -> void:
+	_run_scene_suite("v10.1 entry form look", "res://tests/entry_form_look_test.tscn")
 
 func _test_v9_match() -> void:
 	_run_scene_suite("v9 match", "res://tests/v9_match_test.tscn")
@@ -2007,12 +2192,38 @@ func _test_v9_motion() -> void:
 func _test_v10_launch() -> void:
 	_run_scene_suite("v10 launch", "res://tests/v10_launch_test.tscn")
 
+## v101 launch centre: the logo block exactly centred (intro end
+## state + loading screen) at 720x1280, 720x1640 and 1080x1920.
+## Same _run_scene_suite contract: exit 0 + "0 failed ===".
+func _test_v101_launch_centre() -> void:
+	_run_scene_suite("v101 launch centre", "res://tests/v101_launch_centre_test.tscn")
+
 ## v10 Disc Pool: mode flag (classic vs discpool) through rules /
 ## match / lobby / VS / home, no-queen setup + piece counts, pot-all
 ## win, bot support, VS + winner labels, unchanged stake/pot flow.
 ## Same _run_scene_suite contract: exit 0 + "0 failed ===".
 func _test_v10_discpool() -> void:
 	_run_scene_suite("v10 discpool", "res://tests/v10_discpool_test.tscn")
+
+## v10.1 match fixes (user 2026-12-03): the bottom player panel is
+## gone (top bar already shows both players) with a small ad bar in
+## its place and AIM ON + pause moved up; the slider strip is
+## thicker; the striker drag is smooth (no settle-glide fight, no
+## single-sample mode flip, no creep-arming, no aim whip at short
+## pulls). Same _run_scene_suite contract: exit 0 + "0 failed ===".
+func _test_match_layout_v101() -> void:
+	_run_scene_suite("match layout v10.1", "res://tests/match_layout_v101_test.tscn")
+
+## v10.1 match ad bar (W7): the real Google TEST banner in the match
+## screen's bottom ad bar — shown on match enter, hidden on result /
+## cancel / exit, labelled placeholder while loading or on no fill,
+## home still banner-free. Same _run_scene_suite contract: exit 0 +
+## "0 failed ===".
+func _test_match_ad_bar() -> void:
+	_run_scene_suite("match ad bar", "res://tests/match_ad_bar_test.tscn")
+
+func _test_striker_drag_smooth() -> void:
+	_run_scene_suite("striker drag smooth v10.1", "res://tests/striker_drag_smooth_test.tscn")
 
 # ------------------------------------------------------- v9: deep-red + gold theme
 ## Pure helper checks (no tree needed): the gradient colours, the gold

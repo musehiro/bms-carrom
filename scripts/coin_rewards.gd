@@ -99,29 +99,13 @@ func setup(pot_amount: int) -> void:
 	add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(640, 0)
-	panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.13, 0.10, 0.08), Color(0.85, 0.68, 0.30), 18, 3))
+	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	panel.add_child(box)
-	# Orange ribbon header.
-	var ribbon := HBoxContainer.new()
-	ribbon.alignment = BoxContainer.ALIGNMENT_CENTER
-	ribbon.add_theme_constant_override("separation", 0)
-	box.add_child(ribbon)
-	var tail_l := UiKit.title_label("◀", 28)
-	tail_l.add_theme_color_override("font_color", Color(0.75, 0.35, 0.05))
-	ribbon.add_child(tail_l)
-	var header := PanelContainer.new()
-	header.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.95, 0.5, 0.08), Color(0.75, 0.35, 0.05), 8, 2))
-	ribbon.add_child(header)
-	var header_label := UiKit.title_label("Coin Rewards", 32)
-	header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header_label.add_theme_color_override("font_color", Color(1, 1, 1))
-	header.add_child(header_label)
-	var tail_r := UiKit.title_label("▶", 28)
-	tail_r.add_theme_color_override("font_color", Color(0.75, 0.35, 0.05))
-	ribbon.add_child(tail_r)
+	# Orange ribbon header (v10.1: the shared UiKit ribbon).
+	box.add_child(UiKit.ribbon_header("Coin Rewards", 32))
 	# Pot pile + bonus pile with a "+" between them.
 	var piles := HBoxContainer.new()
 	piles.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -149,10 +133,15 @@ func setup(pot_amount: int) -> void:
 	bonus_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bonus_value_label.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
 	bonus_pile.add_child(bonus_value_label)
-	# Segmented bonus bar: 30 | 50 | 75 | 100 | 75 | 50 | 30.
+	# Segmented bonus bar: 30 | 50 | 75 | 100 | 75 | 50 | 30, plain
+	# numbers like the reference (the "%" lives only on the pointer
+	# under the landed segment, never inside the cells).
+	# Look pass (v10.1): one continuous bar, not seven separate
+	# pills — zero separation, square inner corners, rounded ends —
+	# so it reads as the reference's single gold-framed strip.
 	var bar := HBoxContainer.new()
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	bar.add_theme_constant_override("separation", 4)
+	bar.add_theme_constant_override("separation", 0)
 	box.add_child(bar)
 	segment_panels.clear()
 	for i in range(SEGMENTS.size()):
@@ -160,16 +149,18 @@ func setup(pot_amount: int) -> void:
 		seg.custom_minimum_size = Vector2(78, 56)
 		seg.add_theme_stylebox_override("panel", _segment_style(i, false))
 		bar.add_child(seg)
-		var seg_label := UiKit.title_label("%d%%" % SEGMENTS[i], 22)
+		var seg_label := UiKit.title_label("%d" % SEGMENTS[i], 22)
 		seg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		seg_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		seg_label.add_theme_color_override("font_color", Color(1, 1, 1))
 		seg.add_child(seg_label)
 		segment_panels.append(seg)
 	# Yellow "%" pointer row — the landed segment gets the pointer.
+	# Same zero separation as the bar above, so each pointer sits
+	# exactly under its own cell.
 	var pointers := HBoxContainer.new()
 	pointers.alignment = BoxContainer.ALIGNMENT_CENTER
-	pointers.add_theme_constant_override("separation", 4)
+	pointers.add_theme_constant_override("separation", 0)
 	box.add_child(pointers)
 	pointer_labels.clear()
 	for i in range(SEGMENTS.size()):
@@ -217,7 +208,12 @@ func setup(pot_amount: int) -> void:
 func _segment_style(index: int, highlighted: bool) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = SEGMENT_COLORS[index]
-	sb.set_corner_radius_all(6)
+	# Continuous bar: only the two end cells carry rounded outer
+	# corners; the inner cells are square so the strip reads as one.
+	sb.corner_radius_top_left = 8 if index == 0 else 0
+	sb.corner_radius_bottom_left = 8 if index == 0 else 0
+	sb.corner_radius_top_right = 8 if index == SEGMENTS.size() - 1 else 0
+	sb.corner_radius_bottom_right = 8 if index == SEGMENTS.size() - 1 else 0
 	if highlighted:
 		sb.set_border_width_all(4)
 		sb.border_color = Color(1, 0.9, 0.3)

@@ -8,10 +8,15 @@ extends RefCounted
 const APP_ID := "ca-app-pub-3940256099942544~3347511713"
 const REWARDED_UNIT_ID := "ca-app-pub-3940256099942544/5224354917"
 const INTERSTITIAL_UNIT_ID := "ca-app-pub-3940256099942544/1033173712"
-# v10 ads: NO banner unit ID — there are no banner ads anywhere in the
-# game (policy, from the reference study §4: rewarded behind a clear
-# value + interstitials only after a match, never a banner). The old
-# home banner was removed with the v10 real-ads wiring.
+# v10.1 match banner (user 2026-12-03: "put a small ad there, like an
+# ad bar, the way the small ad used to come before"): the Google TEST
+# banner unit ID, shown ONLY in the match screen's bottom ad bar
+# (Ads.show_match_banner) — NEVER on the home screen (show_home_banner
+# stays a no-op) and never over the board. TEST ONLY: the real AdMob
+# account is not approved and a second account must never be created,
+# so no real ID goes here — a real ID comes from Nana only, once the
+# account is approved. 320x50 BANNER (AdSize.BANNER).
+const BANNER_UNIT_ID := "ca-app-pub-3940256099942544/6300978111"
 # Ad volume (0.0–1.0, passed to MobileAds.set_app_volume): the game's
 # own sound effects play at 0 dB (full volume), so ads at 1.0 play at
 # game volume — never louder than the game. Never raise above 1.0.

@@ -248,7 +248,6 @@ var _turn_banner: GoldCheckTurnBanner = null
 var _point_legend: GoldCheckPointLegend = null
 var _mode_hint_label: Label = null
 var _opp_name_label: Label = null
-var _my_name_label: Label = null
 var _hint_timer := 0.0 # seconds left showing the mode hint (5 s at match start)
 var result_shown := false
 var entry_paid := false
@@ -269,7 +268,34 @@ var _drag_mode := ""
 # under the board, still slide immediately.
 const AIM_ARM_MS := 300
 const DRAG_DEADZONE := 14.0
+## v10.1 (user 2026-12-03: the drag BREAKS / stutters mid-drag, the
+## aim flies around when the pull direction flips side to side):
+## the old pending resolver committed slide-vs-aim on the FIRST
+## drag event past the deadzone, comparing |dx| vs |dy| of that one
+## noisy 14 px sample — a pull-down that started a few px sideways
+## (normal finger wobble) locked the whole gesture to "slide", and
+## a slide that started slightly diagonal locked to "aim" and froze
+## the striker mid-slide. Now a gesture commits only when one axis
+## clearly dominates (DRAG_RESOLVE_RATIO), or when the finger has
+## moved far enough that the angle is signal, not noise
+## (DRAG_RESOLVE_MAX_LEN) — a true diagonal still resolves, at 32 px.
+const DRAG_RESOLVE_RATIO := 1.5
+const DRAG_RESOLVE_MAX_LEN := 32.0
+## The 300 ms hold arms aim ONLY while the finger is truly still
+## (within this of the press point). Before, a slow careful slide
+## that took >300 ms to cross the deadzone armed aim mid-gesture,
+## so the striker stopped following the finger and the aim line
+## popped up instead — the visible mid-drag "break".
+const HOLD_STILL_RADIUS := 8.0
+## A pull shorter than this cannot steer: the aim direction is the
+## pull direction normalised, and near the striker a few px of
+## finger jitter swing it tens of degrees (and through zero it
+## flips 180° in one frame). Below this length the last good aim
+## direction holds — the guide stays steady while the pull is
+## tiny, and power still follows the pull length exactly.
+const AIM_DIR_MIN_LEN := 20.0
 var _press_ticks := 0
+var _last_drag_pos := Vector2.ZERO # latest drag position (hold-arm stillness check)
 # Retained for tests that seed a drag directly (striker_slider_test);
 # the drag resolver that used to read it is gone — the press branch
 # now decides the mode and _handle_drag just follows it.
@@ -369,18 +395,17 @@ var _tutorial_next_btn: Button = null
 # HUD nodes.
 var _hud: CanvasLayer
 var _opp_dots: Dots
-var _my_dots: Dots
 var _turn_label: Label
 var _msg_label: Label
 var _turn_pill: PanelContainer
 var _msg_pill: PanelContainer
 var _opp_avatar_label: Label
-var _my_avatar_label: Label
 var _opp_coins_label: Label
 # v8.5 HUD: the top bar holds BOTH players side by side (opponent
 # left, owner right), each with a numeric score under the name.
 # _score_row is the 2p-only row under the names; _my_top_dots is the
-# owner's dots up there (the bottom panel keeps its own _my_dots).
+# owner's dots up there (v10.1: the old bottom panel is gone, so
+# the top bar is the ONLY place the dots live).
 var _my_top_name_label: Label = null
 var _my_top_level_label: Label = null
 var _opp_score_label: Label = null
@@ -395,8 +420,19 @@ var _power_bar: ProgressBar
 var _power_target := 0.0
 var _assist_chip: Label
 var _opp_panel: PanelContainer
-var _my_panel: PanelContainer
-var _aim_toggle: Button # aim-line switch (2026-11-30): bottom panel,
+var _control_row: HBoxContainer # v10.1: slim row above the ad bar —
+	# the live points / mode-hint line on the left, AIM ON + pause
+	# on the right (moved up from the removed bottom panel).
+var _ad_bar: PanelContainer # v10.1: small ad slot at the very
+	# bottom, where the bottom player panel used to be. v10.1
+	# wires the REAL Google test banner into it (Ads.show_match_
+	# banner, BANNER 320x50, anchored BOTTOM); _ad_placeholder
+	# below is the labelled "AD / Sponsored" slot content, visible
+	# while the banner is loading or has no fill, hidden only once
+	# a real banner is up — a labelled placeholder, never a fake ad.
+var _ad_placeholder: VBoxContainer = null # v10.1: the "AD" /
+	# "Sponsored" labels inside _ad_bar (see _build_hud).
+var _aim_toggle: Button # aim-line switch (2026-11-30): control row,
 	# right side, next to pause — toggles the guide line on/off.
 var _striker_slider: StrikerSlider = null # striker slider (2026-11-30):
 	# long wooden track + circular handle directly under the board —
@@ -701,6 +737,40 @@ func _ready() -> void:
 		Save.pending_pot = 0
 		Save.add_coins(recovered)
 		_show_message("Recovered ◉ %d winnings from your last match!" % recovered, 3.0)
+	# v10.1 match banner: the match has entered the board — show the
+	# real test banner in the bottom ad bar (below the slider, never
+	# on the board). The native view reports back through these
+	# signals; until it loads (or on no fill) the labelled
+	# placeholder stays visible. Hidden again in _show_result /
+	# _cancel_unstarted_match / the exit paths below.
+	Ads.match_banner_loaded.connect(_on_match_banner_loaded)
+	Ads.match_banner_failed_to_load.connect(_on_match_banner_failed_to_load)
+	Ads.show_match_banner()
+
+## v10.1 match banner: a real banner is up over the ad-bar slot —
+## hide the labelled placeholder (the SDK banner carries its own
+## Ad badge). The native view sits below the slider, never on the
+## board, so nothing else moves.
+func _on_match_banner_loaded() -> void:
+	if _ad_placeholder != null:
+		_ad_placeholder.visible = false
+
+## v10.1 match banner: no fill — keep the labelled placeholder
+## visible, so the layout never has a hole. (It is already visible;
+## this is the belt-and-braces path for a load that failed after an
+## earlier success.)
+func _on_match_banner_failed_to_load() -> void:
+	if _ad_placeholder != null:
+		_ad_placeholder.visible = true
+
+## v10.1 match banner: hide the native banner when the match ends
+## (result screen, forfeit, back to home, exit) and put the labelled
+## placeholder back, so the strip is never a blank hole while the
+## match screen is still up behind the result popup.
+func _hide_match_banner() -> void:
+	Ads.hide_match_banner()
+	if _ad_placeholder != null:
+		_ad_placeholder.visible = true
 
 func _shot_time() -> float:
 	# v8.4: ONE fixed turn length online — the old per-phone striker
@@ -767,6 +837,15 @@ func _place_striker_for_turn(smooth: bool = false) -> void:
 ## t = 0 is one end of the baseline, t = 1 the other; out-of-range
 ## values clamp to the ends (the striker never leaves the baseline).
 func _slide_striker_to(t: float) -> void:
+	# v10.1: a local slide takes over from any settle glide AT ONCE.
+	# The glide (0.25 s after every shot, _place_striker_for_turn)
+	# rewrote _striker["pos"] from its lerp every _process frame,
+	# and this shared slide path never cancelled it — so a striker
+	# grabbed during the settle window fought the glide for up to
+	# a quarter of a second: the drag visibly stuck / jumped back
+	# toward the glide path mid-drag. The glide is a settle
+	# animation, never the player's live input — input wins.
+	_cancel_striker_glide()
 	var base := CarromPhysics.baseline_pos(local_seat)
 	var coord := StrikerSlider.fraction_to_coord(t)
 	if CarromPhysics.baseline_axis(local_seat) == "x":
@@ -858,12 +937,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mode != "":
 				_dragging = true
 				_press_pos = pos
+				_last_drag_pos = pos
+				# v10.1: the press takes over from any settle glide
+				# at once — otherwise the glide keeps moving the
+				# aim origin under the finger for 0.25 s after a
+				# shot (same fight as the slide path; see
+				# _slide_striker_to).
+				_cancel_striker_glide()
 				if mode == "aim":
 					_drag_mode = "pending"
 					_press_ticks = Time.get_ticks_msec()
 				else:
 					_drag_mode = mode
 	elif dragged and _dragging:
+		_last_drag_pos = pos
 		_handle_drag(pos)
 	elif released and _dragging:
 		_dragging = false
@@ -898,20 +985,37 @@ static func drag_mode_for_press(striker_pos: Vector2, press: Vector2, seat: int)
 func _handle_drag(pos: Vector2) -> void:
 	if _drag_mode == "pending":
 		# First real movement off the striker resolves the pending
-		# press: along the baseline = slide (the old striker drag —
-		# the striker follows the finger); across it = aim at once
-		# (a cross-baseline pull can only be an aim pull, so the
-		# classic pull-back shot needs no hold). Below the deadzone
-		# the press is still just a hold — stay pending so the
-		# _process hold can arm aim. The resolving drag falls
+		# press — but NOT on one noisy sample (v10.1: the old code
+		# compared |dx| vs |dy| of the first event past the 14 px
+		# deadzone, so a pull-down starting a few px sideways
+		# locked the gesture to "slide" and a slide starting
+		# slightly diagonal locked to "aim" — the mid-drag break).
+		# Commit only when one axis clearly dominates, or when the
+		# finger has moved far enough (32 px) that the angle is
+		# signal, not wobble. In the ambiguous diagonal band the
+		# press stays pending — the finger only has to move a bit
+		# further to disambiguate, and the 300 ms hold still arms
+		# aim for a deliberate holder. The resolving drag falls
 		# through to its branch below, so it applies immediately.
 		var delta := pos - _press_pos
 		if delta.length() < DRAG_DEADZONE:
 			return
+		var along: float
+		var across: float
 		if CarromPhysics.baseline_axis(local_seat) == "x":
-			_drag_mode = "slide" if absf(delta.x) >= absf(delta.y) else "aim"
+			along = absf(delta.x)
+			across = absf(delta.y)
 		else:
-			_drag_mode = "slide" if absf(delta.y) >= absf(delta.x) else "aim"
+			along = absf(delta.y)
+			across = absf(delta.x)
+		if along >= across * DRAG_RESOLVE_RATIO:
+			_drag_mode = "slide"
+		elif across >= along * DRAG_RESOLVE_RATIO:
+			_drag_mode = "aim"
+		elif delta.length() >= DRAG_RESOLVE_MAX_LEN:
+			_drag_mode = "slide" if along >= across else "aim"
+		else:
+			return
 	if _drag_mode == "slide":
 		# The pointer's position along the baseline as a 0..1
 		# fraction, then through the shared slide path (the slider
@@ -931,11 +1035,25 @@ func _handle_drag(pos: Vector2) -> void:
 			_power_bar.visible = false
 			_power_target = 0.0
 			return
-		var dir := pull.normalized()
+		# v10.1: the aim direction holds steady at short pulls.
+		# The direction is the pull normalised, and near the
+		# striker a few px of finger jitter swing it tens of
+		# degrees — sweeping the finger side to side while the
+		# pull is short made the guide fly around, and pulling
+		# through the striker flipped it 180° in one frame.
+		# Below AIM_DIR_MIN_LEN the last good direction holds
+		# (the guide stays put); power still follows the pull
+		# length exactly, and past the threshold the aim is 1:1
+		# with the finger — no smoothing filter, no lag.
+		var dir: Vector2
+		if pull.length() >= AIM_DIR_MIN_LEN:
+			dir = pull.normalized()
+			_aim_dir = dir
+		else:
+			dir = _aim_dir
 		# Any aim direction is allowed — sideways, back, rebound off a
 		# cushion. The striker physically shoots any way; a pocketed
 		# striker is a foul the rules already handle.
-		_aim_dir = dir
 		_aim_power = clampf(pull.length() / 280.0, 0.0, 1.0)
 		board_view.aim_visible = true
 		board_view.aim_from = _striker["pos"]
@@ -1719,6 +1837,12 @@ func _finish_remote_sync() -> void:
 	if _remote_sync_targets.is_empty():
 		return
 	for i in range(mini(_remote_sync_targets.size(), pieces.size())):
+		# v10.1: a local drag owns the striker — a snapshot that
+		# lands mid-drag must never snap it back to the pre-drag
+		# spot (the shot would then fire from the wrong place).
+		# Every other piece snaps to its target as before.
+		if _dragging and String((pieces[i] as Dictionary).get("kind", "")) == "striker":
+			continue
 		(pieces[i] as Dictionary)["pos"] = _remote_sync_targets[i]
 	_remote_sync_from.clear()
 	_remote_sync_targets.clear()
@@ -1733,6 +1857,10 @@ func _tick_remote_sync(delta: float) -> void:
 	# gently instead of sliding flat and stopping dead.
 	var e := t * t * (3.0 - 2.0 * t)
 	for i in range(mini(_remote_sync_targets.size(), pieces.size())):
+		# v10.1: same drag-owns-the-striker rule as the snap above
+		# — the ease must not fight the finger for 0.2 s.
+		if _dragging and String((pieces[i] as Dictionary).get("kind", "")) == "striker":
+			continue
 		(pieces[i] as Dictionary)["pos"] = (_remote_sync_from[i] as Vector2).lerp(_remote_sync_targets[i], e)
 	if t >= 1.0:
 		_remote_sync_from.clear()
@@ -1850,15 +1978,25 @@ func _process(delta: float) -> void:
 	# once armed, any drag — even a purely sideways one — is an aim
 	# pull in any direction. A drag started before the hold resolves
 	# in _handle_drag instead, so this only fires while the finger
-	# is still near the striker.
-	if _dragging and _drag_mode == "pending" and Time.get_ticks_msec() - _press_ticks >= AIM_ARM_MS:
+	# is still near the striker. v10.1: "near" is enforced — the
+	# old check armed aim after 300 ms even when the finger had
+	# crept along the baseline, so a slow careful slide armed aim
+	# mid-gesture and the striker stopped following the finger.
+	if _dragging and _drag_mode == "pending" and Time.get_ticks_msec() - _press_ticks >= AIM_ARM_MS and _press_pos.distance_to(_last_drag_pos) <= HOLD_STILL_RADIUS:
 		_drag_mode = "aim"
 	if _msg_timer > 0.0:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
 			_msg_pill.visible = false
+		elif not _msg_pill.visible and not _quick_chat_is_open():
+			# The toast was hidden by opening quick chat and its
+			# time is not up yet — the panel has closed, so the
+			# toast comes back for the rest of its time.
+			_msg_pill.visible = true
 	# v9-match: sequenced toasts drain when the pill frees up.
-	if _msg_timer <= 0.0 and not _toast_queue.is_empty() and phase != "over" and not result_shown:
+	# Look pass (v10.1): never drain one while the quick-chat panel
+	# is open — it would pop over the panel (see _show_message).
+	if _msg_timer <= 0.0 and not _toast_queue.is_empty() and phase != "over" and not result_shown and not _quick_chat_is_open():
 		var nx: Dictionary = _toast_queue.pop_front()
 		_show_message(String(nx["text"]), float(nx["seconds"]))
 	# v9-match: slow-connection stall watch (online live matches only)
@@ -2055,6 +2193,9 @@ func _cancel_unstarted_match() -> void:
 	if _no_start_cancelled or result_shown:
 		return
 	_no_start_cancelled = true
+	# v10.1 match banner: the match is over before it started —
+	# the banner comes down with it.
+	_hide_match_banner()
 	result_shown = true # block any later _show_result (e.g. a late opponent_left)
 	phase = "over"
 	# F5: a result must never leave the tree paused — the cancel
@@ -2089,6 +2230,9 @@ func _cancel_unstarted_match() -> void:
 func _show_result() -> void:
 	if result_shown:
 		return
+	# v10.1 match banner: the result screen is up — the banner
+	# comes down (it must never sit over the result popup).
+	_hide_match_banner()
 	# v8 phantom-win fix: an online result with no real shot ever
 	# played is a match that never started (opponent never joined /
 	# never moved, forfeit before the first stroke, opponent left
@@ -2386,19 +2530,23 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	var win_cell := VBoxContainer.new()
 	win_cell.add_theme_constant_override("separation", 4)
 	av_row.add_child(win_cell)
+	# Look pass (v10.1): the tag used to read "Winner" directly under
+	# the big "★ WINNER ★" title — a stutter. Both cells now carry the
+	# player's NAME on top and their role underneath, so the avatars
+	# stay level and "Winner" appears once as the role caption.
 	var win_tag := Label.new()
 	win_tag.name = "WinnerTag"
-	win_tag.text = "Winner"
+	win_tag.text = Save.player_name
 	win_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	win_tag.add_theme_font_size_override("font_size", 20)
 	win_tag.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	win_cell.add_child(win_tag)
 	win_cell.add_child(_avatar_with_badge(Save.player_name.substr(0, 1).to_upper(), "CHAT", Color(0.15, 0.15, 0.15)))
 	var win_name := Label.new()
-	win_name.text = Save.player_name
+	win_name.text = "Winner"
 	win_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	win_name.add_theme_font_size_override("font_size", 18)
-	win_name.add_theme_color_override("font_color", UiKit.TEXT)
+	win_name.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	win_cell.add_child(win_name)
 	var opp_cell := VBoxContainer.new()
 	opp_cell.add_theme_constant_override("separation", 4)
@@ -2432,6 +2580,14 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	# win. When the loser forfeited (rules_state["lose_reason"] is set),
 	# say so plainly, naming the opponent — mirroring the lose screen's
 	# "Reason:" line. Clean wins (lose_reason == "") show nothing here.
+	# Look pass (v10.1): these status lines (forfeit reason, stake
+	# lines, "Practice win — no coins earned.") were left-aligned
+	# body_labels in an otherwise centred popup — the one line hugged
+	# the panel's left edge. Centred like everything else around them.
+	var status_line: Callable = func(text: String) -> void:
+		var l := UiKit.body_label(text, 18)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(l)
 	var lose_reason := String(rules_state.get("lose_reason", ""))
 	if lose_reason != "":
 		var reason_text := ""
@@ -2462,31 +2618,31 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 				reason_text = "You win — %s left the match." % opponent_name
 		else:
 			reason_text = "You win — %s (%s)." % [opponent_name, lose_reason.replace("_", " ")]
-		box.add_child(UiKit.body_label(reason_text, 18))
+		status_line.call(reason_text)
 	if _is_staked_mode():
 		if my_share > 0:
 			if player_count == 4:
-				box.add_child(UiKit.body_label("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share], 18))
+				status_line.call("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share])
 			else:
 				# v8.4: named per-player stake lines + the pot total —
 				# "Your stake ◉ 100 + Opponent stake ◉ 100" never said
 				# WHO put in what, and the pot total was not shown.
-				box.add_child(UiKit.body_label("You put in ◉ %d — %s" % [your_stake, Save.player_name], 18))
-				box.add_child(UiKit.body_label("%s put in ◉ %d" % [opponent_name, opp_stake], 18))
-				box.add_child(UiKit.body_label("Pot ◉ %d — winner takes all" % pot, 18))
+				status_line.call("You put in ◉ %d — %s" % [your_stake, Save.player_name])
+				status_line.call("%s put in ◉ %d" % [opponent_name, opp_stake])
+				status_line.call("Pot ◉ %d — winner takes all" % pot)
 			if mode == "tour":
 				# The opponent is a computer — say so right on the win screen.
-				box.add_child(UiKit.body_label("World Tour — you beat %s" % opponent_name, 18))
+				status_line.call("World Tour — you beat %s" % opponent_name)
 		else:
 			# Stake 0: a friendly match — no numbers at all, never ◉ 0.
 			if mode == "tour":
-				box.add_child(UiKit.body_label("World Tour — you beat %s (friendly match, no stake)" % opponent_name, 18))
+				status_line.call("World Tour — you beat %s (friendly match, no stake)" % opponent_name)
 			elif player_count == 4:
-				box.add_child(UiKit.body_label("Friendly doubles — no stakes.", 18))
+				status_line.call("Friendly doubles — no stakes.")
 			else:
-				box.add_child(UiKit.body_label("Friendly match — no stake.", 18))
+				status_line.call("Friendly match — no stake.")
 	else:
-		box.add_child(UiKit.body_label("Practice win — no coins earned.", 18))
+		status_line.call("Practice win — no coins earned.")
 	# Button 1 — COLLECT (staked, pot > 0): the TOTAL big in the middle.
 	if _is_staked_mode():
 		if my_share > 0:
@@ -2958,6 +3114,10 @@ func on_double_ad_failed() -> void:
 ## stays held in Save.pending_pot and is recovered at the next match
 ## start (the same recovery that covers a kill on the win screen).
 func _exit_result_home() -> void:
+	# v10.1 match banner: leaving for home — belt and braces
+	# (the result screen already hid it; main._clear hides it
+	# again before the home screen is built).
+	_hide_match_banner()
 	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
 		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
 	else:
@@ -2965,6 +3125,10 @@ func _exit_result_home() -> void:
 	exit_to_home.emit()
 
 func _exit_result_rematch() -> void:
+	# v10.1 match banner: the old match is going — hide its banner
+	# now, so the rematch's _ready is the one that shows it again
+	# (main._clear frees this node before the new match is built).
+	_hide_match_banner()
 	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
 		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
 	else:
@@ -3079,6 +3243,21 @@ func _build_hud() -> void:
 		_opp_coins_label.add_theme_font_size_override("font_size", 18)
 		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		opp_top.add_child(_opp_coins_label)
+		# Look pass (v10.1): the colour line used to be its own row
+		# under the scores — a 4th row in the fixed 126 px panel.
+		# In a staked match the pot pill takes the 3rd row, so the
+		# colour row spilled below the panel and the turn pill
+		# covered its first letter ("OU ARE ● WHITE"). It rides in
+		# the names row now, like 4p already does ("no room for a
+		# third row") — same text, same refresh, inside the panel.
+		# 14 px here (4p keeps 16): at 16 the row runs ~20 px over
+		# and the opponent's name clips ("Medium Bo").
+		_my_color_label = Label.new()
+		_my_color_label.name = "MyColour"
+		_my_color_label.add_theme_font_size_override("font_size", 14)
+		_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(_my_color_label)
 	else:
 		# Gold avatar circle (reference top bar) — initial refreshed in
 		# _update_hud alongside the name.
@@ -3108,11 +3287,21 @@ func _build_hud() -> void:
 		opp_lv.add_theme_font_size_override("font_size", 20)
 		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		opp_top.add_child(opp_lv)
+		# v10.1: the colour line rides in this row (the 4p panel is
+		# already full height — no room for a third row like 2p).
+		# Text and colour are refreshed in _update_hud, as before.
+		_my_color_label = Label.new()
+		_my_color_label.name = "MyColour"
+		_my_color_label.add_theme_font_size_override("font_size", 16)
+		_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(_my_color_label)
+		# Look pass (v10.1): NO spacer here. The old EXPAND_FILL
+		# spacer split the free width 50/50 with the expanding name,
+		# so "Saniya (OPP)" clipped to "Saniya (O" — the name gets
+		# all the free space now; the coins/score sit at the right
+		# edge anyway because the name expands to fill.
 		# Coins (local balance, reference top bar) — refreshed in _update_hud.
-		var opp_spacer := Control.new()
-		opp_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_top.add_child(opp_spacer)
 		_opp_coins_label = Label.new()
 		_opp_coins_label.text = "◉ %d" % Save.coins
 		_opp_coins_label.add_theme_font_size_override("font_size", 22)
@@ -3172,6 +3361,11 @@ func _build_hud() -> void:
 		my_score_half.add_child(_my_top_dots)
 		_score_row.add_child(my_score_half)
 		opp_box.add_child(_score_row)
+		# Look pass (v10.1): with the colour line in the names row,
+		# the panel holds two rows in solo (three staked) — centre
+		# them in the fixed 126 px panel instead of pinning them to
+		# the top with a dark gap underneath.
+		opp_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	# 4p doubles: two more rows so all three other players are listed
 	# (partner + two opponents, seat order). Names are set in _update_hud.
 	if player_count == 4:
@@ -3192,12 +3386,11 @@ func _build_hud() -> void:
 			lv.add_theme_font_size_override("font_size", 18)
 			lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 			row.add_child(lv)
+			# Look pass (v10.1): no EXPAND_FILL spacer — same clip
+			# class as the top row (a long partner/opponent name
+			# would lose half the free width to the spacer).
 			# v8.5: that player's team score at the row's end (names
 			# are set in _update_hud alongside the score).
-			var row_spacer := Control.new()
-			row_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			row.add_child(row_spacer)
 			var sc := Label.new()
 			sc.name = "OppScore%d" % k
 			sc.text = "Points: 0"
@@ -3236,8 +3429,15 @@ func _build_hud() -> void:
 	turn_style.content_margin_bottom = 4
 	_turn_pill.add_theme_stylebox_override("panel", turn_style)
 	_turn_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_turn_pill.offset_top = 196 if player_count == 4 else 136
-	_turn_pill.offset_bottom = 236 if player_count == 4 else 176
+	# Look pass (v10.1): the 4p band rides 48 px lower than the
+	# 2p band. The 4p panel holds 3 name rows + dots + the pot
+	# pill, so its content runs to ~y237 — past the old 196 turn
+	# line, and the turn pill covered the pot pill's lower half
+	# ("◉ 400 · Pot ◉ 400 — your team's half ◉ 200" cut in two).
+	# The board top is ~y310, so the band fits at 244–304 with
+	# room to spare; 2p is untouched (panel ends ~y126).
+	_turn_pill.offset_top = 244 if player_count == 4 else 136
+	_turn_pill.offset_bottom = 284 if player_count == 4 else 176
 	_turn_pill.offset_left = -200
 	_turn_pill.offset_right = 200
 	root.add_child(_turn_pill)
@@ -3255,10 +3455,10 @@ func _build_hud() -> void:
 	_timer_bar.max_value = 20
 	_timer_bar.show_percentage = false
 	_timer_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_timer_bar.offset_top = 236 if player_count == 4 else 176
+	_timer_bar.offset_top = 284 if player_count == 4 else 176
 	_timer_bar.offset_left = -140
 	_timer_bar.offset_right = 140
-	_timer_bar.offset_bottom = 250 if player_count == 4 else 190
+	_timer_bar.offset_bottom = 298 if player_count == 4 else 190
 	_timer_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6, 0))
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = UiKit.GOLD
@@ -3272,7 +3472,7 @@ func _build_hud() -> void:
 	_assist_chip.add_theme_color_override("font_color", Color(0.4, 0.9, 0.5))
 	_assist_chip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_assist_chip.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_assist_chip.offset_top = 256 if player_count == 4 else 196
+	_assist_chip.offset_top = 304 if player_count == 4 else 196
 	_assist_chip.offset_left = -200
 	_assist_chip.offset_right = 200
 	root.add_child(_assist_chip)
@@ -3337,7 +3537,7 @@ func _build_hud() -> void:
 	_msg_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_msg_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg_row.add_child(_msg_label)
-	# Power meter (horizontal, just above the bottom panel, while aiming).
+	# Power meter (horizontal, just above the control row, while aiming).
 	_power_bar = ProgressBar.new()
 	_power_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_power_bar.min_value = 0
@@ -3346,8 +3546,8 @@ func _build_hud() -> void:
 	_power_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_power_bar.offset_left = 120
 	_power_bar.offset_right = -120
-	_power_bar.offset_top = -196
-	_power_bar.offset_bottom = -182
+	_power_bar.offset_top = -154
+	_power_bar.offset_bottom = -140
 	_power_bar.visible = false
 	var pfill := StyleBoxFlat.new()
 	pfill.bg_color = Color(0.3, 0.9, 0.4)
@@ -3360,8 +3560,8 @@ func _build_hud() -> void:
 	# Gold's 4P screen), recreated with our own art. Drag the handle
 	# or tap the track to slide the striker; board-drag still works.
 	# It sits in the free band between the board frame and the power
-	# bar, so it never overlaps the board, the power bar, the bottom
-	# panel, or the pot display at the top.
+	# bar, so it never overlaps the board, the power bar, the
+	# control row, or the ad bar at the bottom.
 	_striker_slider = StrikerSlider.new()
 	_striker_slider.name = "StrikerSlider"
 	_striker_slider.set_anchors_preset(Control.PRESET_TOP_WIDE)
@@ -3372,92 +3572,36 @@ func _build_hud() -> void:
 	_striker_slider.value_changed.connect(_on_slider_value)
 	root.add_child(_striker_slider)
 	_refresh_slider_state()
-	# My panel (bottom). Premium: dark wood + gold border, same as the
-	# opponent panel (reference in-game screen).
-	_my_panel = PanelContainer.new()
-	_my_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_my_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.10, 0.06, 0.95), UiKit.GOLD, 16, 2))
-	_my_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_my_panel.offset_left = 16
-	_my_panel.offset_right = -16
-	_my_panel.offset_top = -176
-	_my_panel.offset_bottom = -16
-	root.add_child(_my_panel)
-	var my_box := VBoxContainer.new()
-	_my_panel.add_child(my_box)
-	# v8.5 bottom-bar fit (fault 3): the Dec 2 screenshot showed this
-	# row CUT OFF at the right edge — AIM ON + pause half off-screen
-	# at 720 px wide. Same overflow class as the v8.1 prompt bug
-	# (fixed by clamping to viewport −48 px): the row's fixed-size
-	# children (avatar, level, colour, AIM switch, pause) used to
-	# outgrow the panel because the name label never yielded. Now
-	# the name EXPANDS into the free width and CLIPS (ellipsis)
-	# instead of forcing the row wider, the fixed controls are
-	# slightly smaller, and the panel itself already spans only
-	# viewport −32 px (16 px margins). Long names truncate; the
-	# switch and pause always stay fully visible and tappable.
-	var my_top := HBoxContainer.new()
-	my_top.add_theme_constant_override("separation", 8)
-	# Gold avatar circle (reference bottom bar).
-	var my_avatar := PanelContainer.new()
-	my_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
-	my_avatar.custom_minimum_size = Vector2(52, 52)
-	_my_avatar_label = Label.new()
-	_my_avatar_label.text = Save.player_name.substr(0, 1).to_upper()
-	_my_avatar_label.add_theme_font_size_override("font_size", 26)
-	_my_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-	_my_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_my_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	my_avatar.add_child(_my_avatar_label)
-	my_top.add_child(my_avatar)
-	var my_name := Label.new()
-	my_name.name = "MyName"
-	my_name.text = Save.player_name + " (YOU)"
-	my_name.add_theme_font_size_override("font_size", 22)
-	my_name.add_theme_color_override("font_color", UiKit.TEXT)
-	my_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	my_name.clip_text = true
-	my_top.add_child(my_name)
-	_my_name_label = my_name
-	var my_lv := Label.new()
-	my_lv.name = "MyLevel"
-	my_lv.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
-	my_lv.add_theme_font_size_override("font_size", 18)
-	my_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	my_top.add_child(my_lv)
-	# v8.4: persistent colour indicator — "YOU ARE ● WHITE/BLACK"
-	# beside the name for the whole match (the turn pill only ever
-	# showed the colour of whoever's turn it was, unlabeled).
-	_my_color_label = Label.new()
-	_my_color_label.name = "MyColour"
-	_my_color_label.add_theme_font_size_override("font_size", 18)
-	_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	my_top.add_child(_my_color_label)
-	# Aim-line switch (user 2026-11-30): bottom panel, right side,
-	# next to pause. A toggle button — ON shows the guide line the
-	# player is entitled to, OFF hides it. It sits inside the panel,
-	# so it never overlaps the board/striker area, the power bar
-	# above the panel, or the pot display at the top.
-	_aim_toggle = Button.new()
-	_aim_toggle.name = "AimToggle"
-	_aim_toggle.toggle_mode = true
-	_aim_toggle.button_pressed = Save.aim_line_on
-	_aim_toggle.custom_minimum_size = Vector2(104, 44)
-	_aim_toggle.add_theme_font_size_override("font_size", 18)
-	_aim_toggle.toggled.connect(_on_aim_toggle)
-	my_top.add_child(_aim_toggle)
-	_refresh_aim_toggle()
-	var pause := UiKit.dark_button("II", 22)
-	pause.name = "PauseButton"
-	pause.custom_minimum_size = Vector2(48, 44)
-	pause.pressed.connect(_on_pause_pressed)
-	my_top.add_child(pause)
-	my_box.add_child(my_top)
-	_my_dots = Dots.new()
-	_my_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_my_dots.color = Color(0.94, 0.92, 0.86)
-	_my_dots.custom_minimum_size = Vector2(200, 24)
-	my_box.add_child(_my_dots)
+	# v10.1: NO bottom player panel any more — the top bar already
+	# shows BOTH players (names, levels, points, dots), so the
+	# bottom panel ("BMS (YOU) Lv 1 · Rookie YOU ARE • WHITE" +
+	# AIM ON + pause) was a pure duplicate of it (user 2026-12-03,
+	# his phone screenshot). What lived in the panel moved:
+	#   * the colour line -> the top bar (ColourRow in 2p, the top
+	#     row in 4p — see above);
+	#   * the dots -> the top bar only (_my_top_dots);
+	#   * the name / level / avatar -> the top bar only;
+	#   * the live points line + mode hint -> this control row;
+	#   * AIM ON + pause -> this control row, right side.
+	# The long "Drag the striker to slide…" hint line is dropped —
+	# the first-match tutorial teaches the same lesson, and the
+	# mode hint below carries the rule reminder for the first 5 s.
+	# The strip the panel occupied now holds a small ad bar.
+	# Control row (slim, above the ad bar): live points / mode
+	# hint on the left, AIM ON + pause on the right. The row is
+	# right-aligned when both info labels are hidden (solo after
+	# the first 5 s), so the buttons never drift left.
+	_control_row = HBoxContainer.new()
+	_control_row.name = "ControlRow"
+	_control_row.alignment = BoxContainer.ALIGNMENT_END
+	_control_row.add_theme_constant_override("separation", 8)
+	_control_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_control_row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_control_row.offset_left = 16
+	_control_row.offset_right = -16
+	_control_row.offset_top = -132
+	_control_row.offset_bottom = -84
+	root.add_child(_control_row)
 	# v11 match points (§4): live running score beside the board
 	# score — online matches only (solo/tour pay no points). Text is
 	# set in _update_hud from _my_coins_pocketed + queen state.
@@ -3465,7 +3609,8 @@ func _build_hud() -> void:
 	_points_label.name = "PointsLine"
 	_points_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_points_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	my_box.add_child(_points_label)
+	_points_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_control_row.add_child(_points_label)
 	# Gold-check round 3 (F2): mode hint shown under the own name for the
 	# first 5 s of the match, then swapped for the live points line (their
 	# cream tooltip -> own score, hard swap at 17.2 s).
@@ -3473,17 +3618,62 @@ func _build_hud() -> void:
 	_mode_hint_label.name = "ModeHint"
 	_mode_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mode_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mode_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mode_hint_label.visible = false
-	my_box.add_child(_mode_hint_label)
-	var hint := UiKit.muted_label("Drag the striker to slide • Hold it, then pull any way to aim • Release to shoot", 16)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	my_box.add_child(hint)
+	_control_row.add_child(_mode_hint_label)
+	# Aim-line switch (user 2026-11-30): control row, right side,
+	# next to pause. A toggle button — ON shows the guide line the
+	# player is entitled to, OFF hides it. It sits below the board,
+	# so it never overlaps the board/striker area, the power bar
+	# above it, or the pot display at the top.
+	_aim_toggle = Button.new()
+	_aim_toggle.name = "AimToggle"
+	_aim_toggle.toggle_mode = true
+	_aim_toggle.button_pressed = Save.aim_line_on
+	_aim_toggle.custom_minimum_size = Vector2(104, 44)
+	_aim_toggle.add_theme_font_size_override("font_size", 18)
+	_aim_toggle.toggled.connect(_on_aim_toggle)
+	_control_row.add_child(_aim_toggle)
+	_refresh_aim_toggle()
+	var pause := UiKit.dark_button("II", 22)
+	pause.name = "PauseButton"
+	pause.custom_minimum_size = Vector2(48, 44)
+	pause.pressed.connect(_on_pause_pressed)
+	_control_row.add_child(pause)
+	# Small ad bar at the very bottom, where the bottom player
+	# panel used to be — v10.1 wires the REAL Google test banner
+	# here (Ads.show_match_banner, called from _ready): the native
+	# 320x50 view anchors BOTTOM over this slot, below the slider.
+	# Until it loads (or on no fill) the labelled "AD" / "Sponsored"
+	# placeholder below stays visible, so the layout never has a
+	# hole — a labelled placeholder, never a fake ad.
+	_ad_bar = PanelContainer.new()
+	_ad_bar.name = "AdBar"
+	_ad_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ad_bar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.80, 0.86, 0.84, 0.4), 10, 1))
+	_ad_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_ad_bar.offset_left = 16
+	_ad_bar.offset_right = -16
+	_ad_bar.offset_top = -74
+	_ad_bar.offset_bottom = -16
+	root.add_child(_ad_bar)
+	var ad_v := VBoxContainer.new()
+	ad_v.add_theme_constant_override("separation", 0)
+	ad_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ad_bar.add_child(ad_v)
+	_ad_placeholder = ad_v
+	var ad_tag := UiKit.muted_label("AD", 14)
+	ad_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ad_v.add_child(ad_tag)
+	var ad_sub := UiKit.muted_label("Sponsored", 15)
+	ad_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ad_v.add_child(ad_sub)
 	# v9-match: GLOWING CORNER BUTTONS — floating round gold buttons
 	# at the board's bottom corners: chat (bottom-left) and menu
 	# (bottom-right). They sit on the board frame's bottom edge
-	# (y 900-948): above the bottom panel (top 1104), clear of the
-	# striker slider strip (970-1080) and the power bar (top 1084),
-	# and clear of the striker baseline (y 872, x 78-642) so they
+	# (y 900-948): above the control row (top 1148), clear of the
+	# striker slider strip (968-1118) and the power bar (top 1126),
+	# and clear of the striker baseline (y 799, x 166-554) so they
 	# never cover the striker at either end. Each covers only its
 	# own 48 px circle — board drags starting anywhere else pass
 	# through to _unhandled_input untouched.
@@ -3630,6 +3820,16 @@ func _on_pause_pressed() -> void:
 	pop["close"].pressed.connect(close_pause)
 
 func _show_message(text: String, seconds: float) -> void:
+	# Look pass (v10.1): the board toast sits exactly where the
+	# quick-chat panel opens (top-centre of the board, y 340-400 vs
+	# the panel's y 380-900) — a toast showing while the panel is
+	# open reads as one black bar glued across the panel's top.
+	# Never show a toast over the open panel: queued toasts wait in
+	# the drain below, direct ones are skipped (they are 2.5 s
+	# transient hints, and the panel closes long before the next
+	# one matters).
+	if _quick_chat_is_open():
+		return
 	_msg_label.text = text
 	_msg_pill.visible = true
 	_msg_timer = seconds
@@ -3697,11 +3897,21 @@ func _tick_slow_connection() -> void:
 				_msg_pill.visible = false
 
 ## v9-match: chat corner button — toggle the quick-chat panel.
+## Look pass (v10.1): opening the panel hides the board toast at
+## once (it overlaps the panel's top edge) — the toast timer keeps
+## running, so the toast simply expires while hidden, and queued
+## toasts wait until the panel closes (see _show_message).
 func _on_chat_pressed() -> void:
 	if phase == "over":
 		return
 	_ensure_quick_chat()
 	_quick_chat.toggle()
+	if _quick_chat.is_open and _msg_pill != null:
+		_msg_pill.visible = false
+
+## True while the quick-chat panel is open on the board.
+func _quick_chat_is_open() -> bool:
+	return _quick_chat != null and _quick_chat.is_open
 
 func _ensure_quick_chat() -> void:
 	if _quick_chat != null:
@@ -3948,7 +4158,9 @@ func _tick_tutorial(delta: float) -> void:
 		return
 	_tutorial_time += delta
 	if _tutorial_step == 1:
-		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, 966.0)
+		# Finger rides the slider track (v10.1: track centre moved
+		# to StrikerSlider.TRACK_Y — the finger sits just above it).
+		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, StrikerSlider.TRACK_Y - 54.0)
 		_tutorial_finger.visible = true
 	elif _tutorial_step == 2 and _striker != null:
 		var sp: Vector2 = _striker["pos"]
@@ -4007,10 +4219,8 @@ func _ensure_opp_rows() -> void:
 		opp_lv.add_theme_font_size_override("font_size", 20)
 		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		opp_top.add_child(opp_lv)
-		var opp_spacer := Control.new()
-		opp_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_top.add_child(opp_spacer)
+		# Look pass (v10.1): no EXPAND_FILL spacer — see _build_hud's
+		# 4p row (it starved "Saniya (OPP)" to "Saniya (O").
 		_opp_coins_label = Label.new()
 		_opp_coins_label.text = "◉ %d" % Save.coins
 		_opp_coins_label.add_theme_font_size_override("font_size", 22)
@@ -4046,11 +4256,9 @@ func _ensure_opp_rows() -> void:
 		lv.add_theme_font_size_override("font_size", 18)
 		lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		row.add_child(lv)
+		# Look pass (v10.1): no EXPAND_FILL spacer — see _build_hud's
+		# 4p rows (same clip class as the top row).
 		# v8.5: same team-score label as _build_hud's 4p rows.
-		var row_spacer := Control.new()
-		row_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(row_spacer)
 		var sc := Label.new()
 		sc.name = "OppScore%d" % k
 		sc.text = "Points: 0"
@@ -4060,11 +4268,14 @@ func _ensure_opp_rows() -> void:
 		opp_box.add_child(row)
 		opp_box.move_child(row, k)
 	_opp_panel.offset_bottom = 186
-	_turn_pill.offset_top = 196
-	_turn_pill.offset_bottom = 236
-	_timer_bar.offset_top = 236
-	_timer_bar.offset_bottom = 250
-	_assist_chip.offset_top = 256
+	# Look pass (v10.1): the 4p band rides 48 px lower — the panel
+	# content runs to ~y237 (3 rows + dots + pot pill), so the old
+	# 196 turn line covered the pot pill. Same numbers as _build_hud.
+	_turn_pill.offset_top = 244
+	_turn_pill.offset_bottom = 284
+	_timer_bar.offset_top = 284
+	_timer_bar.offset_bottom = 298
+	_assist_chip.offset_top = 304
 
 ## v9-match: the gold POT PILL — a centred gold pill under the
 ## opponent panel with the coin-pile glyph + pot number ("◉ 200",
@@ -4252,7 +4463,7 @@ func _update_hud() -> void:
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins
-	# v8.4: persistent colour indicator in MY panel — "YOU ARE ●
+	# v8.4: persistent colour indicator in the top bar — "YOU ARE ●
 	# WHITE" / "YOU ARE ● BLACK", refreshed with the dots.
 	if _my_color_label != null:
 		_my_color_label.text = "YOU ARE ● %s" % my_color.to_upper()
@@ -4261,17 +4472,14 @@ func _update_hud() -> void:
 	# Dots show pocketed coins of each TEAM's colour.
 	_opp_dots.filled = int(rules_state["pocketed"][1 - my_team])
 	_opp_dots.color = Color(0.15, 0.15, 0.17) if opp_color == "black" else Color(0.94, 0.92, 0.86)
-	_my_dots.filled = int(rules_state["pocketed"][my_team])
-	_my_dots.color = Color(0.15, 0.15, 0.17) if my_color == "black" else Color(0.94, 0.92, 0.86)
 	_opp_dots.queue_redraw()
-	_my_dots.queue_redraw()
-	# v8.5: the owner's dots in the top-right block mirror the bottom
-	# panel's dots (same team count, same colour).
+	# v8.5: the owner's dots in the top-right block (v10.1: the only
+	# dots left — the bottom panel's duplicate copy is gone).
 	if _my_top_dots != null:
 		_my_top_dots.filled = int(rules_state["pocketed"][my_team])
 		_my_top_dots.color = Color(0.15, 0.15, 0.17) if my_color == "black" else Color(0.94, 0.92, 0.86)
 		_my_top_dots.queue_redraw()
-	# v11 match points (§4): live running score in MY panel — online
+	# v11 match points (§4): live running score in the control row — online
 	# only. The dots above already show the TEAM count; the points
 	# line is MY OWN coins (10 each) + covered-queen bonus (25).
 	if _points_label != null:
@@ -4311,8 +4519,6 @@ func _update_hud() -> void:
 	if player_count == 2:
 		if _opp_name_label != null:
 			_opp_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat != local_seat else Color(0.55, 0.55, 0.55))
-		if _my_name_label != null:
-			_my_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))
-		# v8.5: the top-right owner name dims with the bottom name.
+		# v8.5: the top-right owner name dims with the opponent name.
 		if _my_top_name_label != null:
 			_my_top_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))

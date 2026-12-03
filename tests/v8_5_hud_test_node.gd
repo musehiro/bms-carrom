@@ -3,8 +3,11 @@ extends Node
 ## v8.5 HUD test — faults 3 + 4 (Dec 2 user screenshot, 720x1280):
 ##   F3: the bottom bar was CUT OFF at the right edge — the gold AIM
 ##       ON toggle and the blue pause button were half off-screen.
-##       The whole bottom bar (name + level + YOU ARE colour + AIM
-##       ON + pause) must fit INSIDE the 720 px viewport.
+##       v10.1: the bottom player panel is GONE (it duplicated the
+##       top bar) — AIM ON + pause moved up into the slim control
+##       row above the small ad bar. F3 now pins THAT row: the
+##       whole row (AIM ON + pause) must fit INSIDE the 720 px
+##       viewport, and a long name must clip in the TOP bar.
 ##   F4: player panels + scores — on each phone the owner's panel is
 ##       on the RIGHT and the other player on the other side; under
 ##       EACH player their points/score number is visible to BOTH
@@ -107,19 +110,27 @@ func _run() -> void:
 	m.setup("tour", 3, 0, "Arjun Mehta (BOT)", 12, null, -1, 50, 50, false)
 	add_child(m)
 	await _frames(5)
-	# ---- F3: the whole bottom bar fits the 720 px viewport.
+	# ---- F3: v10.1 — NO bottom panel any more. AIM ON + pause live
+	# in the slim control row above the small ad bar, and the whole
+	# row (like the old bar) must fit INSIDE the 720 px viewport.
 	var vp := Rect2(Vector2.ZERO, _vp())
-	var panel := m._my_panel
-	var panel_r: Rect2 = await _stable_rect(panel)
-	print("[V85] my-panel rect=", panel_r, " viewport=", vp, " offsets t/b=", panel.offset_top, "/", panel.offset_bottom)
-	_check("f3: bottom panel itself is inside the 720px viewport", _inside(panel_r, vp, 0.0), str(panel_r))
-	var my_top: HBoxContainer = panel.get_child(0).get_child(0)
-	var row_controls: Array = []
-	for c in my_top.get_children():
-		row_controls.append(c)
+	_check("f3: bottom player panel is gone (v10.1)", m.get("_my_panel") == null)
+	var row: HBoxContainer = m.get("_control_row")
+	_check("f3: control row exists above the ad bar", row != null)
+	if row == null:
+		m.queue_free()
+		_finish()
+		return
+	var row_r: Rect2 = await _stable_rect(row)
+	print("[V85] control-row rect=", row_r, " viewport=", vp, " offsets t/b=", row.offset_top, "/", row.offset_bottom)
+	_check("f3: control row itself is inside the 720px viewport", _inside(row_r, vp, 0.0), str(row_r))
+	_check("f3: control row sits above the ad bar", row_r.end.y <= m._ad_bar.get_global_rect().position.y, "row=%s ad=%s" % [str(row_r), str(m._ad_bar.get_global_rect())])
 	# Every control in the row must be fully inside the viewport
 	# (with margin to spare) — the screenshot fault was AIM ON +
 	# pause hanging off the right edge.
+	var row_controls: Array = []
+	for c in row.get_children():
+		row_controls.append(c)
 	var all_inside := true
 	var worst := ""
 	for c in row_controls:
@@ -127,17 +138,17 @@ func _run() -> void:
 		if not _inside(r, vp, 4.0):
 			all_inside = false
 			worst = "%s rect=%s" % [String((c as Control).name), str(r)]
-	_check("f3: every bottom-bar control is inside the viewport (4px margin)", all_inside, worst)
+	_check("f3: every control-row control is inside the viewport (4px margin)", all_inside, worst)
 	var tog: Button = m.get("_aim_toggle")
 	var tog_r: Rect2 = await _stable_rect(tog)
-	var pause_btn: Button = my_top.get_node("PauseButton")
+	var pause_btn: Button = row.get_node("PauseButton")
 	var pause_r := pause_btn.get_global_rect()
 	_check("f3: AIM ON toggle is fully visible + tappable", tog.visible and tog_r.size.x >= 44 and tog_r.size.y >= 44 and _inside(tog_r, vp, 4.0), str(tog_r))
 	_check("f3: pause button is fully visible + tappable", pause_btn.visible and pause_r.size.x >= 44 and pause_r.size.y >= 44 and _inside(pause_r, vp, 4.0), str(pause_r))
-	_check("f3: AIM ON sits left of pause, both inside the panel", tog_r.end.x <= pause_r.position.x + 0.5 and _inside(tog_r, panel_r, 0.0) and _inside(pause_r, panel_r, 0.0), "tog=%s pause=%s panel=%s" % [str(tog_r), str(pause_r), str(panel_r)])
-	_check("f3: aim toggle is second-to-last, pause last (t2 contract)", tog.get_index() == my_top.get_child_count() - 2 and pause_btn.get_index() == my_top.get_child_count() - 1, "idx=%d count=%d" % [tog.get_index(), my_top.get_child_count()])
-	var my_name: Label = my_top.get_node("MyName")
-	_check("f3: name label clips inside the panel (never forces the row wider)", my_name.get_global_rect().end.x <= panel_r.end.x - 8.0, str(my_name.get_global_rect()))
+	_check("f3: AIM ON sits left of pause, both inside the row", tog_r.end.x <= pause_r.position.x + 0.5 and _inside(tog_r, row_r, 0.0) and _inside(pause_r, row_r, 0.0), "tog=%s pause=%s row=%s" % [str(tog_r), str(pause_r), str(row_r)])
+	_check("f3: aim toggle is second-to-last, pause last (t2 contract)", tog.get_index() == row.get_child_count() - 2 and pause_btn.get_index() == row.get_child_count() - 1, "idx=%d count=%d" % [tog.get_index(), row.get_child_count()])
+	var my_name: Label = m._my_top_name_label
+	_check("f3: owner name lives in the top bar now (clips there)", my_name != null and my_name.get_global_rect().end.x <= m._opp_panel.get_global_rect().end.x - 8.0, "" if my_name == null else str(my_name.get_global_rect()))
 	# ---- F4: panels — owner right, opponent left; score under each name.
 	var opp_name: Label = m._opp_panel.get_node("OppBox/OppTop/OppName")
 	var my_top_name: Label = m._my_top_name_label
@@ -196,21 +207,24 @@ func _run() -> void:
 	m2.setup("tour", 3, 0, "Arjun Mehta (BOT)", 12, null, -1, 50, 50, false)
 	add_child(m2)
 	await _frames(5)
-	var panel2_r: Rect2 = await _stable_rect(m2._my_panel)
-	_check("f3: long-name bottom panel inside the viewport", _inside(panel2_r, vp, 0.0), str(panel2_r))
-	var my_top2: HBoxContainer = m2._my_panel.get_child(0).get_child(0)
+	# ---- F3 stress: a LONG name must still fit — it clips in the
+	# TOP bar now (the bottom panel is gone), and the control row
+	# (AIM ON + pause) never leaves the viewport.
+	var row2: HBoxContainer = m2.get("_control_row")
+	var row2_r: Rect2 = await _stable_rect(row2)
+	_check("f3: long-name control row inside the viewport", _inside(row2_r, vp, 0.0), str(row2_r))
 	var long_ok := true
 	var long_worst := ""
-	for c in my_top2.get_children():
+	for c in row2.get_children():
 		var r := (c as Control).get_global_rect()
 		if not _inside(r, vp, 4.0):
 			long_ok = false
 			long_worst = "%s rect=%s" % [String((c as Control).name), str(r)]
-	_check("f3: long name clips — every control still inside the viewport", long_ok, long_worst)
+	_check("f3: long name — every control-row control still inside the viewport", long_ok, long_worst)
 	var tog2: Button = m2.get("_aim_toggle")
-	var pause2: Button = my_top2.get_node("PauseButton")
+	var pause2: Button = row2.get_node("PauseButton")
 	_check("f3: long name — AIM ON + pause still fully visible", _inside(tog2.get_global_rect(), vp, 4.0) and _inside(pause2.get_global_rect(), vp, 4.0), "tog=%s pause=%s" % [str(tog2.get_global_rect()), str(pause2.get_global_rect())])
-	_check("f3: long name — name text kept, rect clipped inside panel", String(m2._my_name_label.text).begins_with("Buddhika Manoj Sirimanna") and m2._my_name_label.get_global_rect().end.x <= panel2_r.end.x - 8.0, str(m2._my_name_label.get_global_rect()))
+	_check("f3: long name — top-bar name text kept, rect clipped inside the top panel", String(m2._my_top_name_label.text) == "Buddhika Manoj Sirimanna" and m2._my_top_name_label.get_global_rect().end.x <= m2._opp_panel.get_global_rect().end.x - 8.0, str(m2._my_top_name_label.get_global_rect()))
 	m2.queue_free()
 	await _frames(3)
 	# ---- F4 mirror: the OTHER phone — its owner (Arjun) is on the

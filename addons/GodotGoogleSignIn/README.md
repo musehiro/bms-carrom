@@ -56,6 +56,13 @@ repo (see `export_plugin.gd`). Rebuild after any Java change.
   — the v2 plugin (`GodotPlugin`): `signIn(serverClientId)` +
   signals `signInSucceeded(idToken, email, displayName)`,
   `signInFailed(message)`, `signInCancelled()`.
+  **Method registration (v10.1, do not drop):** Godot 4.3 only exposes
+  a plugin method to GDScript when it carries `@UsedByGodot` or is
+  listed in `getPluginMethods()` — the default list is empty. The
+  Dec 3 phone bug was exactly this: no annotation, no list, so
+  `has_method("signIn")` was false on the device and every Google tap
+  silently fell back to the external browser. Both are set in the
+  Java; keep at least one.
 - `android/src/main/AndroidManifest.xml` — the v2 meta-data
   (`org.godotengine.plugin.v2.GodotGoogleSignIn`), same shape as the
   shipped GodotPlayGameServices `.aar`.

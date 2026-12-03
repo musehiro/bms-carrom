@@ -36,11 +36,41 @@ extends Control
 ## it opens the pass screen with live progress, never a fake.
 ##
 ## Deliberately OMITTED from the reference (no fakes): gems (our game
-## has coins only) and chest slots (we have no chests — the ad ladder
-## + daily bonus are the real reward progress shown here).
-## Every mode stays reachable: the five buttons + the second row
-## cover BOT, 2P random, SAME 2P, 4P doubles, NEARBY, WORLD TOUR and
-## SEARCH FRIEND (see MODE_BUTTONS).
+## has coins only — the v9 suite pins "no gems anywhere", and a gem
+## pill would invent an economy number) and level-gated modes
+## (Arena/World Tour stay open to everyone as a MODE; v10-tourpass
+## gates only the LATER World Tour STAGES, by tour wins + level, and
+## says the requirement honestly on the locked card). The BMS Pass
+## banner (v10-tourpass) is real: it opens the pass screen with live
+## progress, never a fake.
+##
+## v101-home (2026-12-03, user: the home buttons' LOOK — including
+## the green buttons — and their colours are wrong; "can the colours
+## be changed?"): YES — restyled to the reference video's home
+## (screen-video-study §1 01:10 + key frame k_70), with OUR art,
+## OUR names and OUR BMS buddhika branding, and NO function changed:
+## deep-red + gold theme; the three hero modes stacked single-column
+## (DISC POOL blue / Carrom green / Freestyle gold, video order),
+## each a tall chunky 3-D button with a gold frame + gold corner
+## brackets, main label + smaller yellow sub-label, gloss + 3-D lip,
+## and a small tilted board illustration on its right end; the tile
+## row is the video's brown/gold tiles (Free Rewards / Free Coins /
+## Leaderboards / Lucky Shot, real values + real countdowns — the
+## Leaderboards value stays the pinned "Match Points: N"); the top
+## bar gains the video's mail button (opens the real invite box,
+## badged with the real pending-invite count); the right edge gains
+## the video's SPIN wheel (opens the real Lucky Shot spin) + victory
+## chest (opens the real chests screen, badged with the real ready
+## count); the bottom nav is a fixed deep-red bar with the gold Home
+## tab + red count badges (the video's fixed nav — the nav + banner
+## slot now sit OUTSIDE the scrolling content, so the nav is always
+## visible while the modes scroll). The mode colours themselves are
+## UNCHANGED (the v9 home-redesign suite pins them: deep green
+## Carrom, rich gold Freestyle, deep blue Friends, teal 2v2,
+## orange-red World Tour, deep wood local modes) — what changed is
+## the buttons' size, shape, frame, gloss and art, i.e. the LOOK
+## the user asked about. The user's own background art stays fully
+## visible (no blur overlay anywhere — the v9 no-blur rule).
 
 ## P2-1: the game's version — ONE constant, the APK's real version
 ## (project.godot version/name "1.0", versionCode 2). Both footers
@@ -93,6 +123,10 @@ signal watch_ad_coins
 signal watch_ad_daily
 # v10-lucky: tapping the Lucky Shot tile opens the free daily spin.
 signal lucky_shot_chosen
+# v101-home: tapping the chest icon on the right edge opens the
+# victory-chests screen (Main shows the Chests popup; same screen
+# as after a win, with just_awarded=false).
+signal chests_chosen
 # v11 re-sign-in entry: the home screen's sign-out button. Main signs
 # the player out (Accounts.sign_out clears the saved session) and
 # shows the auth screen again, so a player whose saved sign-in could
@@ -148,6 +182,9 @@ var _verify_btn: Button
 var _ladder_box: VBoxContainer
 var _nav_friends_label: Label
 var _nav_friends_badge: Label = null # v9-home: red count badge, pending invites
+var _mail_badge: Label = null # v101-home: red count badge on the mail button, pending invites
+var _chest_badge: Label = null # v101-home: red count badge on the chest icon, ready chests
+var _chest_icon: Control = null # v101-home: the code-drawn chest on the right edge
 var _daily_badge: Label = null # v9-home: red "!" while the daily bonus is claimable
 var _lucky_badge: Label = null # v10-lucky: red "!" while a free shot is ready
 var _lucky_claimable := false # last refresh()'s LuckyShot.is_ready(), for the tick
@@ -225,7 +262,12 @@ func _ready() -> void:
 	_scroll.offset_left = 20
 	_scroll.offset_right = -20
 	_scroll.offset_top = 14
-	_scroll.offset_bottom = -14
+	# v101-home: the bottom nav + banner slot are a FIXED footer
+	# (the reference home's fixed bottom nav — built at the end of
+	# _ready, below the scroll), so the scroll ends 202 px above the
+	# viewport bottom (14 margin + 96 banner + 8 gap + 84 nav) and
+	# the nav stays visible while the modes scroll.
+	_scroll.offset_bottom = -202
 	add_child(_scroll)
 	var root := VBoxContainer.new()
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -333,6 +375,16 @@ func _ready() -> void:
 	coins_plus.custom_minimum_size = Vector2(52, 52)
 	coins_plus.pressed.connect(func() -> void: open_shop.emit())
 	top.add_child(coins_plus)
+	# v101-home: the reference top bar's mail button — opens the
+	# invite box (the real inbox: incoming invites + friend
+	# requests live there), badged with the real pending-invite
+	# count, hidden at zero like the Friends tab badge.
+	var mail_button := UiKit.dark_button("", 24)
+	mail_button.custom_minimum_size = Vector2(52, 52)
+	_attach_icon(mail_button, "mail", 0, 30.0)
+	mail_button.pressed.connect(_on_mail_pressed)
+	top.add_child(mail_button)
+	_mail_badge = _count_badge(mail_button, 26.0)
 	# Settings gear — sound, how to play and achievements live in the
 	# popup now; the top bar keeps only the gear.
 	_settings_button = UiKit.dark_button("", 24)
@@ -482,17 +534,21 @@ func _ready() -> void:
 	var tiles := HBoxContainer.new()
 	tiles.add_theme_constant_override("separation", 12)
 	root.add_child(tiles)
-	var tile_rewards := _info_tile(tiles, "rewards", "Free Rewards", UiKit.TILE_GOLD)
+	# v101-home: the reference tile row is brown/gold wood tiles
+	# with a small icon, white title and yellow live value — the
+	# old purple/blue/teal tiles are gone, the values and signals
+	# are exactly the same.
+	var tile_rewards := _info_tile(tiles, "rewards", "Free Rewards", UiKit.TILE_WOOD, "gift")
 	tile_rewards.pressed.connect(func() -> void: watch_ad_daily.emit())
 	_tile_rewards_badge = _count_badge(tile_rewards, 28.0)
-	var tile_coins := _info_tile(tiles, "coins", "Free Coins", UiKit.TILE_PURPLE)
+	var tile_coins := _info_tile(tiles, "coins", "Free Coins", UiKit.TILE_WOOD, "coin")
 	tile_coins.pressed.connect(func() -> void: watch_ad_coins.emit())
-	var tile_leader := _info_tile(tiles, "leader", "Leaderboards", UiKit.TILE_BLUE)
+	var tile_leader := _info_tile(tiles, "leader", "Leaderboards", UiKit.TILE_WOOD, "trophy")
 	tile_leader.pressed.connect(func() -> void: nav_leaderboard.emit())
 	# v10-lucky: fourth tile — the free daily spin. "Free Shot Ready"
 	# while claimable (with a red "!" badge), else a real countdown
 	# to the next shot. Tapping opens the Lucky Shot wheel.
-	var tile_lucky := _info_tile(tiles, "lucky", "Lucky Shot", UiKit.TILE_TEAL)
+	var tile_lucky := _info_tile(tiles, "lucky", "Lucky Shot", UiKit.TILE_WOOD, "target")
 	tile_lucky.pressed.connect(func() -> void: lucky_shot_chosen.emit())
 	_lucky_badge = _count_badge(tile_lucky, 28.0)
 	_lucky_badge.text = "!"
@@ -504,25 +560,63 @@ func _ready() -> void:
 	# screen. The text never says "chest" here (the home tests forbid
 	# "CHEST" on this screen) — the pass screen itself names the
 	# chest rewards.
-	var tile_pass := _info_tile(root, "pass", "BMS PASS — FREE rewards", UiKit.TILE_PURPLE)
-	tile_pass.custom_minimum_size = Vector2(0, 64)
+	var tile_pass := _info_tile(root, "pass", "BMS PASS — FREE rewards", UiKit.TILE_PURPLE, "star")
+	tile_pass.custom_minimum_size = Vector2(0, 84)
 	tile_pass.pressed.connect(func() -> void: pass_requested.emit())
-	# ---- Five big mode buttons — the modes, right on the home ----
+	# ---- Mode buttons — the modes, right on the home (v101-home) ----
 	# No Play step: each button goes straight into its flow (Main
-	# wires the signals). Two columns + a centred Arena, like the
-	# reference; the second row holds the two modes that don't fit
-	# the five (same-level 1 vs 1, nearby).
-	var mode_row1 := HBoxContainer.new()
-	mode_row1.add_theme_constant_override("separation", 12)
-	root.add_child(mode_row1)
+	# wires the signals). The reference home stacks its three modes
+	# single-column, biggest first — so do ours: DISC POOL (blue,
+	# the main mode) / Carrom (green) / Freestyle (gold), tall
+	# chunky buttons with a tilted mini board on the right end, in
+	# that order. The second row holds the modes that don't fit the
+	# three (Friends, 2v2, World Tour, same-level 1 vs 1, nearby).
+	var heroes := HBoxContainer.new()
+	heroes.add_theme_constant_override("separation", 12)
+	root.add_child(heroes)
+	var hero_col := VBoxContainer.new()
+	hero_col.add_theme_constant_override("separation", 10)
+	hero_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heroes.add_child(hero_col)
 	# v9-home: main name + smaller gold sub-label (ThreeDButton
 	# .sub_text, reference button style) — the descriptor is no
 	# longer a second line of the main label.
-	mode_row1.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "people", "globe"))
 	# v10 Disc Pool: the blue main-mode tile — pot all your pucks,
-	# no queen. No edge icons: "DISC POOL" needs the full tile width.
-	mode_row1.add_child(_mode_tile("discpool", "DISC POOL", "Pot all your pucks", UiKit.TILE_BLUE, "", ""))
-	mode_row1.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_GOLD, "robot", ""))
+	# no queen. No edge icons: the mini board owns the right end.
+	hero_col.add_child(_mode_tile("discpool", "DISC POOL", "Pot all your pucks", UiKit.TILE_BLUE, "", "", 28, false, Color.WHITE, 108, "discpool"))
+	hero_col.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "", "", 28, false, Color.WHITE, 108, "carrom"))
+	hero_col.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_GOLD, "", "", 28, false, Color.WHITE, 108, "freestyle"))
+	# v101-home: the reference home's right edge — SPIN wheel +
+	# victory chest, stacked beside the heroes. SPIN opens the real
+	# Lucky Shot spin; the chest opens the real chests screen and
+	# carries the real ready-chest count (hidden at zero).
+	var rail := VBoxContainer.new()
+	rail.add_theme_constant_override("separation", 10)
+	rail.alignment = BoxContainer.ALIGNMENT_CENTER
+	heroes.add_child(rail)
+	var spin_btn := UiKit.red_button("", 20)
+	spin_btn.custom_minimum_size = Vector2(84, 84)
+	_attach_icon(spin_btn, "wheel", 0, 56.0)
+	spin_btn.pressed.connect(func() -> void: lucky_shot_chosen.emit())
+	rail.add_child(spin_btn)
+	var spin_label := Label.new()
+	spin_label.text = "SPIN"
+	spin_label.add_theme_font_override("font", ThreeDButton.DISPLAY_FONT)
+	spin_label.add_theme_font_size_override("font_size", 17)
+	spin_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	spin_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	spin_label.add_theme_constant_override("shadow_offset_x", 1)
+	spin_label.add_theme_constant_override("shadow_offset_y", 1)
+	spin_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rail.add_child(spin_label)
+	var chest_btn := UiKit.tile_button("", 20, UiKit.TILE_WOOD)
+	chest_btn.pill = true
+	chest_btn.custom_minimum_size = Vector2(84, 84)
+	_chest_icon = Chests.ChestIcon.new()
+	_attach_center_control(chest_btn, _chest_icon, 60.0)
+	chest_btn.pressed.connect(func() -> void: chests_chosen.emit())
+	rail.add_child(chest_btn)
+	_chest_badge = _count_badge(chest_btn, 26.0)
 	var mode_row2 := HBoxContainer.new()
 	mode_row2.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row2)
@@ -588,17 +682,60 @@ func _ready() -> void:
 	_sign_in_button.custom_minimum_size = Vector2(190, 36)
 	_sign_in_button.pressed.connect(func() -> void: sign_in_requested.emit())
 	ver_row.add_child(_sign_in_button)
+	# ---- Fixed footer: banner slot + bottom nav (v101-home) ----
+	# The reference home's nav is a FIXED bottom bar, not scrolled
+	# content — so the banner slot + nav live outside the scroll,
+	# anchored to the bottom of the screen (the scroll's -202 bottom
+	# offset above reserves exactly this space: 14 margin + 96
+	# banner + 8 gap + 84 nav). The nav sits on a deep-red bar with
+	# the Home tab in solid gold, like the reference.
+	var footer := VBoxContainer.new()
+	footer.add_theme_constant_override("separation", 8)
+	footer.anchor_left = 0.0
+	footer.anchor_right = 1.0
+	footer.anchor_top = 1.0
+	footer.anchor_bottom = 1.0
+	footer.offset_left = 20
+	footer.offset_right = -20
+	footer.offset_top = -202
+	footer.offset_bottom = -14
+	add_child(footer)
+	# ---- Banner-ad slot (bottom; the native banner covers it on Android) ----
+	var banner_slot := PanelContainer.new()
+	banner_slot.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.80, 0.86, 0.84, 0.4), 10, 1))
+	banner_slot.custom_minimum_size = Vector2(0, 96)
+	banner_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.add_child(banner_slot)
+	var banner_v := VBoxContainer.new()
+	banner_v.add_theme_constant_override("separation", 0)
+	banner_slot.add_child(banner_v)
+	var ad_tag := UiKit.muted_label("AD", 14)
+	banner_v.add_child(ad_tag)
+	var ad_sub := UiKit.muted_label("Sponsored", 15)
+	banner_v.add_child(ad_sub)
 	# ---- Bottom nav (reference home screen) ----
 	# Friends opens the invite box; Leaderboard opens the Play Games
 	# leaderboard (Main toasts when Play Games is unavailable — never
 	# a dead button); Home refreshes this screen; Equipment opens the
 	# shop at the boards tab; Store opens the shop at the strikers
 	# tab. One shop screen serves both — the two tabs land on its two
-	# sections. (The centre Home tab is gold-highlighted, not raised:
-	# the HBox gives every tab the same height.)
+	# sections. (The centre Home tab is solid gold, not raised: the
+	# HBox gives every tab the same height.)
+	var nav_bar := PanelContainer.new()
+	var nav_bar_style := StyleBoxFlat.new()
+	nav_bar_style.bg_color = Color(0.20, 0.05, 0.08, 0.97)
+	nav_bar_style.border_color = Color(0.83, 0.69, 0.22, 0.6)
+	nav_bar_style.set_border_width_all(1)
+	nav_bar_style.set_corner_radius_all(16)
+	nav_bar_style.content_margin_left = 4
+	nav_bar_style.content_margin_right = 4
+	nav_bar_style.content_margin_top = 4
+	nav_bar_style.content_margin_bottom = 4
+	nav_bar.add_theme_stylebox_override("panel", nav_bar_style)
+	footer.add_child(nav_bar)
 	var nav := HBoxContainer.new()
 	nav.add_theme_constant_override("separation", 6)
-	root.add_child(nav)
+	nav_bar.add_child(nav)
 	var tab_friends := _nav_tab("friends", "Friends", "people", Color.WHITE, UiKit.TEXT, false)
 	tab_friends.pressed.connect(func() -> void: nav_friends.emit())
 	nav.add_child(tab_friends)
@@ -617,19 +754,6 @@ func _ready() -> void:
 	var tab_store := _nav_tab("store", "Store", "cart", Color.WHITE, UiKit.TEXT, false)
 	tab_store.pressed.connect(func() -> void: nav_store.emit())
 	nav.add_child(tab_store)
-	# ---- Banner-ad slot (bottom; the native banner covers it on Android) ----
-	var banner_slot := PanelContainer.new()
-	banner_slot.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.80, 0.86, 0.84, 0.4), 10, 1))
-	banner_slot.custom_minimum_size = Vector2(0, 96)
-	banner_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(banner_slot)
-	var banner_v := VBoxContainer.new()
-	banner_v.add_theme_constant_override("separation", 0)
-	banner_slot.add_child(banner_v)
-	var ad_tag := UiKit.muted_label("AD", 14)
-	banner_v.add_child(ad_tag)
-	var ad_sub := UiKit.muted_label("Sponsored", 15)
-	banner_v.add_child(ad_sub)
 	# v9-home: tick the Free Rewards countdown once a second. The
 	# tick only rewrites that one label (never a full refresh, which
 	# rebuilds the ladder) — unless the day rolled over, in which
@@ -652,7 +776,12 @@ func _fit_root_height() -> void:
 	var vp := get_viewport()
 	if vp == null:
 		return
-	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 28.0))
+	# v101-home: the scroll viewport is the window minus the 14 px
+	# top margin and the 202 px fixed footer (see _ready), so the
+	# root minimum is the viewport minus 216 — the hero still grows
+	# into the slack on tall screens, and when the banners push the
+	# content taller the ScrollContainer takes over.
+	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 216.0))
 
 func refresh() -> void:
 	# v10-tourpass: a new month resets the pass claims (BmsPass does
@@ -670,6 +799,10 @@ func refresh() -> void:
 	if _nav_friends_badge != null:
 		_nav_friends_badge.text = str(pending)
 		_nav_friends_badge.visible = pending > 0
+	# v101-home: the mail button carries the same real count.
+	if _mail_badge != null:
+		_mail_badge.text = str(pending)
+		_mail_badge.visible = pending > 0
 	# v9-home: the daily "!" shows exactly while the bonus is ready
 	# to claim (the tile itself is hidden otherwise).
 	_daily_claimable = Save.can_claim_daily()
@@ -718,15 +851,15 @@ func refresh() -> void:
 		# The label states the deal exactly: the coins the tier pays
 		# and how many ads it takes (2 for the first tier, then 3, 4,
 		# 5, 6). While a tier is part-watched it shows the ads left.
+		# Look pass (v10.1): the second line used to read "+150 ·
+		# Watch 2 ads", which wrapped mid-phrase in the ~77 px side
+		# column. "+150 · 2 ads" states the same deal on one line.
 		# The first line names the tile (the auth-flow ladder test
 		# finds it by "FREE COINS" — the tile is an icon + caption,
 		# not a text button, since the redesign).
 		var amount := Save.ad_claim_amount()
 		var remaining := Save.ad_ads_remaining()
-		if Save.ad_progress() > 0:
-			_free_coins_label.text = "FREE COINS\n+%d · %d more %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
-		else:
-			_free_coins_label.text = "FREE COINS\n+%d · Watch %d %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
+		_free_coins_label.text = "FREE COINS\n+%d · %d %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
 		_free_coins_button.disabled = false
 	if Save.aim_assist_active():
 		var left := Save.aim_assist_remaining_sec()
@@ -779,6 +912,19 @@ func _update_tile_values() -> void:
 		var events := events_badge_count()
 		_tile_rewards_badge.text = str(events)
 		_tile_rewards_badge.visible = events > 0
+	# v101-home: the chest icon's badge is the real ready-chest
+	# count (hidden at zero), and its glow follows the same state
+	# (gold glow while a chest is ready to open). Otherwise the
+	# icon shows the plain chest ("unlocking" draws neither the
+	# glow nor the padlock — at 60 px the padlock reads as a grey
+	# lock and hides the chest itself).
+	var ready_chests := chests_ready_count()
+	if _chest_badge != null:
+		_chest_badge.text = str(ready_chests)
+		_chest_badge.visible = ready_chests > 0
+	if _chest_icon != null and _chest_icon.has_method("queue_redraw"):
+		_chest_icon.set("state", "ready" if ready_chests > 0 else "unlocking")
+		_chest_icon.queue_redraw()
 
 ## v9-home: the 1 s countdown tick — rewrites only the Free Rewards
 ## value label (the countdown), unless the daily claimability
@@ -807,18 +953,18 @@ static func format_countdown(total_sec: int) -> String:
 	var t := maxi(0, total_sec)
 	return "%02d:%02d:%02d" % [t / 3600, (t % 3600) / 60, t % 60]
 
-## v9-home: chests ready to open — 0 until the rewards workstream
-## lands its chest state. Read defensively off Save (the field does
-## not exist yet, so this is 0 today): whatever name the rewards
-## workstream uses, a missing field reads as "none ready", never a
-## crash and never a faked count.
+## v9-home: chests ready to open — the real count off the victory-
+## chest slots (v101-home: the rewards workstream HAS landed its
+## chest state since this helper was written — Chests.slots() is
+## real, so the stub reading a never-written Save field is gone).
+## An "unlocking" slot whose countdown has passed counts as ready
+## (Chests.is_ready), exactly like the chest popup.
 static func chests_ready_count() -> int:
-	var v = Save.get("chests_ready")
-	if v == null:
-		v = Save.get("chests_ready_count")
-	if v == null:
-		return 0
-	return maxi(0, int(v))
+	var n := 0
+	for slot in Chests.slots():
+		if Chests.is_ready(slot):
+			n += 1
+	return n
 
 ## v9-home: the events count for the red badge — daily bonus
 ## available (1/0) + chests ready to open. Real counts only.
@@ -895,6 +1041,11 @@ func _open_verify_popup() -> void:
 # display name, invite one friend (2 players) or pick up to 3 friends
 # for a 4-player doubles invite. The panel rebuilds whenever the
 # invite state changes (Realtime / poll) while it is open.
+
+## v101-home: the mail button toggles the invite box (open / close),
+## unlike open_invite_box (open-only, for Main's nav entry).
+func _on_mail_pressed() -> void:
+	_toggle_invite_box()
 
 ## v11: open the invite box from the PLAY menu's PLAY WITH FRIENDS
 ## button (Main shows home, then calls this). No-op when it is
@@ -1380,33 +1531,53 @@ func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = 
 
 ## v9-home: one tile of the row above the modes — a chunky 3D tile
 ## with an empty text (ThreeDButton draws nothing for it) and a
-## mouse-transparent VBox of two centred labels on top: the title
-## and the live value (rewritten by _update_tile_values). The value
-## label is kept in _tile_value_labels under `tile_id`, so refresh()
-## finds it. The button text stays empty on purpose: the existing
-## suites join button texts to find mode/nav buttons, and a tile
-## titled "Free Coins" must never be mistaken for the hero's
-## free-coins tile.
-func _info_tile(parent: Control, tile_id: String, title: String, pair: Dictionary) -> Button:
+## mouse-transparent column of labels on top: an icon (when
+## `icon_kind` is given) over the title and the live value
+## (rewritten by _update_tile_values) — the reference tile row's
+## icon-above-title shape. The value label is kept in
+## _tile_value_labels under `tile_id`, so refresh() finds it. The
+## button text stays empty on purpose: the existing suites join
+## button texts to find mode/nav buttons, and a tile titled "Free
+## Coins" must never be mistaken for the hero's free-coins tile.
+## v101-home: the tile row is the reference's brown/gold wood tiles
+## with a strong gold frame (the mode buttons keep their faint gold
+## edge — the home-redesign suite pins it — but the tiles are not
+## pinned there, so they take the full gold frame). Tiles are 84 px
+## tall so the icon + two lines fit without clipping (the first
+## v101 render clipped "Free Rewards" / "Lucky Shot" at 64 px with
+## the icon beside the text).
+func _info_tile(parent: Control, tile_id: String, title: String, pair: Dictionary, icon_kind: String = "") -> Button:
 	var b := UiKit.tile_button("", 18, pair)
-	b.custom_minimum_size = Vector2(0, 64)
+	if b is ThreeDButton:
+		(b as ThreeDButton).edge_color = Color(0.83, 0.69, 0.22, 0.85)
+		(b as ThreeDButton).edge_width = 3.0
+	b.custom_minimum_size = Vector2(0, 84)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(b)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 0)
+	vb.add_theme_constant_override("separation", 1)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(vb)
 	b.add_child(vb)
+	if icon_kind != "":
+		var ic := PlayIcon.new()
+		ic.kind = icon_kind
+		ic.icon_color = Color(1.0, 0.85, 0.40)
+		ic.custom_minimum_size = Vector2(26, 26)
+		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(ic)
 	var t := Label.new()
 	t.text = title
-	t.add_theme_font_size_override("font_size", 17)
+	t.add_theme_font_size_override("font_size", 16)
 	t.add_theme_color_override("font_color", Color.WHITE)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(t)
 	var v := Label.new()
 	v.text = ""
-	v.add_theme_font_size_override("font_size", 15)
+	v.add_theme_font_size_override("font_size", 14)
 	v.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1452,9 +1623,13 @@ func _icon_tile(kind: String, pair: Dictionary, icon_col: Color) -> Button:
 	return b
 
 ## Small centred caption under a hero side icon tile.
+## Look pass (v10.1): 14 px in a ~77 px column wrapped "AIM-ASSIST"
+## into "AIM-" / "ASSIST" and the free-coins line into three ragged
+## lines. 12 px fits every caption on its line (the free-coins line
+## is shortened in _refresh to match).
 func _side_label() -> Label:
 	var l := Label.new()
-	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_font_size_override("font_size", 12)
 	l.add_theme_color_override("font_color", UiKit.MUTED)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	l.add_theme_constant_override("shadow_offset_x", 1)
@@ -1471,15 +1646,26 @@ func _side_label() -> Label:
 ## v9-home: `sub` is the smaller gold descriptor under the main name
 ## (ThreeDButton.sub_text, reference button style) — e.g. "Carrom"
 ## / "1 vs 1 — online".
-func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE) -> Button:
+## v101-home: `height` is the tile height (heroes are 108, the rest
+## 96) and `mini_board` ("discpool" / "carrom" / "freestyle") pins
+## a small tilted board illustration to the tile's right end — the
+## reference home's signature detail. Every mode tile gets the
+## reference's gold corner brackets + a faint gold frame (the frame
+## stays at alpha 0.2: the home-redesign suite pins the mode
+## buttons' edge alpha <= 0.2).
+func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE, height: int = 96, mini_board: String = "") -> Button:
 	var b: Button
 	if dark_text:
 		b = UiKit.cream_tile(title, font_size)
 	else:
 		b = UiKit.tile_button(title, font_size, pair)
+	if b is ThreeDButton:
+		(b as ThreeDButton).corner_accent = true
+		(b as ThreeDButton).edge_color = Color(0.83, 0.69, 0.22, 0.2)
+		(b as ThreeDButton).edge_width = 2.0
 	if sub != "" and b is ThreeDButton:
 		(b as ThreeDButton).sub_text = sub
-	b.custom_minimum_size = Vector2(0, 96)
+	b.custom_minimum_size = Vector2(0, height)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	if icon_left != "":
@@ -1488,19 +1674,52 @@ func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary,
 		# The same-level star stays gold even on the dark wood tile.
 		var rc := Color(1.0, 0.85, 0.40) if icon_right == "star" else icon_col
 		_attach_icon(b, icon_right, 1, 52.0, rc)
+	if mini_board != "":
+		_attach_mini_board(b, mini_board)
 	b.pressed.connect(_on_mode_pressed.bind(button_id))
 	_mode_buttons[button_id] = b
 	return b
 
+## v101-home: pin a tilted mini board to a mode button's right end
+## (the reference home's board illustration). The board is a child
+## of the button, mouse-transparent, so taps still hit the button.
+func _attach_mini_board(btn: Button, variant: String) -> void:
+	var board := HomeMiniBoard.new()
+	board.variant = variant
+	board.anchor_left = 1.0
+	board.anchor_right = 1.0
+	board.anchor_top = 0.5
+	board.anchor_bottom = 0.5
+	board.offset_left = -140.0
+	board.offset_right = -12.0
+	board.offset_top = -48.0
+	board.offset_bottom = 48.0
+	btn.add_child(board)
+
+## v101-home: pin an arbitrary mouse-transparent control (the
+## code-drawn chest icon) to the centre of a button.
+func _attach_center_control(btn: Button, ctrl: Control, px: float) -> void:
+	ctrl.custom_minimum_size = Vector2(px, px)
+	ctrl.anchor_left = 0.5
+	ctrl.anchor_right = 0.5
+	ctrl.anchor_top = 0.5
+	ctrl.anchor_bottom = 0.5
+	ctrl.offset_left = -px * 0.5
+	ctrl.offset_right = px * 0.5
+	ctrl.offset_top = -px * 0.5
+	ctrl.offset_bottom = px * 0.5
+	btn.add_child(ctrl)
+
 ## One bottom-nav tab: an icon over a caption, the whole tab
-## tappable. `highlighted` is the active Home tab (gold tint).
+## tappable. `highlighted` is the active Home tab (solid gold,
+## like the reference nav's active tab).
 func _nav_tab(tab_id: String, label_text: String, icon_kind: String, icon_col: Color, label_col: Color, highlighted: bool) -> Button:
 	var b := Button.new()
 	b.text = ""
 	var sb := StyleBoxFlat.new()
 	if highlighted:
-		sb.bg_color = Color(UiKit.GOLD.r, UiKit.GOLD.g, UiKit.GOLD.b, 0.28)
-		sb.border_color = UiKit.GOLD
+		sb.bg_color = Color(1.0, 0.75, 0.13)
+		sb.border_color = UiKit.GOLD_LIGHT
 		sb.set_border_width_all(2)
 	else:
 		sb.bg_color = Color(0, 0, 0, 0)
@@ -1515,7 +1734,7 @@ func _nav_tab(tab_id: String, label_text: String, icon_kind: String, icon_col: C
 	b.add_theme_stylebox_override("pressed", sb)
 	b.add_theme_stylebox_override("disabled", sb)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	b.custom_minimum_size = Vector2(0, 84)
+	b.custom_minimum_size = Vector2(0, 76)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 2)
@@ -1565,7 +1784,10 @@ func _on_mode_pressed(button_id: String) -> void:
 ## version. Built on demand — never in _ready, so the home tree
 ## stays exactly what the tests expect at startup.
 func _open_settings_popup() -> void:
-	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 420))
+	# Look pass (v10.1): 420 px tall left ~85 px of dead space under
+	# the credit line — the content (ribbon + 3 x 68 px buttons +
+	# footer + gaps + margins) is ~335 px. 350 fits with slack.
+	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 350))
 	add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sound_btn := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 22)

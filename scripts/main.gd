@@ -107,6 +107,16 @@ var _lan_found_buttons: Dictionary = {} # ip -> Button (no duplicates)
 var _toast_label: Label = null
 var _shot_mode := ""
 var _shot_out := ""
+## v10.1 startup watchdog: tap icon -> home must never strand or
+## die before a screen is up. _ready stamps the launch start; if
+## 20 s pass with NO screen showing (no home, no entry, no auth —
+## the player is stuck between intro / loading / a hung sign-in
+## await), _process forces home (local-only — the online gate
+## retries the sign-in on the first online tap). The flag stops the
+## suspended launch tail from rebuilding over the forced home.
+var _launch_started_msec := 0
+var _launch_watchdog_fired := false
+const LAUNCH_WATCHDOG_MS := 20000
 
 func _ready() -> void:
 	# Root Control must NOT swallow input: it covers the whole screen and
@@ -154,12 +164,26 @@ func _ready() -> void:
 	if _shot_mode != "":
 		_run_shot_mode()
 		return
+	# v10.1: stamp the launch start for the watchdog below, and log
+	# the native-chooser verdict once — on a phone log (logcat) this
+	# one line says whether Google sign-in can open in-app or must
+	# fall back (Dec 3: the chooser read "unavailable" on the phone
+	# because the plugin methods were never registered — see the
+	# Java fix — and every tap fell back to the external browser).
+	_launch_started_msec = Time.get_ticks_msec()
+	print("[GOOGLE] startup: native chooser available=%s (%s)" % [
+		str(Accounts.native_google_available()),
+		Accounts.native_google_unavailable_reason() if not Accounts.native_google_available() else "ok"])
 	# v10 launch: the animated intro FIRST (2.5 s, skippable) — our
 	# logo coming alive — then the loading screen, then the entry
 	# screen when a fresh install needs one. Never the other way
 	# round: from the very first frame the player sees OUR logo +
 	# loading only, never a third-party splash.
 	await _show_intro()
+	# v10.1: the watchdog may have forced home while the intro was
+	# playing (a stuck intro) — the launch tail must not clear it.
+	if _launch_watchdog_fired:
+		return
 	# v9 entry: the loading screen runs on EVERY launch (fresh
 	# install included) — crown logo, live mini board, real 0–100
 	# gold bar — with sign-in as a step, then home. On a FRESH
@@ -216,6 +240,12 @@ func _continue_launch() -> void:
 		# retries the sign-in and says so plainly when offline.
 		_loading.set_status("Signing you in…")
 		var anon := await Accounts.ensure_anonymous_session()
+		# v10.1: the launch watchdog may have forced home while this
+		# await was out (slow network) — the loading screen is gone
+		# and home is already up, so stop here instead of touching
+		# a freed _loading or rebuilding home over home.
+		if _launch_watchdog_fired or _loading == null or not is_instance_valid(_loading):
+			return
 		if not bool(anon.get("ok", false)):
 			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
 	_loading.set_progress(0.6)
@@ -230,10 +260,25 @@ func _continue_launch() -> void:
 	_loading.set_status("Ready!")
 	if is_instance_valid(_loading):
 		await _loading.await_full()
+	# v10.1: same watchdog guard as above — home may already be up.
+	if _launch_watchdog_fired or _loading == null or not is_instance_valid(_loading):
+		return
 	await get_tree().create_timer(0.15).timeout
 	_show_home()
 
 func _process(delta: float) -> void:
+	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
+	# NO screen up means the launch is stuck — force home now. A
+	# showing entry/auth screen is a VALID screen (the player is
+	# choosing), so it never fires there; home local-only is always
+	# better than a dead loading screen.
+	if _launch_started_msec > 0 and not _launch_watchdog_fired \
+			and _home == null and _entry == null and _auth == null \
+			and Time.get_ticks_msec() - _launch_started_msec > LAUNCH_WATCHDOG_MS:
+		_launch_watchdog_fired = true
+		push_warning("[LAUNCH] watchdog fired: no screen after %d ms — forcing home (local-only)" % LAUNCH_WATCHDOG_MS)
+		_show_home()
+		return
 	# Round 4 watchdog (runs FIRST, even while a lobby is open):
 	# a search popup visible with no active search is an orphan —
 	# close it before the player ever has to tap a dead CANCEL.
@@ -316,7 +361,11 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------- screens
 
 func _clear() -> void:
-	# v10 ads: no banner ads anywhere (policy) — nothing to hide here.
+	# v10.1 match banner: every screen transition runs through here,
+	# BEFORE the next screen is built — so hiding here can never race
+	# a new match's show (the old match is freed below, the new one
+	# shows its banner from its own _ready).
+	Ads.hide_match_banner()
 	for c in get_children():
 		c.queue_free()
 	_home = null
@@ -400,6 +449,16 @@ func _show_entry() -> void:
 		return
 	_entry = EntryScreen.new()
 	add_child(_entry)
+	# v10.1: the entry screen is the fresh-install gate — if it
+	# did not mount with its Guest button (a build that cannot show
+	# it), never leave the player on a dead loading screen: fall
+	# through to the guest launch so home is always reachable.
+	if _entry._guest_button == null:
+		push_warning("[LAUNCH] entry screen mounted without its Guest button — continuing as guest")
+		_entry.queue_free()
+		_entry = null
+		_continue_launch()
+		return
 	_entry.google_signed_in.connect(_on_entry_google_signed_in)
 	_entry.guest_chosen.connect(_on_entry_guest_chosen)
 	_entry.gmail_code_chosen.connect(_on_entry_gmail_code_chosen)
@@ -640,8 +699,11 @@ func _on_link_google_pressed() -> void:
 	(state["google"] as Button).text = "Linking…"
 	_link_sheet_state["pending"] = true
 	# v9: native first, unless it failed last time — then the
-	# browser path is the way in now (one-shot: the flag clears,
-	# so the tap after that tries native again).
+	# browser path is the way in now on DESKTOP (one-shot: the flag clears,
+	# so the tap after that tries native again). v10.1: on Android
+	# there is no browser path at all — begin_google_link() refuses
+	# it there, so the tap falls through to the plain error below and
+	# the NEXT tap tries the in-app chooser again.
 	var use_native := Accounts.native_google_available() and not _link_native_failed_once
 	_link_sheet_state["native"] = use_native
 	var started := false
@@ -759,6 +821,25 @@ func _show_lucky_shot() -> void:
 
 func _on_lucky_shot_closed() -> void:
 	_lucky_shot = null
+
+## v101-home: the home screen's chest icon opens the victory-chest
+## screen on demand (same popup as after a win, just_awarded=false).
+## Closing it just drops the popup — home is already underneath, so
+## unlike the post-win path this does NOT re-show home.
+func _show_chests() -> void:
+	if _chest_popup != null and is_instance_valid(_chest_popup):
+		return
+	_chest_popup = Chests.new()
+	add_child(_chest_popup)
+	_chest_popup.setup(false)
+	_chest_popup.closed.connect(_on_chest_popup_closed_ondemand)
+
+func _on_chest_popup_closed_ondemand() -> void:
+	_chest_popup = null
+	# A chest may have been opened for coins — refresh home so the
+	# balance + chest badge are current.
+	if _home != null and is_instance_valid(_home):
+		_home.refresh()
 	if _home:
 		_home.refresh()
 		Accounts.sync_to_cloud()
@@ -857,6 +938,9 @@ func _show_home() -> void:
 	_home.watch_ad_daily.connect(_on_watch_ad_daily)
 	# v10-lucky: the Lucky Shot tile opens the free daily spin.
 	_home.lucky_shot_chosen.connect(_show_lucky_shot)
+	# v101-home: the chest icon on the home's right edge opens the
+	# victory-chest screen on demand.
+	_home.chests_chosen.connect(_show_chests)
 	# v11 re-sign-in entry: sign out (saved session cleared) and show
 	# the auth screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
@@ -1147,16 +1231,18 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 
 ## Loading screen (2026-11-27, Buddhika's reference look): the same
 ## gold/red/wood artwork family as home and auth — wood photo
-## background, the golden crown "BMS CARROM" logo, a mini carrom
-## board in the middle, and at the bottom the title with a gold
-## progress bar that fills with REAL progress. The bar ALWAYS
-## animates: set_progress() only sets a TARGET; the displayed bar
-## climbs toward it at a fixed pace — a full 0 -> 1 takes
+## background, the golden crown "BMS CARROM" logo block EXACTLY
+## centred, a mini carrom board ABOVE it, and at the bottom the title
+## with a gold progress bar that fills with REAL progress. The bar
+## ALWAYS animates: set_progress() only sets a TARGET; the displayed
+## bar climbs toward it at a fixed pace — a full 0 -> 1 takes
 ## MIN_VISIBLE_S (1.5 s) — so the player SEES the bar fill and only
 ## then enters. The old behaviour (set_progress jumped the bar
 ## instantly, so on a fast load it went straight to 100 in one go)
 ## is the bug Buddhika reported. The old teal screen with animated
-## dots is gone.
+## dots is gone. v101: the logo block is centred (it used to sit at
+## the top of a full-height column) — the board + bar are arranged
+## around it, sized from the real viewport in _ready().
 class LoadingScreen:
 	extends Control
 	var _bar: ProgressBar
@@ -1165,6 +1251,9 @@ class LoadingScreen:
 	var _tip_index := 0 # which UiKit.LOADING_TIPS entry is showing
 	var _tip_t := 0.0 # seconds the current tip has been up
 	var _board_holder: Control
+	var _board_top: Control # top region holding the mini board
+	var _logo_box: VBoxContainer # the centred logo block
+	var _bottom: VBoxContainer # title + bar + status + tip, bottom-anchored
 	var _mini: BoardView
 	var _target := 1.0 # where the bar is heading (set_progress sets this)
 	var _shown := 0.0 # where the bar visibly is (animated toward _target)
@@ -1180,42 +1269,39 @@ class LoadingScreen:
 		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		UiKit.full_rect(bg)
 		add_child(bg)
-		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 10)
-		UiKit.full_rect(vb)
-		vb.offset_left = 24
-		vb.offset_right = -24
-		vb.offset_top = 24
-		vb.offset_bottom = -24
-		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(vb)
-		# Logo (top): golden crown "BMS CARROM" + "PLAY & ENJOY".
-		# 400x380 matches the logo's 1200x1140 aspect exactly.
-		var logo := TextureRect.new()
-		logo.texture = preload("res://art/logo_carrom_loading.png")
-		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		logo.custom_minimum_size = Vector2(400, 380)
-		logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.add_child(logo)
-		# v10 launch: the maker's name under the crown logo — the game
-		# is BMS CARROM by BMS buddhika, on every launch screen.
-		var brand := BmsBrand.brand_label(26)
-		brand.name = "BrandLabel"
-		vb.add_child(brand)
-		# Mini board (middle): the real board, classic, pieces set up —
-		# the same embedding home.gd uses (BoardView at (-20,-250)*s,
-		# scale s, no backdrop, no labels). _ready() resizes it to the
-		# real viewport; 560 is the pre-tree default.
-		var center := CenterContainer.new()
-		center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.add_child(center)
+		# v101: the logo block is CENTRED — a full-rect
+		# CenterContainer holds it, the same centred block the
+		# intro ends on, so the logo never jumps when loading
+		# takes over. The mini board lives in the space ABOVE it
+		# and the title + bar + status + tip sit BELOW it, both
+		# sized in _ready() from the real viewport. The old
+		# full-height VBox pinned the logo to the TOP of the
+		# screen (logo, then an expanding board, then the bar),
+		# so on the launch flow the logo sat high and never in
+		# the middle. Layout order: board, bar, then the logo
+		# block last, so the logo draws on top if anything ever
+		# overlaps on a very short screen.
+		_board_top = Control.new()
+		_board_top.name = "BoardTop"
+		_board_top.anchor_right = 1.0
+		_board_top.offset_left = 0.0
+		_board_top.offset_top = 0.0
+		_board_top.offset_right = 0.0
+		_board_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_board_top)
+		var board_centre := CenterContainer.new()
+		board_centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.full_rect(board_centre)
+		_board_top.add_child(board_centre)
+		# Mini board (top): the real board, classic, pieces set
+		# up — the same embedding home.gd uses (BoardView at
+		# (-20,-250)*s, scale s, no backdrop, no labels).
+		# _ready() resizes it to the real viewport; 560 is the
+		# pre-tree default.
 		_board_holder = Control.new()
 		_board_holder.custom_minimum_size = Vector2(560, 560)
 		_board_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		center.add_child(_board_holder)
+		board_centre.add_child(_board_holder)
 		_mini = BoardView.new()
 		_mini.board_id = Save.equipped_board
 		_mini.striker_id = Save.equipped_striker
@@ -1225,8 +1311,18 @@ class LoadingScreen:
 		_fit_board(560.0)
 		_board_holder.add_child(_mini)
 		# Title + gold progress bar + status (bottom).
+		_bottom = VBoxContainer.new()
+		_bottom.name = "BottomBar"
+		_bottom.add_theme_constant_override("separation", 10)
+		_bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		_bottom.offset_left = 24
+		_bottom.offset_right = -24
+		_bottom.offset_top = -190
+		_bottom.offset_bottom = -24
+		_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_bottom)
 		var title := UiKit.title_label(title_text, 30)
-		vb.add_child(title)
+		_bottom.add_child(title)
 		_bar = ProgressBar.new()
 		_bar.min_value = 0
 		_bar.max_value = 100
@@ -1244,12 +1340,12 @@ class LoadingScreen:
 		bar_fill.set_corner_radius_all(11)
 		_bar.add_theme_stylebox_override("background", bar_bg)
 		_bar.add_theme_stylebox_override("fill", bar_fill)
-		vb.add_child(_bar)
+		_bottom.add_child(_bar)
 		_status = UiKit.muted_label(sub_text, 18)
 		_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_status.add_theme_color_override("font_color", Color(0.96, 0.95, 0.92))
-		vb.add_child(_status)
+		_bottom.add_child(_status)
 		# v9 theme: rotating tip line under the bar (our own slider /
 		# aim / queen-rule tips, a new one every few seconds — the
 		# loading screen is on screen long enough to read one or two).
@@ -1258,19 +1354,52 @@ class LoadingScreen:
 		_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_tip_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		vb.add_child(_tip_label)
+		_bottom.add_child(_tip_label)
+		# Logo (centred): golden crown "BMS CARROM" + "PLAY & ENJOY".
+		# 400x380 matches the logo's 1200x1140 aspect exactly.
+		var logo_centre := CenterContainer.new()
+		logo_centre.name = "LogoCentre"
+		logo_centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.full_rect(logo_centre)
+		add_child(logo_centre)
+		_logo_box = VBoxContainer.new()
+		_logo_box.name = "LogoBlock"
+		_logo_box.add_theme_constant_override("separation", 10)
+		_logo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		logo_centre.add_child(_logo_box)
+		var logo := TextureRect.new()
+		logo.texture = preload("res://art/logo_carrom_loading.png")
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo.custom_minimum_size = Vector2(400, 380)
+		logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_logo_box.add_child(logo)
+		# v10 launch: the maker's name under the crown logo — the game
+		# is BMS CARROM by BMS buddhika, on every launch screen.
+		var brand := BmsBrand.brand_label(26)
+		brand.name = "BrandLabel"
+		_logo_box.add_child(brand)
 
 	## Resize the mini board to the real viewport (home.gd pattern):
-	## as wide as fits after the logo + title + bar chrome.
+	## it gets the space ABOVE the centred logo block, so the board
+	## shrinks on short screens instead of pushing the logo off
+	## centre. On a tall phone the space is bigger, so the board is
+	## bigger too (up to the 680 cap); below 200 px of space the
+	## board hides — the centred logo + the bar are the essentials,
+	## a cramped board overlapping the logo would be worse.
 	func _ready() -> void:
 		var vp := get_viewport_rect().size
 		if vp.x <= 0.0 or vp.y <= 0.0:
 			return
-		# v10 launch: chrome now counts the brand line under the logo
-		# (34 px) + its separation, so the board shrinks instead of
-		# the tip line sliding off the bottom.
-		var chrome := 48.0 + 380.0 + 34.0 + 10.0 * 6.0 + 40.0 + 26.0 + 28.0 + 28.0
-		var board_px := clampf(minf(vp.x - 40.0, vp.y - chrome), 280.0, 680.0)
+		var logo_h := _logo_box.get_combined_minimum_size().y
+		if logo_h <= 0.0:
+			logo_h = 424.0
+		var logo_top := (vp.y - logo_h) * 0.5
+		var board_area := logo_top - 48.0
+		_board_top.offset_bottom = maxf(board_area, 0.0)
+		var board_px := clampf(minf(vp.x - 48.0, board_area), 0.0, 680.0)
+		_board_top.visible = board_px >= 200.0
 		_board_holder.custom_minimum_size = Vector2(board_px, board_px)
 		_fit_board(board_px)
 
@@ -3004,6 +3133,18 @@ func _run_shot_mode() -> void:
 			# v7: the register / sign-in screen (mandatory — first screen).
 			_show_auth()
 			_capture_after(1.0)
+		"entry":
+			# v10.1: the fresh-install entry screen over the loading
+			# screen, exactly as a fresh install sees it (the intro
+			# already played). In-memory flags only — nothing is
+			# saved; the process quits right after the capture.
+			Save.entry_choice_made = false
+			Save.player_name = "Player"
+			Save.account_gmail = ""
+			Save.session_refresh_token = ""
+			_show_loading("LOADING GAME", "Starting…")
+			_show_entry()
+			_capture_after(1.0)
 		"invitebox":
 			# v7: home with the invite box open (canned invites: one 2p,
 			# one 4p incoming, one sent, two search results).
@@ -3038,6 +3179,12 @@ func _run_shot_mode() -> void:
 			# v10 launch: the intro mid-shine (logo full size, gold
 			# shine sweeping across) — the middle of the 2.5 s clip.
 			_show_intro_frozen(1.4)
+			_capture_after(0.5)
+		"introend":
+			# v101: the animated intro frozen at its END (2.5 s) —
+			# the logo block at full size, exactly centred — the
+			# frame the launch-centre check proves.
+			_show_intro_frozen(2.5)
 			_capture_after(0.5)
 		"loading":
 			# v10: the solo loading screen (tap SOLO -> this -> board).

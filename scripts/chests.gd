@@ -110,10 +110,23 @@ static func open_chest(index: int) -> int:
 
 class ChestIcon:
 	extends Control
-	var state := "locked" # locked | unlocking | ready
+	var state := "locked" # locked | unlocking | ready | empty
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 	func _draw() -> void:
+		# Look pass (v10.1): an empty slot used to draw the same dimmed
+		# chest + padlock as an occupied one, so all four slots read as
+		# full. An empty slot now draws only a faint gold outline
+		# (no chest) — like the reference's "Chest Slot".
+		if state == "empty":
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0, 0, 0, 0)
+			sb.border_color = Color(0.83, 0.69, 0.22, 0.45)
+			sb.set_border_width_all(2)
+			sb.set_corner_radius_all(14)
+			sb.draw_center = false
+			draw_style_box(sb, Rect2(Vector2(4, 4), size - Vector2(8, 8)))
+			return
 		var w := size.x
 		var h := size.y
 		var bronze := Color(0.62, 0.42, 0.22)
@@ -121,10 +134,18 @@ class ChestIcon:
 		var gold := Color(0.95, 0.76, 0.28)
 		var cx := w * 0.5
 		# Dome lid.
-		draw_circle(Vector2(cx, h * 0.48), (w - 16.0) * 0.5, bronze_dark)
+		# Look pass (v10.1): the dome lid read as a safe / igloo, not
+		# a chest. A trapezoid lid (narrower at the top, slanted
+		# sides) + a front panel reads as a chest from the front.
+		var lid_top := w * 0.30
+		var lid_bot := w - 16.0
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(cx - lid_top * 0.5, h * 0.10), Vector2(cx + lid_top * 0.5, h * 0.10),
+			Vector2(cx + lid_bot * 0.5, h * 0.48), Vector2(cx - lid_bot * 0.5, h * 0.48)]), bronze_dark)
 		draw_rect(Rect2(8, h * 0.48, w - 16, h * 0.06), bronze_dark)
-		# Body.
+		# Body + a darker front panel, gold-trimmed.
 		draw_rect(Rect2(8, h * 0.5, w - 16, h * 0.42), bronze)
+		draw_rect(Rect2(cx - (w - 16.0) * 0.32, h * 0.56, (w - 16.0) * 0.64, h * 0.30), bronze_dark)
 		draw_rect(Rect2(8, h * 0.5, w - 16, 4), gold)
 		# Gold band + lock.
 		draw_rect(Rect2(cx - 7, h * 0.30, 14, h * 0.58), gold)
@@ -161,14 +182,14 @@ func setup(just_awarded: bool) -> void:
 	add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(620, 0)
-	panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.13, 0.10, 0.08), Color(0.85, 0.68, 0.30), 18, 3))
+	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	panel.add_child(box)
-	var title := UiKit.title_label("VICTORY CHESTS", 34)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(title)
+	# v10.1: gold "Victory Chests" title on the shared orange ribbon,
+	# like the video's gold-title chest screen.
+	box.add_child(UiKit.ribbon_header("VICTORY CHESTS", 34))
 	_notice_label = UiKit.body_label("", 22)
 	_notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -215,7 +236,9 @@ func _refresh() -> void:
 		return
 	refresh_ready()
 	if _just_awarded:
-		_notice_label.text = "A Bronze chest is yours! Start unlocking it — ready in %ds." % UNLOCK_SECONDS
+		# Look pass (v10.1): the old line wrapped with a lonely
+		# "10s." on its own line — shorter, same facts.
+		_notice_label.text = "A Bronze chest is yours! Unlocking takes %ds." % UNLOCK_SECONDS
 	elif is_full():
 		_notice_label.text = "Chest slots are full — no chest this time. Open a chest to make room!"
 	else:
@@ -226,8 +249,8 @@ func _refresh() -> void:
 		var status: Label = ui["status"]
 		var action: Button = ui["action"]
 		if i >= Save.chest_slots.size():
-			icon.state = "locked"
-			icon.modulate = Color(1, 1, 1, 0.25)
+			icon.state = "empty"
+			icon.modulate = Color(1, 1, 1, 1)
 			status.text = "Empty slot"
 			action.text = "—"
 			action.disabled = true

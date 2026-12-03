@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/striker_drag_smooth_test_node.gd" id="1"]
+
+[node name="StrikerDragSmoothTest" type="Node"]
+script = ExtResource("1")

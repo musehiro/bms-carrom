@@ -107,16 +107,23 @@ func _init() -> void:
 	UiKit.full_rect(bg)
 	add_child(bg)
 	# Logo group, centred: crown + BMS CARROM + BMS buddhika.
+	# v101: a full-rect CenterContainer holds the VBox, so the
+	# block's centre IS the viewport centre on every screen. The
+	# old fixed 560x460 box (offsets -280..280 / -230..230) held
+	# the block ~60 px HIGH: a VBox top-aligns its children, and
+	# the content (~341 px) is much shorter than the 460 px box,
+	# so the slack pooled at the bottom of the box and the visible
+	# block floated above the middle — worst on tall phones, where
+	# the empty space below is biggest. No fixed offsets any more:
+	# the container sizes the box to its content and centres it.
+	var centre := CenterContainer.new()
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.full_rect(centre)
+	add_child(centre)
 	_logo_box = VBoxContainer.new()
 	_logo_box.add_theme_constant_override("separation", 6)
-	_logo_box.set_anchors_preset(Control.PRESET_CENTER)
-	_logo_box.offset_left = -280
-	_logo_box.offset_right = 280
-	_logo_box.offset_top = -230
-	_logo_box.offset_bottom = 230
-	_logo_box.pivot_offset = Vector2(280, 230)
 	_logo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_logo_box)
+	centre.add_child(_logo_box)
 	var crown := CrownIcon.new()
 	crown.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_logo_box.add_child(crown)
@@ -132,13 +139,15 @@ func _init() -> void:
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_logo_box.add_child(tag)
 	# Gold shine sweep: a translucent diagonal band that crosses the
-	# screen once, left to right, while the logo is up.
+	# screen once, left to right, while the logo is up. v101: tall
+	# enough (2000) to cover taller-than-16:9 phones, and its end
+	# point follows the real viewport width.
 	_shine = ColorRect.new()
 	_shine.color = Color(1.0, 0.88, 0.45, 0.22)
-	_shine.size = Vector2(84, 1500)
-	_shine.position = Vector2(-260, -110)
+	_shine.size = Vector2(84, 2000)
+	_shine.position = Vector2(-260, -180)
 	_shine.rotation = 0.35
-	_shine.pivot_offset = Vector2(42, 750)
+	_shine.pivot_offset = Vector2(42, 1000)
 	_shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_shine.modulate.a = 0.0
 	add_child(_shine)
@@ -172,6 +181,11 @@ static func _ease_out_back(x: float) -> float:
 ## the 2.5 s clip). Deterministic: same t, same frame.
 func _apply_time(t: float) -> void:
 	var p := clampf(t / DURATION_S, 0.0, 1.0)
+	# v101: pivot on the content's own centre, so the scale-in
+	# grows around the viewport centre (the CenterContainer sizes
+	# the box to its content; the pivot follows that live size).
+	if _logo_box.size.x > 0.0 and _logo_box.size.y > 0.0:
+		_logo_box.pivot_offset = _logo_box.size * 0.5
 	# Logo scales in over the first 0.7 s (0.6 -> 1.0, slight
 	# overshoot), fading in over the first 0.4 s.
 	var grow := clampf(t / 0.7, 0.0, 1.0)
@@ -180,8 +194,13 @@ func _apply_time(t: float) -> void:
 	_logo_box.modulate.a = clampf(t / 0.4, 0.0, 1.0)
 	# Shine: crosses left -> right between SHINE_START_S and
 	# SHINE_START_S + SHINE_LEN_S, fading in and out at the ends.
+	# The far end follows the real viewport width, so the sweep
+	# crosses the whole screen on wider displays too.
+	var vw := get_viewport_rect().size.x
+	if vw <= 0.0:
+		vw = 720.0
 	var sp := clampf((t - SHINE_START_S) / SHINE_LEN_S, 0.0, 1.0)
-	_shine.position.x = lerpf(-260.0, 940.0, sp)
+	_shine.position.x = lerpf(-260.0, vw + 20.0, sp)
 	_shine.modulate.a = sin(sp * PI) if sp > 0.0 and sp < 1.0 else 0.0
 	# Sparkles + skip hint follow the clock.
 	_sparkles.time = t

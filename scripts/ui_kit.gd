@@ -28,6 +28,72 @@ const DEEP_RED_BOTTOM := Color(0.239, 0.039, 0.071) # #3D0A12
 const DEEP_RED_DIM := Color(0.239, 0.039, 0.071, 0.62) # deep-red popup dim
 const GOLD_OUTLINE_DARK := Color(0.15, 0.05, 0.05) # outline behind gold titles
 
+## v10.1 window look — the video's window family (study
+## screen-video-study-2026-12-03.md §2): every popup/window in the
+## video sits on a deep-red/brown panel with a thick gold border and
+## an orange ribbon header, with chunky 3-D colour-coded buttons.
+## All windows share these values so the stake picker, Coin Rewards,
+## chests, Lucky Shot, shop, equipment, profile, VS and result
+## screens read as one family. Own colours, own art — the look, not
+## the reference's assets.
+const WINDOW_BG := Color(0.16, 0.08, 0.05, 0.98) # warm dark brown-red panel
+const WINDOW_BG_DEEP := Color(0.11, 0.05, 0.04, 0.98)
+const RIBBON_TOP := Color(0.98, 0.55, 0.10) # orange ribbon
+const RIBBON_BOTTOM := Color(0.85, 0.32, 0.04)
+const RIBBON_TAIL := Color(0.62, 0.20, 0.03)
+const RIBBON_BORDER := Color(0.98, 0.78, 0.30)
+
+## The video window panel: warm dark brown-red, thick gold border,
+## 20 px corners. Used by popup_window and by every hand-built
+## window (Coin Rewards, chests, Lucky Shot, quick chat, shop and
+## equipment cards, profile cards).
+static func window_panel_style(radius: int = 20, border_w: int = 3) -> StyleBoxFlat:
+	return panel_style(WINDOW_BG, GOLD, radius, border_w)
+
+## Orange ribbon header, video style: folded-tail chevrons on both
+## sides of an orange ribbon panel carrying a white bold title.
+## Returns the HBox (named "RibbonHeader"); the title Label inside
+## is named "RibbonTitle" and carries `text` verbatim, so tests and
+## callers can find it by text.
+static func ribbon_header(text: String, font_size: int = 32) -> HBoxContainer:
+	var ribbon := HBoxContainer.new()
+	ribbon.name = "RibbonHeader"
+	ribbon.alignment = BoxContainer.ALIGNMENT_CENTER
+	ribbon.add_theme_constant_override("separation", 0)
+	var tail_l := title_label("◀", font_size - 4)
+	tail_l.add_theme_color_override("font_color", RIBBON_TAIL)
+	ribbon.add_child(tail_l)
+	var panel := PanelContainer.new()
+	panel.name = "RibbonPanel"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = RIBBON_TOP
+	sb.border_color = RIBBON_BORDER
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	panel.add_theme_stylebox_override("panel", sb)
+	ribbon.add_child(panel)
+	var header_label := title_label(text, font_size)
+	header_label.name = "RibbonTitle"
+	header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	header_label.add_theme_color_override("font_color", Color(1, 1, 1))
+	panel.add_child(header_label)
+	var tail_r := title_label("▶", font_size - 4)
+	tail_r.add_theme_color_override("font_color", RIBBON_TAIL)
+	ribbon.add_child(tail_r)
+	return ribbon
+
+## Big gold amount display, video style: gold title with a dark
+## outline, as on the video's pot / fee / reward numbers. Named
+## "AmountDisplay" so tests can find it.
+static func amount_display(text: String, font_size: int = 44) -> Label:
+	var l := gold_title(text, font_size)
+	l.name = "AmountDisplay"
+	return l
+
 ## v9 theme — rotating loading-screen tips (our own wording: slider /
 ## aim / queen-rule tips). The reference splash rotates tips at the
 ## bottom; ours rotate the same way, next to the 0-100 bar.
@@ -279,7 +345,7 @@ static func popup_window(title: String, size: Vector2, dim_color: Color = Color(
 	dim.color = dim_color
 	UiKit.full_rect(dim)
 	var win := PanelContainer.new()
-	win.add_theme_stylebox_override("panel", panel_style(PANEL, GOLD, 18, 2))
+	win.add_theme_stylebox_override("panel", window_panel_style())
 	win.custom_minimum_size = size
 	# Centre explicitly: PRESET_CENTER reads the (still zero) size, so set
 	# the 0.5 anchors + half-size offsets by hand.
@@ -295,11 +361,11 @@ static func popup_window(title: String, size: Vector2, dim_color: Color = Color(
 	vb.add_theme_constant_override("separation", 10)
 	win.add_child(vb)
 	var top := HBoxContainer.new()
-	var t := title_label(title, 28)
-	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	top.add_child(t)
+	# v10.1: the video's orange ribbon header carries the title
+	# (the ribbon's Label still holds `title` verbatim).
+	var rib := ribbon_header(title, 28)
+	rib.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(rib)
 	var x := red_x_button()
 	top.add_child(x)
 	vb.add_child(top)
@@ -327,37 +393,85 @@ static func choose_player_count(display_name: String) -> Dictionary:
 	box.add_child(body_label("4 players: pick 2 more friends after this — you are the fourth player.", 16))
 	return pop
 
-## Stake picker popup (v5, virtual-coin staking): before an online match
-## the player chooses ANY stake from 0 up to their balance — no fixed
-## amount, no forced match of the opponent's stake. The confirm button
-## validates with Stakes.valid_stake and calls on_confirm(stake) only on
-## success (the popup is freed here); errors show in the popup itself.
-## Quick amounts exist so the flow is one tap on a phone (and testable).
-## `title` overrides the popup title (World Tour uses its own, v8).
-## Returns {dim, box, close, stake_edit, error_label, confirm}.
+## Stake picker popup (v5, virtual-coin staking; v10.1 look):
+## before an online match the player chooses ANY stake from 0 up to
+## their balance — no fixed amount, no forced match of the opponent's
+## stake. The confirm button validates with Stakes.valid_stake and
+## calls on_confirm(stake) only on success (the popup is freed here);
+## errors show in the popup itself. Quick amounts exist so the flow
+## is one tap on a phone (and testable). `title` overrides the popup
+## title (World Tour uses its own, v8).
+##
+## v10.1 look (video stake/amount family: deep-red + gold, chunky
+## 3-D, clear amount display, big confirm): the ribbon header names
+## the window, a big gold amount display shows the stake as it is
+## typed/tapped, a pot preview shows what the winner takes
+## (2x the stake — both players stake the same, equal-stake rule),
+## quick amounts are chunky gold tiles, and FIND OPPONENT is a big
+## green 3-D button. Same rules, same texts the tests pin
+## ("Your coins: ◉ N", "FIND OPPONENT", the over-balance error).
+## Returns {dim, box, close, stake_edit, error_label, confirm,
+## stake_amount_display, pot_preview}.
 static func stake_picker(balance: int, on_confirm: Callable, note: String = "", title: String = "ONLINE — CHOOSE YOUR STAKE") -> Dictionary:
-	var pop: Dictionary = popup_window(title, Vector2(580, 580))
+	var pop: Dictionary = popup_window(title, Vector2(580, 660))
 	var box: VBoxContainer = pop["box"]
 	var intro := note if note != "" else "Real players worldwide, matched within ±2 levels. You choose your own stake — any amount up to your balance. Winner takes the pot (both stakes)."
 	box.add_child(body_label(intro, 20))
 	var bal := body_label("Your coins: ◉ %d" % balance, 22)
 	box.add_child(bal)
+	# Big gold amount display — the stake, live as it is typed.
+	var amount := amount_display("◉ 0", 48)
+	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(amount)
+	# Pot preview — what the winner takes (both stakes, equal rule).
+	var pot_preview := body_label("Friendly match — no coins at stake.", 20)
+	pot_preview.name = "StakePotPreview"
+	pot_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pot_preview.add_theme_color_override("font_color", GOLD_LIGHT)
+	box.add_child(pot_preview)
 	var edit := LineEdit.new()
 	edit.name = "StakeEdit"
 	edit.text = "0"
 	edit.placeholder_text = "Enter your stake"
 	edit.add_theme_font_size_override("font_size", 26)
 	edit.custom_minimum_size = Vector2(0, 60)
+	var edit_sb := StyleBoxFlat.new()
+	edit_sb.bg_color = WINDOW_BG_DEEP
+	edit_sb.border_color = GOLD
+	edit_sb.set_border_width_all(2)
+	edit_sb.set_corner_radius_all(12)
+	edit_sb.content_margin_left = 14
+	edit_sb.content_margin_right = 14
+	edit.add_theme_stylebox_override("normal", edit_sb)
+	edit.add_theme_stylebox_override("focus", edit_sb)
 	box.add_child(edit)
+	var update_amount := func() -> void:
+		var raw := edit.text.strip_edges()
+		if raw.is_valid_int() and int(raw) >= 0:
+			var stake := int(raw)
+			amount.text = "◉ %d" % stake
+			if stake == 0:
+				pot_preview.text = "Friendly match — no coins at stake."
+			else:
+				pot_preview.text = "Winner takes ◉ %d — both players stake the same." % (stake * 2)
+		else:
+			amount.text = "◉ ?"
+			pot_preview.text = "Enter a whole number of coins."
+	edit.text_changed.connect(func(_new_text: String) -> void: update_amount.call())
 	var quick := HBoxContainer.new()
 	quick.add_theme_constant_override("separation", 8)
 	box.add_child(quick)
-	for amount in ["0", "50", "100", "500", "ALL IN"]:
-		var q := dark_button(amount, 22)
+	for amount_text in ["0", "50", "100", "500", "ALL IN"]:
+		var q: Button
+		if amount_text == "0":
+			q = dark_button(amount_text, 22)
+		else:
+			q = gold_button(amount_text, 22)
 		q.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var val: String = amount
+		var val: String = amount_text
 		q.pressed.connect(func() -> void:
-			edit.text = str(balance) if val == "ALL IN" else val)
+			edit.text = str(balance) if val == "ALL IN" else val
+			update_amount.call())
 		quick.add_child(q)
 	var err := Label.new()
 	err.name = "StakeError"
@@ -369,7 +483,8 @@ static func stake_picker(balance: int, on_confirm: Callable, note: String = "", 
 		box.add_child(UiKit.body_label("Out of coins — play a friendly 0-stake match, or watch an ad to earn coins to stake.", 17))
 	else:
 		box.add_child(muted_label("Stake 0 = friendly match, no coins won or lost.", 17))
-	var confirm := gold_button("FIND OPPONENT", 26)
+	var confirm := green_button("FIND OPPONENT", 28)
+	confirm.custom_minimum_size = Vector2(0, 76)
 	box.add_child(confirm)
 	confirm.pressed.connect(func() -> void:
 		var raw := edit.text.strip_edges()
@@ -384,4 +499,5 @@ static func stake_picker(balance: int, on_confirm: Callable, note: String = "", 
 		on_confirm.call(stake))
 	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
 	return {"dim": pop["dim"], "box": box, "close": pop["close"],
-		"stake_edit": edit, "error_label": err, "confirm": confirm}
+		"stake_edit": edit, "error_label": err, "confirm": confirm,
+		"stake_amount_display": amount, "pot_preview": pot_preview}

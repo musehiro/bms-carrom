@@ -139,7 +139,14 @@ func _ready() -> void:
 
 func _stage_card(stage: Dictionary) -> Button:
 	var unlocked := TourStages.is_unlocked(stage, Save.level(), Save.tour_wins)
-	var b := UiKit.dark_button("", 22)
+	# Look pass (v10.1): a PILL card (radius = half the 210 px
+	# height) curves away ~50 px at the art's top edge, so the art's
+	# square top corners poked past the card's rounded top corners.
+	# A rounded-rect tile (24 px corners, like every other card in
+	# the game — and like the reference's stage cards) keeps the art
+	# inside the silhouette: at the art's top edge the tile's corner
+	# arc starts at x ~6, the art at x 14, so no corner can poke out.
+	var b := UiKit.tile_button("", 22, UiKit.TILE_BLUE)
 	b.custom_minimum_size = Vector2(0, 210)
 	if not unlocked:
 		b.modulate = Color(1, 1, 1, 0.75)
@@ -147,8 +154,9 @@ func _stage_card(stage: Dictionary) -> Button:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(col)
 	# Inset the content: the first render had the "Entry ◉ N" fee
-	# clipped at the card's right edge and the square art corners
-	# poking past the button's rounded corners.
+	# clipped at the card's right edge. (The art corners poking past
+	# the rounded top corners is fixed by the tile shape above, not
+	# by this inset — see _stage_card's header comment.)
 	col.offset_left = 14
 	col.offset_right = -14
 	col.offset_top = 8

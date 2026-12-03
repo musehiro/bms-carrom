@@ -44,6 +44,10 @@ func setup(fee_amount: int) -> void:
 	body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(body_label)
+	# v10.1: the shortfall as a big gold amount display (video style).
+	var need_display := UiKit.amount_display("◉ %d more" % need, 40)
+	need_display.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(need_display)
 	box.add_child(UiKit.muted_label("Earn coins with a short ad or your daily bonus — nothing to buy.", 17))
 	watch_button = UiKit.gold_button("WATCH AD — EARN COINS", 24)
 	watch_button.custom_minimum_size = Vector2(0, 72)

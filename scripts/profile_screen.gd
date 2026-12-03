@@ -169,14 +169,8 @@ var _tab := "info"
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	var bg := PanelContainer.new()
-	var bg_style := StyleBoxFlat.new()
-	bg_style.bg_color = Color(0.24, 0.12, 0.08)
-	bg_style.set_border_width_all(0)
-	bg_style.set_corner_radius_all(0)
-	bg.add_theme_stylebox_override("panel", bg_style)
-	UiKit.full_rect(bg)
-	add_child(bg)
+	# v10.1: deep-red menu background (video profile screen), not flat brown.
+	add_child(UiKit.red_gradient_background())
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	UiKit.full_rect(scroll)
@@ -192,13 +186,11 @@ func _ready() -> void:
 	_root = root
 	_fit_root_height()
 	resized.connect(_fit_root_height)
-	# ---- Header ----
-	var header := UiKit.title_label("Profile", 40)
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	root.add_child(header)
+	# ---- Header (v10.1: orange ribbon header, video profile style) ----
+	root.add_child(UiKit.ribbon_header("PROFILE", 36))
 	# ---- Card: avatar + name + ID + rank + XP bar + star + pencil ----
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 2))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	root.add_child(card)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
@@ -206,6 +198,10 @@ func _ready() -> void:
 	var avatar := PanelContainer.new()
 	avatar.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.83, 0.69, 0.22), Color(0.83, 0.69, 0.22), 24, 2))
 	avatar.custom_minimum_size = Vector2(110, 110)
+	# Look pass (v10.1): the avatar stretched to the full row height
+	# (~165 px) and read as a tall gold slab — the reference's avatar
+	# is square. Pin it to its 110x110 minimum, centred in the row.
+	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(avatar)
 	var av_label := Label.new()
 	av_label.text = Save.player_name.substr(0, 1).to_upper()
@@ -408,7 +404,7 @@ func _show_readonly_name_view() -> void:
 ## the rest of the equipped set beyond the striker + board cards.
 func _equipment_set_row() -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	card.add_child(vb)
@@ -429,7 +425,7 @@ func _equipment_set_row() -> PanelContainer:
 
 func _no_club_row() -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	card.add_child(row)
@@ -454,7 +450,7 @@ func _no_club_row() -> PanelContainer:
 func _striker_card() -> PanelContainer:
 	var striker: Dictionary = ShopData.striker_by_id(Save.equipped_striker)
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
@@ -488,7 +484,7 @@ func _striker_card() -> PanelContainer:
 func _board_card() -> PanelContainer:
 	var board: Dictionary = ShopData.board_by_id(Save.equipped_board)
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
@@ -555,7 +551,7 @@ func _stat_row(stat_name: String, value: int, max_value: int) -> HBoxContainer:
 ## none, so it says so. No pencil — there is nowhere for one to go.
 func _empty_card(title: String, empty_text: String) -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
@@ -582,7 +578,7 @@ func _empty_card(title: String, empty_text: String) -> PanelContainer:
 
 func _total_winnings_row() -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -609,7 +605,7 @@ func _total_winnings_row() -> PanelContainer:
 ## (we have no world/country ranking).
 func _stats_block() -> PanelContainer:
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	card.add_child(vb)

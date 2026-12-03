@@ -99,6 +99,21 @@ var _loopback_done := false
 ## non-empty = listen() failed — a loud, UI-readable failure state.
 ## Cleared when a listener starts OK or the pending return ends.
 var _loopback_error := ""
+## v10.1 — NO external browser on Android, ever: the Google account
+## sheet is the in-app Credential Manager chooser; the browser PKCE
+## path opened an external Chrome tab that showed a BLANK Supabase
+## authorize page on the user's phone (2026-12-03 11:50) and never
+## came back. begin_google_sign_in() / begin_google_link() refuse
+## below when this returns false. Desktop/editor keep the browser
+## path (no plugin there). test_block_browser_signin is the test seam
+## (headless tests prove the refusal without an Android build).
+var test_block_browser_signin := false
+
+func browser_signin_allowed() -> bool:
+	if test_block_browser_signin:
+		return false
+	return not OS.has_feature("android")
+
 var _google_pending := false # a browser return is in flight (Google or OTP link)
 var _google_deadline := 0.0 # unix time the pending return times out
 var _return_kind := "" # "google" | "google_native" | "google_link" | "otp_link" — which return is pending
@@ -1246,6 +1261,13 @@ func begin_google_sign_in() -> bool:
 		# path. Flip `google_enabled` in backend_config.json once the
 		# provider is enabled in the dashboard.
 		return false
+	# v10.1: NO external browser on Android — the in-app chooser is
+	# the only Google path there (the browser trip showed a blank
+	# authorize page on the user's phone and never came back).
+	# Callers show the Gmail + code path instead; Guest always works.
+	if not browser_signin_allowed():
+		print("[GOOGLE] browser sign-in refused on Android — in-app chooser only (use Gmail + code instead)")
+		return false
 	if _google_pending:
 		if _return_kind == "google":
 			return true # a Google return is already in flight — don't restart it
@@ -1290,6 +1312,13 @@ func begin_google_link() -> bool:
 		return false
 	if not has_identity():
 		return false # nothing to link to — no session yet
+	# v10.1: NO external browser on Android — same rule as
+	# begin_google_sign_in (the browser trip showed a blank authorize
+	# page on the user's phone). The native chooser is the only link
+	# path there; a refused link leaves the anon session untouched.
+	if not browser_signin_allowed():
+		print("[GOOGLE] browser link refused on Android — in-app chooser only")
+		return false
 	if _google_pending:
 		if _return_kind == "google_link":
 			return true # a link return is already in flight — don't restart it

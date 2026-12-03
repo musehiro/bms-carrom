@@ -67,6 +67,21 @@ var lip_color := Color(0.08, 0.35, 0.67)
 var text_color := Color.WHITE
 var pill := true # fully round (btn-chunky: radius 9999px); false = tile
 var corner_radius := 24.0 # px, tiles only (game-tiles: 22, tile-poster: 26)
+## v101-home: the video's chunky buttons carry a GOLD frame + gold
+## corner brackets, not the plain white edge. `edge_color` is the
+## frame drawn by _border_sb (default the old 18% white — the v9
+## home-redesign suite pins the mode buttons' edge alpha <= 0.2, so
+## mode buttons keep a FAINT gold edge here and get their gold from
+## `corner_accent` below; the tile row, which that suite does not
+## pin, uses a strong gold edge). `corner_accent` draws four gold
+## L-brackets just inside the face corners — the reference home's
+## signature detail — on the mode buttons.
+var edge_color := Color(1, 1, 1, 0.18)
+var edge_width := 2.0
+var corner_accent := false
+const CORNER_ACCENT_COLOR := Color(1.0, 0.85, 0.30)
+const CORNER_ACCENT_LEN := 26.0
+const CORNER_ACCENT_INSET := 10.0
 ## v9 theme + v9-home (merged): optional smaller gold/yellow sub-label
 ## drawn centred below the main label (main label + smaller sub-label
 ## shape; reference chunky buttons: main name + smaller yellow
@@ -82,6 +97,12 @@ var sub_text := "":
 		# (custom_minimum_size 96). The 96 px face fits the two-line
 		# block with room.)
 		queue_redraw()
+## Sub-label colour: pale gold by default — it reads on every dark
+## and coloured face with its dark outline. A WHITE-faced button
+## (the entry screen's Google button) needs a darker amber instead:
+## pale gold on white is barely readable even with the outline.
+## Look pass (v10.1).
+var sub_color := Color(1.0, 0.85, 0.30)
 
 var _sink := 0.0 # 0 = up, 1 = sunk
 var _sink_target := 0.0
@@ -284,10 +305,32 @@ func _draw() -> void:
 		uvs[i] = (pts[i] - body.position) / body.size
 		white[i] = Color.WHITE
 	draw_polygon(pts, white, uvs, _grad_tex)
-	# (4a) white border (2 px, 30% — the tile's white edge), native
+	# (4a) the frame edge (v101-home: `edge_color`, default the old
+	# 18% white; the home tiles use a strong gold edge, the mode
+	# buttons a faint gold one — see the property comment), native
 	# StyleBoxFlat arcs instead of a coarse polyline.
+	_border_sb.border_color = edge_color
+	_border_sb.set_border_width_all(int(edge_width))
 	_border_sb.set_corner_radius_all(int(radius))
 	draw_style_box(_border_sb, body)
+	# (4a2) v101-home: gold corner brackets — four L-shaped gold
+	# strokes just inside the face corners, the reference home's
+	# signature detail. Drawn over the face (under the label), so
+	# they read on every palette colour.
+	if corner_accent:
+		var inset := CORNER_ACCENT_INSET
+		var clen := CORNER_ACCENT_LEN
+		var cc := CORNER_ACCENT_COLOR
+		var cw := 3.5
+		var x0 := body.position.x + inset
+		var x1 := body.end.x - inset
+		var y0 := body.position.y + inset
+		var y1 := body.end.y - inset
+		# Top-left, top-right, bottom-left, bottom-right.
+		draw_polyline(PackedVector2Array([Vector2(x0, y0 + clen), Vector2(x0, y0), Vector2(x0 + clen, y0)]), cc, cw, true)
+		draw_polyline(PackedVector2Array([Vector2(x1 - clen, y0), Vector2(x1, y0), Vector2(x1, y0 + clen)]), cc, cw, true)
+		draw_polyline(PackedVector2Array([Vector2(x0, y1 - clen), Vector2(x0, y1), Vector2(x0 + clen, y1)]), cc, cw, true)
+		draw_polyline(PackedVector2Array([Vector2(x1 - clen, y1), Vector2(x1, y1), Vector2(x1, y1 - clen)]), cc, cw, true)
 	# (4b) white highlight along the top inside edge (v4: 25%, not
 	# 40% — less milk over the deep tile colours).
 	var hx0 := radius * 0.8
@@ -358,7 +401,7 @@ func _draw() -> void:
 			# what makes it legible on the bright gold face too (a pale
 			# yellow with a faint outline washed out on gold, seen on
 			# the first render; a deep amber would vanish on dark teal).
-			var sub_col := Color(1.0, 0.85, 0.30)
+			var sub_col := sub_color
 			if disabled:
 				sub_col = sub_col.lerp(Color(0.55, 0.55, 0.55), 0.5)
 			elif _hover:

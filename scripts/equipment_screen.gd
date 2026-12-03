@@ -32,10 +32,9 @@ var start_tab := "strikers"
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	var bg := ColorRect.new()
-	bg.color = Color(0.10, 0.08, 0.07)
-	UiKit.full_rect(bg)
-	add_child(bg)
+	# v10.1: deep-red menu background (video Equipment header),
+	# not flat dark.
+	add_child(UiKit.red_gradient_background())
 	var root := VBoxContainer.new()
 	UiKit.full_rect(root)
 	root.offset_left = 20
@@ -46,7 +45,7 @@ func _ready() -> void:
 	add_child(root)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
-	var title := UiKit.title_label("EQUIPMENT", 40)
+	var title := UiKit.gold_title("EQUIPMENT", 44)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	top.add_child(title)
@@ -55,13 +54,20 @@ func _ready() -> void:
 	_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	top.add_child(_coins_label)
 	var back := UiKit.dark_button("BACK", 22)
-	back.custom_minimum_size = Vector2(0, 68)
+	# v10.1 look fix: the button's native minimum is just the bare
+	# text width, so the pill squeezed to ~53 px and "BACK" touched
+	# both edges. Give it real horizontal padding.
+	back.custom_minimum_size = Vector2(110, 68)
 	back.pressed.connect(func() -> void: closed.emit())
 	top.add_child(back)
 	root.add_child(top)
 	_collection_label = UiKit.body_label("", 20)
 	_collection_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	root.add_child(_collection_label)
+	# v10.1: gold "Collection Power" ribbon banner, like the video's
+	# gold Collection Power banner over the striker grid.
+	var power_ribbon := UiKit.ribbon_header("COLLECTION POWER", 24)
+	root.add_child(power_ribbon)
 	var note := UiKit.muted_label("Striker bars are real: Force = shot power, Aim = guide length, Time = seconds per turn (solo & tour; online turns are fixed 20s). Pucks, trails and pockets are looks only.", 16)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(note)
@@ -140,15 +146,73 @@ func _refresh() -> void:
 	for item in items:
 		_list.add_child(_item_card(item, owned.has(item["id"]), equipped == item["id"]))
 
-## One item card: name + rarity badge, description, striker stat
-## bars (with the honest effect line) or the cosmetic label, and
-## the price / state row with its button.
+## One item card: a small code-drawn preview of the item (striker
+## disc / puck pair / trail swatch / pocket rim, in the item's own
+## colours — the reference's equipment shows the item, never bare
+## text), then name + rarity badge, description, striker stat bars
+## (with the honest effect line) or the cosmetic label, and the
+## price / state row with its button. Look pass (v10.1).
+class ItemThumb:
+	extends Control
+	var kind := "disc" # disc | pucks | trail | pocket
+	var col_a := Color(0.95, 0.78, 0.28)
+	var col_b := Color(0.85, 0.55, 0.15)
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		var c := size * 0.5
+		match kind:
+			"pucks":
+				draw_circle(c + Vector2(-16, 0), 15, Color(0.96, 0.94, 0.90))
+				draw_arc(c + Vector2(-16, 0), 15, 0, TAU, 24, Color(0.75, 0.73, 0.70), 2.0, true)
+				draw_circle(c + Vector2(16, 0), 15, Color(0.12, 0.11, 0.12))
+				draw_arc(c + Vector2(16, 0), 15, 0, TAU, 24, Color(0.45, 0.44, 0.44), 2.0, true)
+			"trail":
+				if col_a.a <= 0.0:
+					draw_arc(c, 22, 0, TAU, 32, Color(0.80, 0.86, 0.84, 0.7), 3.0, true)
+					draw_line(c + Vector2(-15, 15), c + Vector2(15, -15), Color(0.80, 0.86, 0.84, 0.7), 3.0, true)
+				else:
+					for i in range(3):
+						var p := c + Vector2(-22 + float(i) * 22.0, 0)
+						draw_circle(p, 9.0 - float(i) * 2.0, Color(col_a, 1.0 - float(i) * 0.3))
+			"pocket":
+				draw_circle(c, 24, Color(0.08, 0.06, 0.05))
+				draw_arc(c, 24, 0, TAU, 32, col_a, 6.0, true)
+				draw_circle(c, 10, Color(0.15, 0.12, 0.10))
+			_:
+				var r := minf(size.x, size.y) * 0.42
+				draw_circle(c, r, col_a)
+				draw_arc(c, r, 0, TAU, 32, col_b, 4.0, true)
+				draw_circle(c, r * 0.28, col_b)
+
 func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UiKit.panel_style())
+	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
+	var outer := HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	panel.add_child(outer)
+	var thumb := ItemThumb.new()
+	thumb.name = "ItemThumb"
+	match _tab:
+		"pucks":
+			thumb.kind = "pucks"
+		"trails":
+			thumb.kind = "trail"
+			thumb.col_a = item.get("color", Color(0, 0, 0, 0))
+		"pockets":
+			thumb.kind = "pocket"
+			thumb.col_a = item.get("rim", Color(0.85, 0.16, 0.14))
+		_:
+			thumb.kind = "disc"
+			thumb.col_a = item.get("color", Color(0.95, 0.78, 0.28))
+			thumb.col_b = item.get("ring", Color(0.85, 0.55, 0.15))
+	thumb.custom_minimum_size = Vector2(72, 72)
+	thumb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	outer.add_child(thumb)
 	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
+	outer.add_child(vb)
 	var name_row := HBoxContainer.new()
 	name_row.add_theme_constant_override("separation", 10)
 	var nm := Label.new()
@@ -179,7 +243,9 @@ func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelCon
 	price.add_theme_font_size_override("font_size", 22)
 	var locked := _tab == "strikers" and Save.level() < int(item.get("level", 1))
 	if is_equipped:
-		price.text = "EQUIPPED"
+		# Look pass (v10.1): same double "EQUIPPED" as the shop —
+		# the button carries the state, the label says USING.
+		price.text = "USING"
 		price.add_theme_color_override("font_color", Color(0.4, 0.9, 0.5))
 	elif locked:
 		price.text = "Unlocks at Lv %d" % int(item.get("level", 1))

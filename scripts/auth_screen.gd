@@ -34,20 +34,26 @@ extends Control
 ##     Gmail icon, pick an account in the small window, done — no
 ##     browser) and its ID token is exchanged with Supabase; while the
 ##     plugin or the Web client id is missing, the button falls back
-##     to the BROWSER path (PKCE): the system browser opens the Google
-##     account picker, then returns via the custom-scheme deep link
-##     on Android (v11 PRIMARY — intent filter + GodotApp.onNewIntent)
-##     and via the 127.0.0.1 loopback listener on desktop/editor; a
-##     paste-the-code row covers the case where the automatic return
-##     fails, and the moment a return is pending a recovery row offers
-##     RETRY (open Google again) and CANCEL (back to Gmail + code), so
-##     a failed or cancelled browser trip never leaves the player stuck
-##     on "Connecting to Google…"; after ~60 s an explanatory message
-##     is added too — v8.1: the 60 s message fires for the NATIVE path
-##     as well (the native chooser can hang silently), and after a
-##     native failure / timeout / cancel the NEXT Google tap goes to
-##     the browser path instead of straight back into the same native
-##     path that just failed. The paste row is browser-only — a native
+##     to the BROWSER path (PKCE) — DESKTOP only since v10.1: on
+##     Android there is no browser path at all (Accounts refuses it —
+##     the browser trip showed a blank authorize page on the user's
+##     phone, Dec 3), so a failed native attempt retries the in-app
+##     chooser and the screen points at Guest / Gmail + code instead.
+##     The system browser opens the Google account picker, then
+##     returns via the custom-scheme deep link on Android (v11
+##     PRIMARY — intent filter + GodotApp.onNewIntent) and via the
+##     127.0.0.1 loopback listener on desktop/editor; a paste-the-code
+##     row covers the case where the automatic return fails, and the
+##     moment a return is pending a recovery row offers RETRY (open
+##     Google again) and CANCEL (back to Gmail + code), so a failed or
+##     cancelled browser trip never leaves the player stuck on
+##     "Connecting to Google…"; after ~60 s an explanatory message is
+##     added too — v8.1: the 60 s message fires for the NATIVE path as
+##     well (the native chooser can hang silently), and after a native
+##     failure / timeout / cancel the NEXT Google tap goes to the
+##     browser path instead of straight back into the same native path
+##     that just failed (desktop only — on Android it retries native).
+##     The paste row is browser-only — a native
 ##     chooser has no code to paste. Every failure shows an error —
 ##     never silently nothing — and the error is scrolled into view (it
 ##     sits below the fold on 720x1280). If the
@@ -666,16 +672,22 @@ func _on_google_pressed() -> void:
 	# v8.1: the native chooser failed / timed out / was cancelled last
 	# time — do NOT send this tap straight back into the same native
 	# path. The browser path is the way in now (one-shot: the flag
-	# clears, so the tap after that tries native again).
+	# clears, so the tap after that tries native again) — on DESKTOP
+	# only. v10.1: on Android there is no browser path at all (it
+	# showed a blank authorize page and never came back), so the tap
+	# retries the in-app chooser instead.
 	if _native_failed_once:
 		_native_failed_once = false
-		if not Accounts.begin_google_sign_in():
-			_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
-			_scroll_to_error = true
+		if not Accounts.browser_signin_allowed():
+			_set_message(_info_label, "The in-app Google sign-in didn't respond last time — trying it again.")
+		else:
+			if not Accounts.begin_google_sign_in():
+				_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
+				_scroll_to_error = true
+				return
+			_set_google_pending(true)
+			_set_message(_info_label, "The in-app Google sign-in didn't respond last time — signing in through your browser instead.")
 			return
-		_set_google_pending(true)
-		_set_message(_info_label, "The in-app Google sign-in didn't respond last time — signing in through your browser instead.")
-		return
 	# v7: native first — the in-app account chooser (no browser). It
 	# refuses fast while the plugin or the Web client id is missing,
 	# and the browser path below runs then. v8: that fallback is ONLY
@@ -702,8 +714,15 @@ func _on_google_pressed() -> void:
 			_set_message(_info_label, "Connecting to Google — pick your account, then you're in.")
 		return
 	_set_google_pending(false)
+	# v10.1: on Android this is never a browser trip — the browser
+	# path is refused there, so a false here means the in-app
+	# chooser itself is unavailable; say so and point at Gmail +
+	# code, never at a browser.
 	if not Accounts.begin_google_sign_in():
-		_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
+		if Accounts.browser_signin_allowed():
+			_set_message(_error_label, "Google sign-in could not open your browser — use your Gmail + code below.")
+		else:
+			_set_message(_error_label, "The in-app Google sign-in isn't available right now — use your Gmail + code below.")
 		_scroll_to_error = true
 		return
 	_set_google_pending(true)
