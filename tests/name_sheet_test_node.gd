@@ -119,6 +119,11 @@ func _run() -> void:
 	Save.player_name = "Player"
 	Save.coins = 1000
 	Save.xp = 0
+	# v9 entry: this test drives Main to home for the name sheet —
+	# the first-screen choice is already made, so the entry screen
+	# must not intercept the launch (it is covered by the v9 entry
+	# suite instead).
+	Save.entry_choice_made = true
 	Save.session_access_token = ""
 	Save.session_refresh_token = ""
 	Save.session_saved_at = 0

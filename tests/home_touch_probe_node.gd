@@ -152,6 +152,10 @@ func _run() -> void:
 	Save.xp = 0
 	Save.matches_played = 0
 	Save.matches_won = 0
+	# v9 entry: the probe drives Main to home — the first-screen
+	# choice is already made, so the entry screen must not intercept
+	# the launch (it is covered by the v9 entry suite instead).
+	Save.entry_choice_made = true
 	Save.session_access_token = ""
 	Save.session_refresh_token = ""
 	Save.session_saved_at = 0

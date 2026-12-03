@@ -652,6 +652,12 @@ func _on_verify_code_pressed() -> void:
 		signed_in.emit()
 
 func _on_google_pressed() -> void:
+	# v9: a second tap while a sign-in is already in flight is a
+	# no-op — the button is disabled while pending, but RETRY /
+	# direct calls can re-enter here, and a second native begin
+	# while the chooser is showing must never restart it.
+	if _google_pending:
+		return
 	_set_message(_error_label, "")
 	if not Supabase.configured:
 		_set_message(_error_label, "Google sign-in is not connected yet — register with your Gmail above.")
@@ -686,7 +692,14 @@ func _on_google_pressed() -> void:
 	# but the ordering is correct either way.)
 	_set_google_pending(true, true)
 	if Accounts.begin_native_google_sign_in():
-		_set_message(_info_label, "Connecting to Google — pick your account, then you're in.")
+		# v9: only say "Connecting…" while the flow is STILL
+		# pending — a fast native failure (mock fail mode, or a
+		# plugin that answers at once) finishes inside begin and
+		# _on_google_finished already showed the real error; the
+		# connecting line would otherwise overwrite the info area
+		# with a stale promise while the error sits below it.
+		if _google_pending:
+			_set_message(_info_label, "Connecting to Google — pick your account, then you're in.")
 		return
 	_set_google_pending(false)
 	if not Accounts.begin_google_sign_in():

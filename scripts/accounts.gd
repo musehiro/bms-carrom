@@ -317,6 +317,14 @@ func _handle_callback_error(uri: String) -> bool:
 	return true
 
 func _end_google_pending() -> void:
+	# v9: a native chooser run may still be waiting inside the
+	# wrapper (its 120 s wait outlives a CANCEL / timeout-end here) —
+	# release it, or the NEXT tap fails instantly with "already in
+	# progress" while the old chooser is still open. cancel() also
+	# asks the plugin to dismiss its chooser. A no-op when the run
+	# already resolved (the runner calls this after its await).
+	if _return_kind == "google_native" and _google_signin != null:
+		_google_signin.cancel()
 	_google_pending = false
 	_return_kind = ""
 	_link_mode = false # v8.2: a link flow ends with its return — the next Google tap starts fresh
@@ -1091,6 +1099,19 @@ func _run_native_google_sign_in() -> void:
 	var res := await _google_signin.sign_in(Supabase.google_client_id)
 	if run_id != _native_run_id:
 		return # cancelled or timed out while the chooser was open
+	# v9: the wrapper promises a Dictionary, but a plugin that dies
+	# mid-call must never take the runner down with it (a null res
+	# used to error on res.get with no google_finished and the
+	# button stuck on "Connecting to Google…") — treat anything
+	# else as a loud failure, exactly like a plugin failure.
+	if res is not Dictionary:
+		var kind0 := _return_kind
+		_end_google_pending()
+		if link:
+			google_link_finished.emit(false, "Google sign-in did not answer — try again, or use Gmail + code instead.")
+		else:
+			_emit_return_finished(false, "Google sign-in did not answer — try again, or use Gmail + code instead.", kind0)
+		return
 	var kind := _return_kind
 	_end_google_pending()
 	if not bool(res.get("ok", false)):
@@ -1605,6 +1626,9 @@ func sign_out() -> void:
 	Save.session_access_token = ""
 	Save.session_refresh_token = ""
 	Save.session_saved_at = 0
+	# v9 entry: sign-out is a fresh start for the next player — the
+	# login-choice screen shows again on the next launch.
+	Save.entry_choice_made = false
 	session_refresh_failed = false
 	Save.save()
 	Supabase.access_token = ""

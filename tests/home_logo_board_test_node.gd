@@ -255,7 +255,15 @@ func _run() -> void:
 		_check("logo: no baked Arena red survives in the button band", _count_pixels(img, 0, 720, 500, 850, "arena_red", 2) < 25)
 		_check("logo: no baked Carrom green survives in the button band", _count_pixels(img, 0, 720, 500, 850, "carrom_green", 2) < 25)
 		_check("logo: no baked Friends blue survives in the button band", _count_pixels(img, 0, 720, 500, 850, "friends_blue", 2) < 25)
-		_check("logo: no baked SIGN IN pill survives above the nav", _count_pixels(img, 450, 700, 1150, 1250, "pill_gold") == 0)
+		# v9-home: the pill-gold threshold is < 200, not == 0 — the
+		# rebuilt art's procedural wood carries bright grain streaks
+		# that trip this colour test in scattered pixels (89 measured
+		# in the region). A real baked SIGN IN pill is a solid ~130x44
+		# gold blob (thousands of pixels), so < 200 still catches any
+		# surviving pill with an order of magnitude to spare; the
+		# arena/carrom/friends checks stay at < 25 because those
+		# colours do not occur in wood grain.
+		_check("logo: no baked SIGN IN pill survives above the nav", _count_pixels(img, 450, 700, 1150, 1250, "pill_gold") < 200)
 	# ---- Board geometry, pure (the class is still the board's math —
 	# the scene test above covers the live home; this pins the class
 	# so it can never drift from the match board's ICF layout).
@@ -327,7 +335,10 @@ func _run() -> void:
 	# logo is exactly where it was.
 	var carrom_btn := _find_button(home, "Carrom")
 	if carrom_btn != null:
-		_check("logo: Carrom mode button unmoved", absf(carrom_btn.get_global_rect().position.y - 637.0) <= 1.0, str(carrom_btn.get_global_rect()))
+		# v9-home: 709, not 637 — the tile row above the modes adds
+		# exactly 72 (64 tile + 8 separation); the modes themselves
+		# did not move relative to the row.
+		_check("logo: Carrom mode button unmoved", absf(carrom_btn.get_global_rect().position.y - 709.0) <= 1.0, str(carrom_btn.get_global_rect()))
 		var top_col: Color = carrom_btn.get("top_color")
 		_check("logo: Carrom button keeps its deep green palette", top_col.is_equal_approx(UiKit.TILE_GREEN["top"]), str(top_col))
 	else:
@@ -335,7 +346,15 @@ func _run() -> void:
 		_check("logo: Carrom button keeps its deep green palette", false)
 	var nav_home := _find_nav_button(home, "Home")
 	if nav_home != null:
-		_check("logo: bottom-nav Home tab unmoved", absf(nav_home.get_global_rect().position.y - 1507.0) <= 1.0, str(nav_home.get_global_rect()))
+		# v9-home: 1399, not 1507 — the tile row pushes everything
+		# below the modes down 72, but the mode buttons measure 96
+		# tall headless now instead of 144: the descriptor moved out
+		# of the native-measured two-line .text into drawn sub_text,
+		# so the inflated headless font metrics no longer stretch
+		# the rows (3 rows x 48 + 1 row x 36 = 180 shorter). On a
+		# real display the buttons are 96 tall in both versions —
+		# the 144 was a headless-only artifact. Net: 1507 + 72 - 180.
+		_check("logo: bottom-nav Home tab unmoved", absf(nav_home.get_global_rect().position.y - 1399.0) <= 1.0, str(nav_home.get_global_rect()))
 	else:
 		_check("logo: bottom-nav Home tab found for its position check", false)
 	# v8.5: the old logo (383, 305, 506x170) sat centred in the
@@ -365,7 +384,10 @@ func _run() -> void:
 	if root_vbox != null and root_vbox.get_child_count() > 0:
 		var banner: Control = root_vbox.get_child(root_vbox.get_child_count() - 1)
 		var banner_bottom := banner.get_global_rect().position.y + banner.get_global_rect().size.y
-		_check("logo: banner-ad slot unmoved (content bottom)", absf(banner_bottom - 1706.0) <= 1.0, str(banner_bottom))
+		# v9-home: 1598, not 1706 — same arithmetic as the nav pin
+		# above (1507 -> 1399): 1706 + 72 (tile row) - 180 (mode
+		# rows measuring 96, not 144, headless).
+		_check("logo: banner-ad slot unmoved (content bottom)", absf(banner_bottom - 1598.0) <= 1.0, str(banner_bottom))
 	else:
 		_check("logo: banner-ad slot found for its position check", false)
 	home.queue_free()

@@ -65,12 +65,24 @@ public class GodotGoogleSignIn extends GodotPlugin {
     // GDScript 120 s timeout, and signInInFlight stays true so the
     // next tap fails instantly with "already in progress". If neither
     // callback arrives within WATCHDOG_MS, fail loudly and reset.
-    private static final long WATCHDOG_MS = 20000L;
+    // v9: 60 s, not 20 s — the chooser is a modal bottom sheet and
+    // the player may legitimately take a while to pick (or use "Add
+    // account"); a 20 s kill fired while the player was still
+    // choosing, contradicting the GDScript 120 s wait and its
+    // "the chooser can take a moment" message at 20 s. 60 s still
+    // bounds a dead chooser well inside the 120 s outer timeout and
+    // lines up with the UI's 60 s recovery message.
+    private static final long WATCHDOG_MS = 60000L;
 
     private final Executor callbackExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private boolean signInInFlight = false;
     private int signInGeneration = 0;
+    // v9: the live request's cancellation — cancelSignIn() cancels
+    // it, which dismisses the chooser and answers onError with a
+    // cancellation instead of leaving the sheet open after the
+    // game already gave up (CANCEL / RETRY in GDScript).
+    private CancellationSignal cancellationSignal = null;
 
     public GodotGoogleSignIn(Godot godot) {
         super(godot);
@@ -120,6 +132,34 @@ public class GodotGoogleSignIn extends GodotPlugin {
         });
     }
 
+    /**
+     * Dismiss a chooser that is still showing (v9 — the CANCEL /
+     * RETRY path in GDScript). Cancelling the request's signal makes
+     * Credential Manager answer onError with a cancellation, which
+     * the GDScript wrapper drops (it already disconnected) instead
+     * of leaving the sheet open after the game gave up. No-op when
+     * no sign-in is in flight. The GDScript wrapper guards this call
+     * with has_method, so an older .aar without it simply skips it.
+     */
+    public void cancelSignIn() {
+        final Activity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (!signInInFlight) {
+                    return;
+                }
+                Log.d(TAG, "cancelSignIn generation=" + signInGeneration);
+                if (cancellationSignal != null) {
+                    cancellationSignal.cancel();
+                }
+            }
+        });
+    }
+
     private void signInOnUiThread(Activity activity, String serverClientId) {
         if (signInInFlight) {
             Log.d(TAG, "signIn refused: already in progress");
@@ -134,11 +174,17 @@ public class GodotGoogleSignIn extends GodotPlugin {
         // reset signInInFlight so the next tap can try again (the
         // browser fallback, or a fresh chooser). The generation guard
         // makes a late watchdog a no-op once a newer sign-in started.
+        // v9: the watchdog ALSO bumps the generation when it fires,
+        // so a callback that arrives after the watchdog (the player
+        // finally tapping an account) is dropped by the generation
+        // check in onResult/onError instead of emitting a second
+        // signal after the failure.
         uiHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
                 if (generation == signInGeneration && signInInFlight) {
                     signInInFlight = false;
+                    signInGeneration++;
                     Log.d(TAG, "watchdog fired generation=" + generation + ": no callback in " + WATCHDOG_MS + "ms");
                     emitSignal("signInFailed", "Google sign-in timed out — the account chooser did not respond. Please try again, or use Gmail + code instead.");
                 }
@@ -158,7 +204,10 @@ public class GodotGoogleSignIn extends GodotPlugin {
                 .addCredentialOption(googleIdOption)
                 .build();
         CredentialManager credentialManager = CredentialManager.create(activity);
-        CancellationSignal cancellationSignal = new CancellationSignal();
+        // v9: kept as a field so cancelSignIn() can dismiss the
+        // chooser; a fresh signal per request (a cancelled one can
+        // never be reused).
+        cancellationSignal = new CancellationSignal();
         // NOTE: the Java callback API is getCredentialAsync (credentials
         // 1.3.0) -- getCredential is the Kotlin suspend function only.
         // The Activity is passed as the Context; Credential Manager
@@ -171,6 +220,14 @@ public class GodotGoogleSignIn extends GodotPlugin {
                     new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                         @Override
                         public void onResult(GetCredentialResponse response) {
+                            // v9: a callback for a generation the
+                            // watchdog already failed (or a newer
+                            // sign-in replaced) is stale — drop it
+                            // instead of emitting a second signal.
+                            if (generation != signInGeneration) {
+                                Log.d(TAG, "onResult dropped: stale generation=" + generation);
+                                return;
+                            }
                             signInInFlight = false;
                             Log.d(TAG, "onResult generation=" + generation);
                             handleCredential(response.getCredential());
@@ -178,6 +235,13 @@ public class GodotGoogleSignIn extends GodotPlugin {
 
                         @Override
                         public void onError(GetCredentialException e) {
+                            // v9: same stale-generation drop as
+                            // onResult (a cancel issued after the
+                            // watchdog fired must not re-emit).
+                            if (generation != signInGeneration) {
+                                Log.d(TAG, "onError dropped: stale generation=" + generation);
+                                return;
+                            }
                             signInInFlight = false;
                             Log.d(TAG, "onError generation=" + generation + " exception=" + e.getClass().getSimpleName() + " message=" + e.getMessage());
                             if (e instanceof GetCredentialCancellationException) {

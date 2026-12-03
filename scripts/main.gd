@@ -5,15 +5,19 @@ extends Control
 ## handles the --shot=... screenshot mode used for verification.
 
 var _home: HomeScreen = null
+var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
 var _mode: PlayMenuScreen = null
 var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
 var _match: MatchScreen = null
 var _auth: AuthScreen = null
+var _entry: EntryScreen = null # v9 entry: the login-choice screen — null when not showing
+var _name_sheet_entry_flow := false # the open name sheet belongs to the entry flow (cancel goes home, not back to the entry screen)
 var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
 var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
 var _link_sheet: Control = null # v8.2: the "SAVE YOUR PROGRESS" link sheet — null when not showing
 var _link_sheet_state: Dictionary = {} # v8.2: its live refs (error label, google button, state) while open
+var _link_native_failed_once := false # v9: the last native link attempt failed — the NEXT tap goes to the browser path instead of straight back into the same native chooser that just failed (one-shot; clears on use or on a link success). The auth screen already had this memory (_native_failed_once); the SAVE YOUR PROGRESS sheet did not, so it retried a failing native path forever.
 var _searching: Control = null
 var _search_table := 0 # matchmaking band for the current search (Stakes.band_for_stake)
 var _search_stake := 0 # chosen stake for the current search
@@ -62,6 +66,13 @@ var _last_tour_stake := 0 # the stake of the last World Tour match (rematch reus
 var _coin_loop_return := "" # v11 coin loop: "online" while a broke-panel
 # ad is in flight — when it pays and the balance covers MIN_STAKE, the
 # player is offered the return to matchmaking. "" otherwise.
+# v9 rewards: the Coin Rewards popup (open while a win's bonus ad is
+# in flight) and the victory-chest popup (open after a win). Null
+# otherwise; _clear() frees them with the other children, so these
+# refs are nulled in their closed handlers.
+var _coin_rewards: CoinRewardsPopup = null
+var _chest_popup: Chests = null
+var _chest_just_awarded := false # this win put a chest in a slot
 var _search_bot_button: Button = null
 var _search_status: Label = null
 var _lan_hosts_box: VBoxContainer = null # join popup: found-host buttons
@@ -115,11 +126,14 @@ func _ready() -> void:
 	if _shot_mode != "":
 		_run_shot_mode()
 		return
-	# v8.2: the loading screen runs on EVERY launch (fresh install
-	# included) — crown logo, live mini board, real 0–100 gold bar —
-	# with sign-in as a step, then STRAIGHT TO HOME. No prompt, no
-	# auth gate. The bar moves at real step boundaries, from 0 to a
-	# full 100 (held briefly) before home — never a half bar.
+	# v9 entry: the loading screen runs on EVERY launch (fresh
+	# install included) — crown logo, live mini board, real 0–100
+	# gold bar — with sign-in as a step, then home. On a FRESH
+	# install (no saved session, no established identity) the
+	# login-choice screen comes first — Google or Guest — and the
+	# launch continues from the player's choice. The bar moves at
+	# real step boundaries, from 0 to a full 100 (held briefly)
+	# before home — never a half bar.
 	_show_loading("LOADING GAME", "Starting…")
 	_loading.set_progress(0.0)
 	# F9: the loading screen is visible now — safe to start the
@@ -144,8 +158,24 @@ func _ready() -> void:
 			_show_auth()
 			_auth.show_notice("Your sign-in expired — sign in again to restore your coins and level.")
 			return
-	else:
-		# No saved session: sign in ANONYMOUSLY — the guest identity
+	elif EntryScreen.needs_entry_screen():
+		# Fresh install, no established identity: the login-choice
+		# screen — Google first, Guest second, never a wall. The
+		# launch continues from the player's choice (Guest ->
+		# _continue_launch; Google -> name-pick when needed, then
+		# home). The loading screen stays mounted underneath; the
+		# entry screen covers it.
+		_show_entry()
+		return
+	await _continue_launch()
+
+## The launch tail after identity is settled (session restored, or
+## the entry choice made, or no gate at all): anonymous sign-in when
+## there is still no session (the guest identity for this install),
+## then the loading bar to 100 and home.
+func _continue_launch() -> void:
+	if not Accounts.has_identity():
+		# No session: sign in ANONYMOUSLY — the guest identity
 		# for this install (Supabase anonymous sign-in). A failure is
 		# NOT fatal: the player still reaches home and plays locally
 		# (bot games need no identity at all); the next online tap
@@ -256,11 +286,14 @@ func _clear() -> void:
 	for c in get_children():
 		c.queue_free()
 	_home = null
+	_profile = null # v9-home: freed with the children above, like _home
 	_mode = null
 	_loading = null
 	_nearby = null
 	_match = null
 	_auth = null
+	_entry = null # freed with the children above, like _auth
+	_name_sheet_entry_flow = false
 	_name_sheet = null # freed with the children above, like _auth
 	_pending_online_then = Callable()
 	_link_sheet = null
@@ -296,13 +329,14 @@ func _clear() -> void:
 	_search_mode = ""
 
 # ------------------------------------------------------- auth (v8.2)
-# v8.2: no first-launch prompt, no auth gate — everyone is already in
-# as an anonymous guest by the time home shows. The auth screen is
-# only ever reached FROM home: SIGN IN (a returning Google player)
-# or the SAVE banner's link sheet. Its BACK TO HOME button returns
-# home without signing in; its Google / Gmail flows complete into
-# _on_auth_done, which goes home (and opens the name sheet when the
-# sign-in adopted a provider name that was already taken).
+# v9 entry: the FIRST screen on a fresh install is the login-choice
+# screen (EntryScreen — Google first, Guest second). The auth screen
+# is only ever reached FROM home (SIGN IN / SAVE banner) or from the
+# entry screen's "Gmail + code instead" escape. Its BACK TO HOME
+# button returns home without signing in; its Google / Gmail flows
+# complete into _on_auth_done, which goes home (and opens the name
+# sheet when the sign-in adopted a provider name that was already
+# taken).
 
 func _show_auth() -> void:
 	_clear()
@@ -314,6 +348,67 @@ func _show_auth() -> void:
 
 func _on_auth_done() -> void:
 	Friends.start_listening()
+	_show_home()
+
+# ------------------------------------------- entry screen (v9 entry)
+# The login choice on a fresh install. Mounted ON TOP of the loading
+# screen (no _clear — the loading bar is still needed by the Guest
+# continuation). Google sign-in completes into
+# _on_entry_google_signed_in; Guest continues the launch as the
+# anonymous guest, exactly as the old straight-to-home flow did.
+
+func _show_entry() -> void:
+	if _entry != null:
+		return
+	_entry = EntryScreen.new()
+	add_child(_entry)
+	_entry.google_signed_in.connect(_on_entry_google_signed_in)
+	_entry.guest_chosen.connect(_on_entry_guest_chosen)
+	_entry.gmail_code_chosen.connect(_on_entry_gmail_code_chosen)
+
+## Guest: the choice is remembered (a guest who has not named
+## themselves yet is NOT shown the login wall on every launch),
+## then the launch continues as the anonymous guest.
+func _on_entry_guest_chosen() -> void:
+	Save.entry_choice_made = true
+	Save.save()
+	_continue_launch()
+
+## "Sign in with Gmail + code instead": the full auth screen takes
+## it from here (SIGN IN tab). A Google return still pending is
+## cancelled first — one pending return at a time. The choice is
+## remembered: they chose to sign in rather than play as a guest.
+func _on_entry_gmail_code_chosen() -> void:
+	Accounts.cancel_pending_return()
+	Save.entry_choice_made = true
+	Save.save()
+	_show_auth()
+	_auth._set_mode("signin")
+
+## Google sign-in completed (native chooser or browser — the screen
+## owns that pair; Accounts already claimed/restored the cloud
+## profile via _complete_sign_in). A name already linked to this
+## Gmail was restored by that tail, so the player goes straight
+## home; otherwise the name-pick sheet opens right here — the name
+## is picked ONCE, claimed through the claim RPC (taken names are
+## refused with the suggested variant, never written locally).
+func _on_entry_google_signed_in() -> void:
+	Save.entry_choice_made = true
+	Save.save()
+	if Save.player_name == "" or Save.player_name == "Player" or Accounts.link_name_suggestion != "":
+		_name_sheet_entry_flow = true
+		_show_name_sheet(_finish_entry_to_home, Accounts.link_name_suggestion)
+		return
+	_finish_entry_to_home()
+
+## Entry flow done: the suggested variant (if any) is consumed —
+## the name is claimed now, so home must NOT re-open the sheet for
+## it — then home.
+func _finish_entry_to_home() -> void:
+	Accounts.link_name_suggestion = ""
+	_name_sheet_entry_flow = false
+	Save.entry_choice_made = true
+	Save.save()
 	_show_home()
 
 
@@ -390,6 +485,12 @@ func _on_name_sheet_saved(p_name: String) -> void:
 	if bool(res.get("ok", false)):
 		var then := _pending_online_then
 		_close_name_sheet()
+		# v9-home: a rename lands here too (then is invalid then) —
+		# refresh home and the profile so the new name shows at once.
+		if _home != null:
+			_home.refresh()
+		if _profile != null:
+			_profile.refresh()
 		if then.is_valid():
 			then.call()
 		return
@@ -402,6 +503,14 @@ func _on_name_sheet_saved(p_name: String) -> void:
 	_name_sheet.show_error(String(res.get("error", "Could not save that name — try again.")))
 
 func _on_name_sheet_cancelled() -> void:
+	if _name_sheet_entry_flow:
+		# Entry flow: the player is already signed in with Google —
+		# cancelling the name-pick is "not now", not a wall. Home;
+		# the online gate asks for a name again on the first online
+		# tap. The pending online action is dropped — stay home.
+		_close_name_sheet()
+		_finish_entry_to_home()
+		return
 	_close_name_sheet() # the pending online action is dropped — stay home
 
 func _close_name_sheet() -> void:
@@ -409,6 +518,39 @@ func _close_name_sheet() -> void:
 		_name_sheet.queue_free()
 		_name_sheet = null
 	_pending_online_then = Callable()
+
+## v9-home: the profile screen, opened from the home avatar. An
+## overlay over home (not a screen switch — _clear frees it with
+## the other children). The equipment pencils close the profile
+## and open the shop at the matching tab; the edit pencil opens
+## the name sheet in rename mode (see below).
+func _show_profile() -> void:
+	if _profile != null:
+		return
+	_profile = ProfileScreen.new()
+	add_child(_profile)
+	_profile.closed.connect(_close_profile)
+	_profile.rename_name_requested.connect(_on_profile_rename_requested)
+	_profile.open_strikers_requested.connect(func() -> void:
+		_close_profile()
+		_open_shop_at("strikers"))
+	_profile.open_boards_requested.connect(func() -> void:
+		_close_profile()
+		_open_shop_at("boards"))
+
+func _close_profile() -> void:
+	if _profile != null:
+		_profile.queue_free()
+		_profile = null
+
+## v9-home: rename mode — the name sheet pre-filled with the current
+## name. The claim RPC updates the caller's own row (see
+## ProfileScreen.rename_supported), so this really renames; a taken
+## name shows the sheet's error + suggested variant, exactly like
+## the first-claim flow. On save, _on_name_sheet_saved refreshes
+## home and the profile, so the new name shows at once.
+func _on_profile_rename_requested() -> void:
+	_show_name_sheet(Callable(), Save.player_name)
 
 ## v8.2: "SAVE YOUR PROGRESS" — the home banner's sheet. One gold
 ## button (Continue with Google) + Cancel. Native chooser first,
@@ -447,16 +589,28 @@ func _show_link_sheet() -> void:
 func _on_link_google_pressed() -> void:
 	if _link_sheet == null:
 		return
+	# v9: a second tap while a link is already in flight is a
+	# no-op — the button is disabled while pending, but the press
+	# can re-enter (keyboard / double-tap), and a second native
+	# begin while the chooser is showing must never restart it.
+	if bool(_link_sheet_state.get("pending", false)):
+		return
 	var state: Dictionary = _link_sheet_state
 	(state["error"] as Label).visible = false
 	(state["signin"] as Button).visible = false
 	(state["google"] as Button).disabled = true
 	(state["google"] as Button).text = "Linking…"
 	_link_sheet_state["pending"] = true
+	# v9: native first, unless it failed last time — then the
+	# browser path is the way in now (one-shot: the flag clears,
+	# so the tap after that tries native again).
+	var use_native := Accounts.native_google_available() and not _link_native_failed_once
+	_link_sheet_state["native"] = use_native
 	var started := false
-	if Accounts.native_google_available():
+	if use_native:
 		started = Accounts.begin_native_google_link()
 	else:
+		_link_native_failed_once = false
 		started = await Accounts.begin_google_link()
 	if _link_sheet == null:
 		return # the sheet was closed while the browser URL was fetched
@@ -485,6 +639,7 @@ func _on_google_link_finished(ok: bool, message: String) -> void:
 		return
 	var state: Dictionary = _link_sheet_state
 	if ok:
+		_link_native_failed_once = false
 		_close_link_sheet()
 		_toast("Progress saved to your Google account.")
 		if _home != null:
@@ -500,6 +655,12 @@ func _on_google_link_finished(ok: bool, message: String) -> void:
 		(state["signin"] as Button).visible = true
 	else:
 		(state["error"] as Label).text = message
+		# v9: a NATIVE failure arms the browser fallback for the
+		# next tap (and says so) — without this the sheet retried
+		# the same failing native chooser on every tap.
+		if bool(state.get("native", false)):
+			_link_native_failed_once = true
+			(state["error"] as Label).text = message + " Tap Continue with Google again to try your browser instead."
 	(state["error"] as Label).visible = true
 
 func _close_link_sheet() -> void:
@@ -512,6 +673,55 @@ func _close_link_sheet() -> void:
 		_link_sheet.queue_free()
 		_link_sheet = null
 		_link_sheet_state = {}
+
+# ------------------------------------------------------- v9 rewards
+## Match exit goes through the rewards chain, then home:
+##   1. ANY win awards a victory chest (if a slot is free).
+##   2. A win WITH a pot shows the Coin Rewards popup first (bonus
+##      spinner + rewarded ad). A win with a 0 pot (solo practice)
+##      skips it — there is nothing to multiply.
+##   3. After a win, the chest popup shows the slots (and, when all
+##      four were already full, says honestly that no chest was won).
+##   4. Home. A loss/draw goes straight home — no popups.
+## The interstitial policy is untouched: Ads.maybe_show_interstitial
+## still runs exactly where it ran before, from the result screen.
+func _on_match_exit_to_home() -> void:
+	var won := false
+	var pot := 0
+	if _match:
+		won = _match.last_result_won
+		pot = _match.last_result_pot
+	_chest_just_awarded = false
+	if won:
+		_chest_just_awarded = Chests.award_win()
+	if won and pot > 0:
+		_show_coin_rewards(pot)
+		return
+	_show_chest_popup_or_home()
+
+func _show_coin_rewards(pot: int) -> void:
+	_coin_rewards = CoinRewardsPopup.new()
+	add_child(_coin_rewards)
+	_coin_rewards.setup(pot)
+	_coin_rewards.closed.connect(_on_coin_rewards_closed)
+
+func _on_coin_rewards_closed() -> void:
+	_coin_rewards = null
+	_show_chest_popup_or_home()
+
+func _show_chest_popup_or_home() -> void:
+	var won := _match != null and _match.last_result_won
+	if not won:
+		_show_home()
+		return
+	_chest_popup = Chests.new()
+	add_child(_chest_popup)
+	_chest_popup.setup(_chest_just_awarded)
+	_chest_popup.closed.connect(_on_chest_popup_closed)
+
+func _on_chest_popup_closed() -> void:
+	_chest_popup = null
+	_show_home()
 
 func _show_home() -> void:
 	_vs_cancelled_match_id = ""
@@ -532,6 +742,8 @@ func _show_home() -> void:
 	# unavailable — never a dead button); Home refreshes; Equipment
 	# and Store open the shop at its two tabs.
 	_home.nav_friends.connect(_open_friends_invite)
+	# v9-home: tapping the avatar opens the profile screen.
+	_home.profile_requested.connect(_show_profile)
 	_home.nav_leaderboard.connect(func() -> void:
 		if PlayGames.is_available():
 			PlayGames.show_leaderboard()
@@ -853,6 +1065,9 @@ class LoadingScreen:
 	extends Control
 	var _bar: ProgressBar
 	var _status: Label
+	var _tip_label: Label # v9 theme: rotating tip line under the bar
+	var _tip_index := 0 # which UiKit.LOADING_TIPS entry is showing
+	var _tip_t := 0.0 # seconds the current tip has been up
 	var _board_holder: Control
 	var _mini: BoardView
 	var _target := 1.0 # where the bar is heading (set_progress sets this)
@@ -934,6 +1149,15 @@ class LoadingScreen:
 		_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_status.add_theme_color_override("font_color", Color(0.96, 0.95, 0.92))
 		vb.add_child(_status)
+		# v9 theme: rotating tip line under the bar (our own slider /
+		# aim / queen-rule tips, a new one every few seconds — the
+		# loading screen is on screen long enough to read one or two).
+		_tip_label = UiKit.muted_label(UiKit.loading_tip(0), 18)
+		_tip_label.name = "TipLabel"
+		_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_tip_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		vb.add_child(_tip_label)
 
 	## Resize the mini board to the real viewport (home.gd pattern):
 	## as wide as fits after the logo + title + bar chrome.
@@ -987,6 +1211,13 @@ class LoadingScreen:
 		if _shown < _target:
 			_shown = minf(_target, _shown + delta / MIN_VISIBLE_S)
 			_bar.value = _shown * 100.0
+		# v9 theme: rotate the tip line every few seconds.
+		_tip_t += delta
+		if _tip_t >= UiKit.TIP_ROTATE_S:
+			_tip_t = 0.0
+			_tip_index += 1
+			if _tip_label != null:
+				_tip_label.text = UiKit.loading_tip(_tip_index)
 
 ## Show the loading screen (no timer — the caller drives what happens
 ## next). The screenshot mode uses this to capture the screen itself.
@@ -1015,7 +1246,7 @@ func _start_solo(difficulty: int) -> void:
 	var names := ["Easy Bot", "Medium Bot", "Hard Bot"]
 	_match.setup("solo", difficulty, 0, names[difficulty], difficulty + 1, null)
 	add_child(_match)
-	_match.exit_to_home.connect(_show_home)
+	_match.exit_to_home.connect(_on_match_exit_to_home)
 	_match.rematch_requested.connect(_start_solo_direct)
 
 ## v10 direct Solo: no difficulty choice — a random bot (Easy / Medium /
@@ -1127,7 +1358,7 @@ func _start_tour_match(bot: Dictionary, stake: int) -> void:
 	var opp_stake := WorldTour.mirror_stake(stake)
 	_match.setup("tour", int(bot.get("skill", 3)), 0, "%s (BOT)" % String(bot.get("name", "?")), int(bot.get("level", 1)), null, -1, stake, opp_stake, false)
 	add_child(_match)
-	_match.exit_to_home.connect(_show_home)
+	_match.exit_to_home.connect(_on_match_exit_to_home)
 	# Rematch: same stake, a NEW random bot — no roster, no picker.
 	_match.rematch_requested.connect(func() -> void: _start_tour_random(_last_tour_stake))
 
@@ -1685,6 +1916,9 @@ func _show_vs_search() -> void:
 	_vs = VsPairingScreen.new()
 	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table)
 	_vs.back_pressed.connect(_cancel_vs_search)
+	# v9 theme: a 2v2 Invite button on the VS screen opens the friend
+	# search/invite box (never a dead button).
+	_vs.invite_slot_chosen.connect(_on_vs_invite_slot_chosen)
 	add_child(_vs)
 	_vs_active = true
 	_vs_pot = 0
@@ -1704,6 +1938,14 @@ func _return_after_vs() -> void:
 	if (_mode != null and is_instance_valid(_mode)) or (_home != null and is_instance_valid(_home)):
 		return
 	_open_mode_choice()
+
+## v9 theme: a 2v2 VS Invite button was tapped — the random search (if
+## any) is cancelled cleanly first, then the friend search/invite box
+## opens so the player can pick a partner. Never a dead button.
+func _on_vs_invite_slot_chosen(_seat: int) -> void:
+	if _vs_active:
+		_cancel_vs_search()
+	_open_friends_invite()
 
 ## Cancel a random search from the VS BACK button: drop the queue row
 ## (a cancelled search is never matched), drop the connection, close
@@ -1933,7 +2175,7 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 	# bar (set before add_child so _ready()'s HUD build sees it).
 	_match.pot_from_pairing = pot
 	add_child(_match)
-	_match.exit_to_home.connect(_show_home)
+	_match.exit_to_home.connect(_on_match_exit_to_home)
 	# Rematch goes back to the stake picker — the player chooses a fresh
 	# stake for every online match.
 	_match.rematch_requested.connect(func() -> void: _show_online_stake())
@@ -2008,7 +2250,7 @@ func _on_play_bot_from_search() -> void:
 	_match = MatchScreen.new()
 	_match.setup("solo", 1, 0, "BOT (Practice)", 1, null, -1, 0, 0, true)
 	add_child(_match)
-	_match.exit_to_home.connect(_show_home)
+	_match.exit_to_home.connect(_on_match_exit_to_home)
 	_match.rematch_requested.connect(_start_solo_direct)
 	_toast("Practice vs BOT — clearly labelled, no coins at stake.")
 
@@ -2222,6 +2464,13 @@ func _on_watch_ad_daily() -> void:
 ##    win-double) pays one tier per ad, on top of unlocking its own
 ##    reward — unchanged.
 func _on_rewarded_earned(reason: String, simulated: bool) -> void:
+	# v9 rewards: the Coin Rewards bonus is granted ONLY by the popup,
+	# and only after its ad earned — never the ladder. Forward and
+	# return so the generic ladder grant below never double-pays it.
+	if reason == CoinRewardsPopup.REWARDED_REASON:
+		if is_instance_valid(_coin_rewards):
+			_coin_rewards.on_ad_earned(simulated)
+		return
 	var sim := " (test ad simulated)" if simulated else ""
 	if reason == "coins":
 		# FREE COINS ladder: count this ad toward the current tier.
@@ -2299,6 +2548,12 @@ func _on_rewarded_earned(reason: String, simulated: bool) -> void:
 				_show_online_stake()
 
 func _on_rewarded_failed(reason: String) -> void:
+	# v9 rewards: the popup shows its own error and stays open for a
+	# retry — no toast, no grant.
+	if reason == CoinRewardsPopup.REWARDED_REASON:
+		if is_instance_valid(_coin_rewards):
+			_coin_rewards.on_ad_failed()
+		return
 	if reason == "broke_coins":
 		# v11 coin loop: the recovery ad failed — no return to queue;
 		# the player stays broke and can retry from the broke panel.

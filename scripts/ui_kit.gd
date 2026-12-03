@@ -18,6 +18,78 @@ static func full_rect(c: Control) -> void:
 
 const GOLD := Color(0.83, 0.69, 0.22)
 const GOLD_LIGHT := Color(0.91, 0.78, 0.40)
+
+## v9 theme — deep-red + gold (our own values for the deep-red menus:
+## #6E1420 top -> #3D0A12 bottom). The gradient background, the gold
+## title and the deep-red popup dim below all share these, so the VS
+## screen, the loading screen and the popups read as one theme.
+const DEEP_RED_TOP := Color(0.431, 0.078, 0.125) # #6E1420
+const DEEP_RED_BOTTOM := Color(0.239, 0.039, 0.071) # #3D0A12
+const DEEP_RED_DIM := Color(0.239, 0.039, 0.071, 0.62) # deep-red popup dim
+const GOLD_OUTLINE_DARK := Color(0.15, 0.05, 0.05) # outline behind gold titles
+
+## v9 theme — rotating loading-screen tips (our own wording: slider /
+## aim / queen-rule tips). The reference splash rotates tips at the
+## bottom; ours rotate the same way, next to the 0-100 bar.
+const LOADING_TIPS := [
+	"Tip: Drag the striker along the baseline to line up your shot.",
+	"Tip: Use a second finger for precision striker control.",
+	"Tip: Cover the queen with one of your own coins on the very next shot.",
+	"Tip: Pocket the queen only after you have pocketed one of your own coins.",
+	"Tip: Aim with the guide line — tap AIM to switch it on or off.",
+	"Tip: Win matches to win chests and coins.",
+	"Tip: Practise against the computer in Solo mode.",
+]
+const TIP_ROTATE_S := 4.0 # a tip stays up a few seconds, then rotates
+
+## Loading tip by index, wrapping around (the loading screen rotates
+## through them; tests read this instead of the screen itself).
+static func loading_tip(index: int) -> String:
+	if LOADING_TIPS.is_empty():
+		return ""
+	return LOADING_TIPS[posmod(index, LOADING_TIPS.size())]
+
+## Vertical deep-red gradient texture (top -> bottom), shared by the
+## screen background helper and the tests (which read the colours back).
+static func deep_red_gradient_texture() -> GradientTexture2D:
+	var grad := Gradient.new()
+	grad.set_color(0, DEEP_RED_TOP)
+	grad.set_color(1, DEEP_RED_BOTTOM)
+	var tex := GradientTexture2D.new()
+	tex.width = 2
+	tex.height = 256
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	tex.gradient = grad
+	return tex
+
+## Deep-red gradient screen background: a full-rect TextureRect that
+## paints the vertical deep-red gradient behind a screen (VS screen,
+## result/pause popups' parent screens). Mouse-transparent, so it never
+## eats taps meant for the controls above it.
+static func red_gradient_background() -> TextureRect:
+	var bg := TextureRect.new()
+	bg.texture = deep_red_gradient_texture()
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	full_rect(bg)
+	return bg
+
+## Gold title: big Baloo 2 Bold in GOLD_LIGHT with a dark outline, so
+## it reads on the deep-red gradient (the reference's gold "VS" and
+## menu titles, in our own font + colours).
+static func gold_title(text: String, font_size: int = 40) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", preload("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", GOLD_LIGHT)
+	l.add_theme_color_override("font_outline_color", GOLD_OUTLINE_DARK)
+	l.add_theme_constant_override("outline_size", maxi(4, font_size / 8))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return l
 ## v10: bright vivid-teal panels (was near-black 0.08,0.09,0.12) — the
 ## whole game interior is brighter now; white text stays readable.
 const PANEL := Color(0.06, 0.34, 0.36, 0.97)
@@ -194,13 +266,17 @@ static func red_x_button() -> Button:
 ## autowraps instead of forcing the panel wider than the viewport.
 ## Existing callers pass ≤580×620, so the clamp is a no-op for them
 ## at 720×1280; only a too-long title reflows to two lines.
-static func popup_window(title: String, size: Vector2) -> Dictionary:
+## v9 theme: `dim_color` (default the current black 0.6) lets a popup
+## sit on a deep-red tint instead of plain black — pass
+## UiKit.DEEP_RED_DIM for result/pause/settings popups on the
+## deep-red theme. The default keeps every existing popup unchanged.
+static func popup_window(title: String, size: Vector2, dim_color: Color = Color(0, 0, 0, 0.6)) -> Dictionary:
 	var vp := Vector2(720, 1280)
 	if Engine.get_main_loop() is SceneTree:
 		vp = (Engine.get_main_loop() as SceneTree).root.size
 	size = Vector2(minf(size.x, vp.x - 48.0), minf(size.y, vp.y - 48.0))
 	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
+	dim.color = dim_color
 	UiKit.full_rect(dim)
 	var win := PanelContainer.new()
 	win.add_theme_stylebox_override("panel", panel_style(PANEL, GOLD, 18, 2))

@@ -38,6 +38,10 @@ extends Control
 ## show_found, matched -> cut to board, queue_failed -> close+toast).
 
 signal back_pressed
+## v9 theme (2v2): an empty partner slot's Invite button was tapped —
+## Main wires this to the friend search/invite box opener, so the
+## button is never dead. `seat` is the empty seat (my team's partner).
+signal invite_slot_chosen(seat: int)
 
 enum State { SEARCHING, FOUND, BURST, RAIN, PILE }
 
@@ -80,6 +84,52 @@ var _vs_label: Label = null
 var _sparkle_label: Label = null
 var _coin_layer: CoinLayer = null
 var _row: HBoxContainer = null
+var _tip_label: Label = null # v9 theme: tip line at the bottom
+var _mode_label: Label = null # v9 theme: "1 VS 1" / "2 VS 2 — DOUBLES"
+var invite_slots := false # v9 theme: 2v2 Invite buttons on empty partner slots
+
+## v9 theme — our own tips for the VS screen bottom line (own wording).
+const VS_TIPS := [
+	"Tip: Win matches to win chests",
+	"Tip: Cover the queen on the very next shot",
+	"Tip: Drag the striker along the baseline to aim",
+]
+
+## v9 theme — our OWN generic stage badge: a code-drawn shield (gold
+## border, deep-red fill) with the stage name as plain text. No
+## landmark art of any kind — no arches, no towers, no pagodas — just
+## the shield shape + the name.
+class StageBadge:
+	extends Control
+	var _name_label: Label = null
+
+	func _init(stage_name: String) -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(420, 92)
+		_name_label = UiKit.gold_title(stage_name, 30)
+		_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.full_rect(_name_label)
+		add_child(_name_label)
+
+	func set_stage_name(stage_name: String) -> void:
+		if _name_label != null:
+			_name_label.text = stage_name
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		# Shield outline: flat top, straight sides, point at the bottom.
+		var pts := PackedVector2Array([
+			Vector2(6, 8), Vector2(w - 6, 8),
+			Vector2(w - 6, h * 0.55), Vector2(w * 0.5, h - 6),
+			Vector2(6, h * 0.55)])
+		draw_colored_polygon(pts, Color(0.35, 0.06, 0.10, 0.96))
+		draw_polyline(pts + PackedVector2Array([pts[0]]), UiKit.GOLD, 4.0)
+		var inner := PackedVector2Array([
+			Vector2(14, 15), Vector2(w - 14, 15),
+			Vector2(w - 14, h * 0.55), Vector2(w * 0.5, h - 14),
+			Vector2(14, h * 0.55)])
+		draw_polyline(inner + PackedVector2Array([inner[0]]), Color(0.91, 0.78, 0.40, 0.55), 1.5)
 
 ## Code-drawn avatar card: gold frame + initial (real player) or grey
 ## silhouette (searching placeholder). No photo, no copied face — a
@@ -222,36 +272,42 @@ func _build() -> void:
 	if _built:
 		return
 	_built = true
-	# Background: our premium wood (same family as home/loading),
-	# dimmed so the gold cards read. No green felt, no skyline.
-	var bg := TextureRect.new()
-	bg.texture = preload("res://art/bg_home_wood.jpg")
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_SCALE
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiKit.full_rect(bg)
-	add_child(bg)
+	# v9 theme: deep-red gradient background (UiKit's own values) with
+	# a faint deep-red tint over it so the gold cards read. The old
+	# wood photo + black dim are gone from this screen.
+	add_child(UiKit.red_gradient_background())
 	var dim := ColorRect.new()
-	dim.color = Color(0.05, 0.03, 0.02, 0.55)
+	dim.color = Color(0.12, 0.02, 0.03, 0.30)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(dim)
 	add_child(dim)
-	# Arena banner (our own table name, not their city).
-	var banner := UiKit.title_label(table_name, 44)
-	banner.name = "ArenaBanner"
-	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	banner.offset_left = -360
-	banner.offset_right = 360
-	banner.offset_top = 64
-	banner.offset_bottom = 124
-	add_child(banner)
+	# Stage badge (v9 theme): our own shield + the table name as plain
+	# text — the arena banner, without any landmark art.
+	var badge := StageBadge.new(table_name)
+	badge.name = "ArenaBanner"
+	badge.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	badge.offset_left = -210
+	badge.offset_right = 210
+	badge.offset_top = 56
+	badge.offset_bottom = 148
+	add_child(badge)
 	var sub := UiKit.muted_label("RANDOM MATCH", 20)
 	sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	sub.offset_left = -360
 	sub.offset_right = 360
-	sub.offset_top = 126
-	sub.offset_bottom = 156
+	sub.offset_top = 152
+	sub.offset_bottom = 182
 	add_child(sub)
+	# Mode label (v9 theme): what kind of match this is, under the banner.
+	_mode_label = UiKit.muted_label("2 VS 2 — DOUBLES" if player_count == 4 else "1 VS 1", 22)
+	_mode_label.name = "ModeLabel"
+	_mode_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_mode_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_mode_label.offset_left = -360
+	_mode_label.offset_right = 360
+	_mode_label.offset_top = 184
+	_mode_label.offset_bottom = 214
+	add_child(_mode_label)
 	# VS row: left team | VS | right team, vertically centred.
 	_row = HBoxContainer.new()
 	_row.add_theme_constant_override("separation", 28)
@@ -262,7 +318,8 @@ func _build() -> void:
 	left_col.add_theme_constant_override("separation", 18)
 	left_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.add_child(left_col)
-	_vs_label = UiKit.title_label("VS", 76)
+	_vs_label = UiKit.gold_title("VS", 88)
+	_vs_label.name = "VsLabel"
 	_vs_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_vs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_row.add_child(_vs_label)
@@ -284,6 +341,19 @@ func _build() -> void:
 		_left_cards.append(_make_card(left_col, int(seat)))
 	for seat in _opp_team_seats:
 		_right_cards.append(_make_card(right_col, int(seat)))
+	# Tip line (v9 theme): our own tip, bottom centre above the colour
+	# announcement — above the pot label, clear of the BACK button.
+	_tip_label = UiKit.muted_label(VS_TIPS[0], 20)
+	_tip_label.name = "TipLabel"
+	_tip_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_tip_label.offset_left = -360
+	_tip_label.offset_right = 360
+	_tip_label.offset_top = -262
+	_tip_label.offset_bottom = -214
+	add_child(_tip_label)
 	# Pooled-total label, bottom centre — invisible until the burst
 	# fades it in (study: "5,000" fades in during the burst).
 	_pot_label = Label.new()
@@ -341,7 +411,9 @@ func _build() -> void:
 	_layout()
 	_refresh_cards()
 
-## One card column entry: avatar frame + name label underneath.
+## One card column entry: avatar frame + name label underneath, plus
+## (v9 theme, 2v2 only) a hidden "+ INVITE" button for an empty partner
+## slot — shown by _sync_invite_buttons when invite_slots is on.
 func _make_card(col: VBoxContainer, seat: int) -> Dictionary:
 	var wrap := VBoxContainer.new()
 	wrap.add_theme_constant_override("separation", 6)
@@ -358,7 +430,14 @@ func _make_card(col: VBoxContainer, seat: int) -> Dictionary:
 	nm.add_theme_color_override("font_color", UiKit.TEXT)
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(nm)
-	return {"view": av, "name_label": nm, "seat": seat}
+	var inv := UiKit.gold_button("+ INVITE", 20)
+	inv.name = "InviteButton"
+	inv.custom_minimum_size = Vector2(150, 56)
+	inv.visible = false
+	var inv_seat: int = seat
+	inv.pressed.connect(func() -> void: invite_slot_chosen.emit(inv_seat))
+	wrap.add_child(inv)
+	return {"view": av, "name_label": nm, "seat": seat, "invite_button": inv}
 
 func _layout() -> void:
 	if _row == null:
@@ -368,8 +447,8 @@ func _layout() -> void:
 		vp = get_viewport_rect().size
 	if vp.x <= 0.0 or vp.y <= 0.0:
 		return
-	# VS row centred: card columns ~150 px wide each side, VS ~110 px.
-	var row_w := 150.0 * 2.0 + 110.0 + 28.0 * 2.0 + 30.0
+	# VS row centred: card columns ~150 px wide each side, VS ~130 px.
+	var row_w := 150.0 * 2.0 + 130.0 + 28.0 * 2.0 + 30.0
 	_row.position = Vector2((vp.x - row_w) * 0.5, vp.y * 0.38)
 	_row.size = Vector2(row_w, 340.0)
 	if _back_button != null:
@@ -429,17 +508,55 @@ func _refresh_cards() -> void:
 			nm.text = my_name
 		else:
 			av.set_placeholder(placeholder_index, int(card["seat"]))
-			nm.text = "Searching"
+			# v9 theme: an empty partner slot with invites on reads as
+			# an invitation, not a search — "Invite a friend".
+			nm.text = "Invite a friend" if _is_invite_slot(card) else "Searching"
 	for card in _right_cards:
 		var av2: AvatarView = card["view"]
 		var nm2: Label = card["name_label"]
 		av2.set_placeholder(placeholder_index, int(card["seat"]))
 		nm2.text = "Searching"
+	_sync_invite_buttons()
 	if _back_button != null:
 		# The BACK button never hides while this screen is up — the
 		# player can cancel in SEARCHING and after the match is
 		# found alike (see the header: hiding it stranded the player).
 		_back_button.visible = true
+
+## v9 theme (2v2): turn the empty-partner Invite slots on or off.
+## Off by default — a random 4p search fills the partner seat from
+## matchmaking, so the slots only appear when the caller (an invite
+## flow) enables them. Safe to call before or after add_child.
+func set_invite_slots_enabled(enabled: bool) -> void:
+	invite_slots = enabled
+	if _built:
+		_refresh_cards()
+
+## True when this card is an empty partner slot that should offer an
+## Invite button: 4 players, MY team, not my own seat, still a
+## placeholder, and the caller enabled invite slots. Opponent seats
+## are never invite slots — they are filled by matchmaking.
+func _is_invite_slot(card: Dictionary) -> bool:
+	if not invite_slots or player_count != 4:
+		return false
+	if not _left_cards.has(card):
+		return false
+	if int(card["seat"]) == my_seat:
+		return false
+	return (card["view"] as AvatarView).is_placeholder
+
+## Show the Invite button exactly on the empty partner slot(s) and
+## nowhere else (opponents are matched, never invited; a filled seat
+## loses its button the moment its player arrives).
+func _sync_invite_buttons() -> void:
+	for card in _left_cards:
+		var inv: Button = card.get("invite_button")
+		if inv != null:
+			inv.visible = _is_invite_slot(card)
+	for card in _right_cards:
+		var inv2: Button = card.get("invite_button")
+		if inv2 != null:
+			inv2.visible = false
 
 ## Opponent found — snap the right slot(s) to the real player(s).
 ## `payload` is the Net.match_found payload: 2p {opponent, opp_level,
@@ -490,10 +607,12 @@ func show_found(payload: Dictionary) -> void:
 			nm.text = String(op.get("name", "Player"))
 		else:
 			av.set_placeholder(placeholder_index, seat)
-			nm.text = "Searching"
+			# v9 theme: a still-empty partner slot keeps its invite wording.
+			nm.text = "Invite a friend" if _is_invite_slot(card) else "Searching"
 	if _pot_label != null:
 		_pot_label.text = "◉ %s" % fmt_coins(pot_total)
 		_pot_label.modulate.a = 0.0
+	_sync_invite_buttons()
 	state = State.FOUND
 	state_t = 0.0
 	if _back_button != null:

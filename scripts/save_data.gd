@@ -43,6 +43,13 @@ var tour_wins: int = 0 # v8: World Tour (advanced bot) wins — staked, like onl
 var queens_covered: int = 0
 var win_streak: int = 0 # Play Games "Hat-Trick": consecutive wins (reset on loss/draw)
 var total_coins_pocketed: int = 0 # Play Games "Sharpshooter": coins pocketed across all matches
+# v9-match: profile-screen counters, updated in MatchScreen._show_result
+# only (best = max(best, streak) on a win; winnings = sum of my_share
+# on wins). The rewards worker owns the chest fields in this file —
+# these three lines are the match workstream's only additions here.
+var best_win_streak: int = 0
+var total_match_winnings: int = 0
+var tutorial_seen: bool = false # v9-match: first-match tutorial dismissed for good
 var match_points: int = 0 # v11: lifetime ONLINE match points (win +3, draw +1, loss +0)
 var online_draws: int = 0 # v11: online draws (each pays +1 match point)
 # F9 (match.gd): a win pot held on the win screen, persisted so killing
@@ -77,6 +84,11 @@ var ad_progress_tier: int = 0 # tier index the progress belongs to (stale progre
 var aim_assist_until: int = 0 # unix time; 0 = inactive
 var aim_assist_ads_progress: int = 0 # 0..1 ads watched toward next hour
 var interstitial_counter: int = 0 # matches since last interstitial
+# v9 rewards: victory-chest slots. Array of {tier, state, unlock_at} —
+# tier is "Bronze" only in v9; state is "locked" | "unlocking" |
+# "ready"; unlock_at is the unix time the countdown ends (0 while
+# locked). At most 4 slots (Chests.MAX_SLOTS). Empty = no chests.
+var chest_slots: Array = []
 var online_host: String = "127.0.0.1" # LEGACY (v11): the old ENet matchmaking server host. Kept in the save for compatibility; ONLINE now plays over P2P/WebRTC and no longer reads this. The legacy path stays behind the transport switch in net_client.gd for one version (rollback).
 var consumed_invite_groups: Array = [] # v11: invite group_ids whose
 ## group_ready already fired (the inviter joined). refresh() skips
@@ -117,6 +129,12 @@ var account_id: String = ""
 var account_verified: bool = false
 var account_created_at: String = "" # YYYY-MM-DD
 var account_synced_at: int = 0 # unix time of the last successful cloud sync
+# v9 entry: the player already made their first-screen choice (tapped
+# "Continue with Google" / signed in via Gmail + code, or tapped
+# "Play as Guest"). A guest who has not named themselves yet is NOT
+# shown the login-choice screen on every launch — this flag is what
+# remembers the choice. Fresh installs start false; sign-out clears it.
+var entry_choice_made: bool = false
 
 var _cfg := ConfigFile.new()
 
@@ -151,6 +169,9 @@ func load_save() -> void:
 	tour_wins = int(_cfg.get_value("player", "tour_wins", 0))
 	queens_covered = int(_cfg.get_value("player", "queens_covered", 0))
 	win_streak = int(_cfg.get_value("player", "win_streak", 0))
+	best_win_streak = int(_cfg.get_value("player", "best_win_streak", 0))
+	total_match_winnings = int(_cfg.get_value("player", "total_match_winnings", 0))
+	tutorial_seen = bool(_cfg.get_value("player", "tutorial_seen", false))
 	match_points = int(_cfg.get_value("player", "match_points", 0))
 	online_draws = int(_cfg.get_value("player", "online_draws", 0))
 	total_coins_pocketed = int(_cfg.get_value("player", "total_coins_pocketed", 0))
@@ -175,6 +196,7 @@ func load_save() -> void:
 	aim_assist_ads_progress = int(_cfg.get_value("ads", "aim_assist_ads_progress", 0))
 	interstitial_counter = int(_cfg.get_value("ads", "interstitial_counter", 0))
 	ads_policy_version = int(_cfg.get_value("ads", "policy_version", 0))
+	chest_slots = _normalize_chest_slots(_cfg.get_value("chests", "slots", []))
 	var mig := migrated_ads_policy(ads_policy_version, interstitial_counter)
 	interstitial_counter = int(mig["counter"])
 	ads_policy_version = int(mig["policy_version"])
@@ -185,6 +207,7 @@ func load_save() -> void:
 	account_verified = bool(_cfg.get_value("account", "verified", false))
 	account_created_at = String(_cfg.get_value("account", "created_at", ""))
 	account_synced_at = int(_cfg.get_value("account", "synced_at", 0))
+	entry_choice_made = bool(_cfg.get_value("account", "entry_choice_made", false))
 	google_pkce_verifier = String(_cfg.get_value("account", "google_pkce_verifier", ""))
 	google_pkce_deadline = int(_cfg.get_value("account", "google_pkce_deadline", 0))
 	pending_return_verifier = String(_cfg.get_value("account", "pending_return_verifier", ""))
@@ -204,6 +227,9 @@ func save() -> void:
 	_cfg.set_value("player", "tour_wins", tour_wins)
 	_cfg.set_value("player", "queens_covered", queens_covered)
 	_cfg.set_value("player", "win_streak", win_streak)
+	_cfg.set_value("player", "best_win_streak", best_win_streak)
+	_cfg.set_value("player", "total_match_winnings", total_match_winnings)
+	_cfg.set_value("player", "tutorial_seen", tutorial_seen)
 	_cfg.set_value("player", "match_points", match_points)
 	_cfg.set_value("player", "online_draws", online_draws)
 	_cfg.set_value("player", "total_coins_pocketed", total_coins_pocketed)
@@ -228,6 +254,7 @@ func save() -> void:
 	_cfg.set_value("ads", "aim_assist_ads_progress", aim_assist_ads_progress)
 	_cfg.set_value("ads", "interstitial_counter", interstitial_counter)
 	_cfg.set_value("ads", "policy_version", ads_policy_version)
+	_cfg.set_value("chests", "slots", _normalize_chest_slots(chest_slots))
 	_cfg.set_value("online", "host", online_host)
 	_cfg.set_value("online", "consumed_invite_groups", consumed_invite_groups)
 	_cfg.set_value("account", "gmail", account_gmail)
@@ -235,6 +262,7 @@ func save() -> void:
 	_cfg.set_value("account", "verified", account_verified)
 	_cfg.set_value("account", "created_at", account_created_at)
 	_cfg.set_value("account", "synced_at", account_synced_at)
+	_cfg.set_value("account", "entry_choice_made", entry_choice_made)
 	_cfg.set_value("account", "google_pkce_verifier", google_pkce_verifier)
 	_cfg.set_value("account", "google_pkce_deadline", google_pkce_deadline)
 	_cfg.set_value("account", "pending_return_verifier", pending_return_verifier)
@@ -244,6 +272,27 @@ func save() -> void:
 	_cfg.set_value("account", "session_refresh_token", session_refresh_token)
 	_cfg.set_value("account", "session_saved_at", session_saved_at)
 	_cfg.save(SAVE_PATH)
+
+## --- Victory chests (v9 rewards) ---------------------------------------
+## A saved slot is a Dictionary {tier, state, unlock_at}. Anything
+## malformed (wrong type, unknown tier/state, bad unlock_at) is dropped
+## on load/save so a corrupt row can never wedge the chest screen.
+## Pure — the chest rules themselves live in Chests (scripts/chests.gd).
+static func _normalize_chest_slots(raw) -> Array:
+	var out: Array = []
+	if not (raw is Array):
+		return out
+	for entry in raw:
+		if not (entry is Dictionary):
+			continue
+		var tier := String(entry.get("tier", ""))
+		var state := String(entry.get("state", ""))
+		if tier != "Bronze" or not (state in ["locked", "unlocking", "ready"]):
+			continue
+		out.append({"tier": tier, "state": state, "unlock_at": int(entry.get("unlock_at", 0))})
+		if out.size() >= 4:
+			break
+	return out
 
 func level() -> int:
 	return xp / XP_PER_LEVEL + 1

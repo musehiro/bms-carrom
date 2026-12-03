@@ -42,6 +42,11 @@ func _ready() -> void:
 	Save.account_created_at = ""
 	Save.account_synced_at = 0
 	Save.player_name = "Player"
+	# v9 entry: this test drives Main to the auth screen from home —
+	# the first-screen choice is already made, so the entry screen
+	# must not intercept the launch (it is covered by the v9 entry
+	# suite instead).
+	Save.entry_choice_made = true
 	# v8.2: clear any saved session too — a previous run's refresh
 	# token would take the restore path instead of the fresh-install
 	# path this test asserts (loading -> anon sign-in -> home).

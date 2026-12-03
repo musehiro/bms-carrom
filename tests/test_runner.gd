@@ -60,6 +60,7 @@ func _initialize() -> void:
 	_test_v11_stakes()
 	_test_v11_invites_ui()
 	_test_v11_coin_loop()
+	_test_v9_rewards()
 	_test_v11_p2p()
 	_test_v11_session_persist()
 	_test_match_fix()
@@ -68,14 +69,20 @@ func _initialize() -> void:
 	_test_auth_fix_loading()
 	_test_google_signin_deep_link()
 	_test_google_signin_native()
+	_test_v9_signin()
 	_test_coin_colours_literal()
 	_test_ad_ladder_multi_ad()
 	_test_perf_fixes()
 	_test_aim_toggle()
 	_test_home_redesign()
 	_test_home_logo_board()
+	_test_v9_home()
+	_test_v9_entry()
+	_test_v9_match()
+	_test_v9_motion()
 	_test_scale_v7_patch_gated()
 	_test_striker_slider()
+	_test_v9_theme()
 	# The SIGN OUT button test lives in tests/supabase_mock_test_node.gd
 	# (mock: home has a SIGN OUT button …), NOT here: in -s script mode
 	# home.gd's first compile runs before the autoloads register, so the
@@ -1191,6 +1198,19 @@ func _test_v11_invites_ui() -> void:
 func _test_v11_coin_loop() -> void:
 	_run_suite("coin loop", "tests/coin_loop_test.gd")
 
+func _test_v9_rewards() -> void:
+	_run_scene_suite("v9 rewards", "res://tests/v9_rewards_test.tscn")
+
+## Scene-test suites (.tscn, real frames + autoloads — the -s runner
+## cannot resolve autoload vars in the scripts under test). Same
+## pass contract as _run_suite: exit 0 and "0 failed ===".
+func _run_scene_suite(label: String, path: String) -> void:
+	var out: Array = []
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ".", path], out, true, true)
+	var blob := "" if out.is_empty() else String(out[0])
+	print(blob)
+	_check("v11 suite green: " + label, code == 0 and blob.contains("0 failed ==="), "exit=%d" % code)
+
 func _test_v11_p2p() -> void:
 	_run_suite("p2p", "tests/p2p_test.gd")
 
@@ -1539,6 +1559,12 @@ func _test_google_signin_deep_link() -> void:
 ## profile claim) lives in the mock scene test.
 func _test_google_signin_native() -> void:
 	_run_suite("google signin native", "tests/google_signin_native_test.gd")
+
+## v9 native Google sign-in gaps: wrapper pre-flight + cancel,
+## double-tap guard, Java 60 s watchdog + cancelSignIn, Accounts
+## cancel-on-native-end, link-sheet browser fallback memory.
+func _test_v9_signin() -> void:
+	_run_suite("v9 signin", "tests/v9_signin_test.gd")
 
 ## Scale v7 (2026-12-01, Patch A): pick_match_row staleness guard —
 ## wired in by the merge worker after applying Patch A.
@@ -1927,3 +1953,86 @@ func _test_striker_slider() -> void:
 	_check("slider: track sits under the board frame (994 > 930)", StrikerSlider.STRIP_TOP > 930.0)
 	_check("slider: track clears the power bar (1046 < 1084)", StrikerSlider.STRIP_BOTTOM < 1084.0)
 	s.free()
+
+## v9-home / v9-match / v9-motion scene suites (merge wiring — the
+## workers shipped the .tscn scenes but never registered them in the
+## runner; without this their 97 + 57 + 11 checks never run here).
+## Same _run_scene_suite contract as v9 rewards: exit 0 + "0 failed ===".
+func _test_v9_home() -> void:
+	_run_scene_suite("v9 home", "res://tests/v9_home_test.tscn")
+
+## v9-entry scene suite (the Gmail-first first screen: Google-first +
+## Guest, taken-name refusal + suggestion, linked-name restore,
+## existing-identity skip, visible Google failure + retry). Same
+## _run_scene_suite contract: exit 0 + "0 failed ===".
+func _test_v9_entry() -> void:
+	_run_scene_suite("v9 entry", "res://tests/v9_entry_test.tscn")
+
+func _test_v9_match() -> void:
+	_run_scene_suite("v9 match", "res://tests/v9_match_test.tscn")
+
+func _test_v9_motion() -> void:
+	_run_scene_suite("v9 motion", "res://tests/v9_motion_test.tscn")
+
+# ------------------------------------------------------- v9: deep-red + gold theme
+## Pure helper checks (no tree needed): the gradient colours, the gold
+## title, the popup dim variant, the loading tips, the sub-label
+## minimum size, the light-wood backdrop. The screen-level behaviour
+## (VS restyle, invite signal, tip rotation) is pinned by the scene
+## test tests/v9_theme_test.tscn.
+func _test_v9_theme() -> void:
+	var tex := UiKit.deep_red_gradient_texture()
+	_check("v9 theme: gradient top is our deep red #6E1420",
+		tex.gradient.get_color(0).is_equal_approx(Color(0.431, 0.078, 0.125)))
+	_check("v9 theme: gradient bottom is our deep red #3D0A12",
+		tex.gradient.get_color(1).is_equal_approx(Color(0.239, 0.039, 0.071)))
+	_check("v9 theme: gradient runs vertically",
+		tex.fill_from == Vector2(0, 0) and tex.fill_to == Vector2(0, 1))
+	var gt := UiKit.gold_title("VS", 88)
+	_check("v9 theme: gold title is GOLD_LIGHT with a dark outline",
+		gt.get_theme_color("font_color").is_equal_approx(UiKit.GOLD_LIGHT)
+		and gt.get_theme_constant("outline_size") >= 4)
+	_check("v9 theme: gold title is Baloo 2 Bold",
+		String(gt.get_theme_font("font").resource_path).contains("Baloo2-Bold"))
+	gt.free()
+	var pop: Dictionary = UiKit.popup_window("TEST", Vector2(400, 300))
+	_check("v9 theme: popup dim still defaults to black 0.6",
+		(pop["dim"] as ColorRect).color.is_equal_approx(Color(0, 0, 0, 0.6)))
+	(pop["dim"] as ColorRect).queue_free()
+	var pop_red: Dictionary = UiKit.popup_window("TEST", Vector2(400, 300), UiKit.DEEP_RED_DIM)
+	_check("v9 theme: popup dim takes the deep-red variant",
+		(pop_red["dim"] as ColorRect).color.is_equal_approx(UiKit.DEEP_RED_DIM))
+	(pop_red["dim"] as ColorRect).queue_free()
+	_check("v9 theme: loading tips exist and wrap",
+		UiKit.LOADING_TIPS.size() >= 5
+		and UiKit.loading_tip(UiKit.LOADING_TIPS.size()) == UiKit.loading_tip(0))
+	_check("v9 theme: loading tips cover striker, queen and aim",
+		UiKit.loading_tip(0).contains("striker") and UiKit.loading_tip(2).contains("queen")
+		and UiKit.loading_tip(4).contains("AIM"))
+	var b0 := ThreeDButton.new()
+	b0.text = "PLAY"
+	b0.add_theme_font_size_override("font_size", 30)
+	var ms0 := b0._get_minimum_size()
+	_check("v9 theme: empty sub_text leaves the old minimum",
+		ms0.y == 84.0, str(ms0))
+	b0.sub_text = "Play with your friends!"
+	var ms1 := b0._get_minimum_size()
+	_check("v9 theme: sub-label grows the minimum (taller and wider)",
+		ms1.y > ms0.y and ms1.x > ms0.x, "before=%s after=%s" % [str(ms0), str(ms1)])
+	b0.sub_text = ""
+	_check("v9 theme: clearing sub_text restores the old minimum",
+		b0._get_minimum_size() == ms0)
+	b0.queue_free()
+	_check("v9 theme: light-wood backdrop top is pale",
+		BoardView.LIGHT_WOOD_TOP.get_luminance() > 0.8)
+	_check("v9 theme: light-wood backdrop bottom is warm sand, still light",
+		BoardView.LIGHT_WOOD_BOTTOM.get_luminance() > 0.55
+		and BoardView.LIGHT_WOOD_BOTTOM.get_luminance() < BoardView.LIGHT_WOOD_TOP.get_luminance())
+	# No copied names in the new code (file-level: these files are
+	# clean; board_view.gd still carries pre-existing "Carrom Pool
+	# look" comments from earlier work, not new code — see report).
+	for f in ["res://scripts/ui_kit.gd", "res://scripts/vs_pairing.gd",
+			"res://scripts/three_d_button.gd", "res://scripts/main.gd"]:
+		var text := FileAccess.get_file_as_string(f).to_lower()
+		_check("v9 theme: no Miniclip / Carrom Pool strings in " + f,
+			not text.contains("miniclip") and not text.contains("carrom pool"))

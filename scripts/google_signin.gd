@@ -54,13 +54,75 @@ var _test_plugin: Object = null
 var _busy := false
 var _result: Dictionary = {}
 var _result_ready := false
+var _cancelled := false # v9: cancel() sets this so the suspended
+## wait loop in sign_in() exits on its next tick instead of spinning
+## as a zombie until its 120 s deadline — a zombie that outlives a
+## cancel would later see a NEW run's _result_ready, exit, and
+## disconnect that run's signals (and clear its _busy) mid-flight.
 
 ## True when the native chooser can run: a test plugin is injected,
 ## or the real plugin singleton exists on Android.
 func is_available() -> bool:
 	if _test_plugin != null:
-		return true
-	return OS.has_feature("android") and Engine.has_singleton(PLUGIN_NAME)
+		return _plugin_usable(_test_plugin)
+	return OS.has_feature("android") and Engine.has_singleton(PLUGIN_NAME) \
+		and _plugin_usable(Engine.get_singleton(PLUGIN_NAME))
+
+## v9: a singleton that exists but cannot answer (a misconfigured
+## build, a plugin version without the method/signals) must read as
+## UNAVAILABLE — the caller then falls back to the browser path
+## instead of tapping a dead native chooser. Without this check the
+## connect/call below hard-errors mid-function, _busy strands true,
+## and the button dies (the v8.1 phone symptom). A test plugin is
+## checked the same way so a broken mock fails loudly in tests.
+func _plugin_usable(plugin: Object) -> bool:
+	if plugin == null:
+		return false
+	if not plugin.has_method("signIn"):
+		return false
+	return plugin.has_signal("signInSucceeded") \
+		and plugin.has_signal("signInFailed") \
+		and plugin.has_signal("signInCancelled")
+
+## True while a chooser run is in flight (test/UI seam).
+func is_busy() -> bool:
+	return _busy
+
+## v9: ABORT a chooser run that is still waiting — the CANCEL /
+## RETRY path. Disconnects the plugin signals and clears _busy so
+## the NEXT tap can start a fresh sign-in instead of failing
+## instantly with "already in progress" (the wrapper's 120 s wait
+## used to outlive the cancel: _end_google_pending bumped the
+## generation, but the wrapper stayed busy until its own timeout).
+## Also asks the plugin to dismiss its chooser when it can
+## (cancelSignIn on the real plugin — a no-op when absent, e.g. an
+## older .aar). Never emits anything: the Accounts runner stays
+## silent via its generation guard. Safe to call when idle.
+func cancel() -> void:
+	var plugin := _get_plugin()
+	if plugin != null:
+		# Disconnect FIRST: the cancel below makes the plugin answer
+		# signInCancelled, and a callback landing here would resolve
+		# a run nobody is waiting for any more.
+		_disconnect_plugin(plugin)
+		if plugin.has_method("cancelSignIn"):
+			plugin.cancelSignIn()
+	_busy = false
+	_result_ready = false
+	_result = {}
+	_cancelled = true # v9: wakes the suspended wait loop so it
+	# exits on its next tick (see _cancelled) instead of spinning
+	# as a zombie until its deadline.
+
+## Disconnect the three plugin signals, tolerating any that were
+## never connected (a partial setup must never error on teardown).
+func _disconnect_plugin(plugin: Object) -> void:
+	if plugin.has_signal("signInSucceeded") and plugin.signInSucceeded.is_connected(_on_plugin_succeeded):
+		plugin.signInSucceeded.disconnect(_on_plugin_succeeded)
+	if plugin.has_signal("signInFailed") and plugin.signInFailed.is_connected(_on_plugin_failed):
+		plugin.signInFailed.disconnect(_on_plugin_failed)
+	if plugin.has_signal("signInCancelled") and plugin.signInCancelled.is_connected(_on_plugin_cancelled):
+		plugin.signInCancelled.disconnect(_on_plugin_cancelled)
 
 ## Test seam: inject a mock plugin (same signIn + signals as the
 ## real one). Pass null to clear it.
@@ -94,6 +156,17 @@ func sign_in(server_client_id: String) -> Dictionary:
 	_busy = true
 	_result = {}
 	_result_ready = false
+	_cancelled = false # a fresh run clears any stale cancel
+	# v9: pre-flight — a plugin that cannot answer (no signIn method
+	# or missing signals) must fail HERE with a loud dict, never by
+	# hard-erroring on the connect/call below: a mid-function abort
+	# strands _busy=true, the awaiting Accounts runner gets null and
+	# dies on res.get, no google_finished ever fires, and the button
+	# sits disabled on "Connecting to Google…" — the dead tap.
+	if not _plugin_usable(plugin):
+		_busy = false
+		return {"ok": false, "id_token": "", "email": "", "display_name": "",
+			"error": "Google sign-in is not available on this device — try again, or use Gmail + code instead.", "cancelled": false}
 	plugin.signInSucceeded.connect(_on_plugin_succeeded)
 	plugin.signInFailed.connect(_on_plugin_failed)
 	plugin.signInCancelled.connect(_on_plugin_cancelled)
@@ -101,7 +174,7 @@ func sign_in(server_client_id: String) -> Dictionary:
 	var deadline := Time.get_unix_time_from_system() + result_timeout_sec
 	var wait_started := Time.get_unix_time_from_system()
 	var still_waiting_fired := false
-	while not _result_ready and Time.get_unix_time_from_system() < deadline:
+	while not _result_ready and not _cancelled and Time.get_unix_time_from_system() < deadline:
 		# v8.1: say early that the chooser is still working — a silent
 		# 120 s wait reads as a hang. Fires once, at still_waiting_sec.
 		if not still_waiting_fired and Time.get_unix_time_from_system() - wait_started >= still_waiting_sec:
@@ -116,10 +189,14 @@ func sign_in(server_client_id: String) -> Dictionary:
 		if tree == null:
 			break
 		await tree.create_timer(0.1).timeout
-	plugin.signInSucceeded.disconnect(_on_plugin_succeeded)
-	plugin.signInFailed.disconnect(_on_plugin_failed)
-	plugin.signInCancelled.disconnect(_on_plugin_cancelled)
+	_disconnect_plugin(plugin)
 	_busy = false
+	if _cancelled:
+		# Aborted by cancel() — the caller (Accounts, via its
+		# generation guard) stays silent; the dict is only for a
+		# direct caller that awaited this run.
+		return {"ok": false, "id_token": "", "email": "", "display_name": "",
+			"error": "Google sign-in was cancelled.", "cancelled": true}
 	if not _result_ready:
 		return {"ok": false, "id_token": "", "email": "", "display_name": "",
 			"error": "Google sign-in timed out — try again.", "cancelled": false}

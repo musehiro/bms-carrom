@@ -20,6 +20,58 @@ class Dots:
 			draw_circle(Vector2(x, 11), 7.5, c)
 			draw_arc(Vector2(x, 11), 7.5, 0, TAU, 16, Color(0, 0, 0, 0.4), 1.5)
 
+## v9-match: a small chat-bubble glyph drawn in code (own drawing).
+## Colour emoji (💬) render as tofu boxes: this project bundles no
+## emoji font and has no emoji precedent in its UI, so the bubble is
+## drawn — rounded rect + tail + three dots — and always renders.
+## Used for the chat corner button and the winner's avatar badge.
+class ChatBubbleIcon:
+	extends Control
+	var bubble := Color(0.15, 0.12, 0.08)
+	var dots := Color(1.0, 0.85, 0.30)
+	func _init(bubble_color: Color = Color(0.15, 0.12, 0.08),
+			dot_color: Color = Color(1.0, 0.85, 0.30)) -> void:
+		bubble = bubble_color
+		dots = dot_color
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bubble
+		sb.set_corner_radius_all(6)
+		var r := Rect2(Vector2(2, 2), Vector2(size.x - 4, size.y - 9))
+		draw_style_box(sb, r)
+		var tail := PackedVector2Array([
+			Vector2(8, r.end.y - 1), Vector2(20, r.end.y - 1), Vector2(10, size.y - 1)])
+		draw_colored_polygon(tail, bubble)
+		var cy := r.position.y + r.size.y * 0.5
+		for i in range(3):
+			draw_circle(Vector2(r.position.x + r.size.x * (0.28 + 0.22 * i), cy), 2.2, dots)
+
+## v9-match: a small gold shield drawn in code (own drawing — no
+## landmark art) for the stage badge on the win screen.
+class ShieldBadge:
+	extends Control
+	func _init() -> void:
+		custom_minimum_size = Vector2(44, 52)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var outer := PackedVector2Array([
+			Vector2(w * 0.5, 2), Vector2(w - 2, h * 0.26), Vector2(w - 2, h * 0.55),
+			Vector2(w * 0.5, h - 2), Vector2(2, h * 0.55), Vector2(2, h * 0.26)])
+		draw_colored_polygon(outer, Color(0.85, 0.65, 0.15))
+		var inner := PackedVector2Array([
+			Vector2(w * 0.5, 8), Vector2(w - 8, h * 0.28), Vector2(w - 8, h * 0.54),
+			Vector2(w * 0.5, h - 8), Vector2(8, h * 0.54), Vector2(8, h * 0.28)])
+		draw_colored_polygon(inner, Color(0.55, 0.38, 0.05))
+		var font := ThemeDB.fallback_font
+		var star := "★"
+		var fs := 20
+		var ts := font.get_string_size(star, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)
+		draw_string(font, Vector2((w - ts.x) * 0.5, h * 0.5 + ts.y * 0.35), star,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.85, 0.35))
+
 var mode := "solo" # solo | online | tour (v8 World Tour: staked bot match)
 var difficulty := 1 # 0 Easy, 1 Medium, 2 Hard, 3 Advanced, 4 Expert, 5 Master
 var table := 0 # online matchmaking band (from Stakes.band_for_stake): 0 <250, 1 <1000, 2 >=1000
@@ -30,6 +82,13 @@ var opp_stake := 0 # online 2p: opponent's stake, from the server's matched mess
 ## bar as a visible "Pot ◉ N" pill. 0 = no VS screen (invite/lobby
 ## matches, solo, tour) — the stakes line shows as before.
 var pot_from_pairing := 0
+# v9 rewards: the just-finished match's result, read by Main's
+# exit-to-home wrapper (Coin Rewards popup + victory chest). Set in
+# _show_result() once the pot is final; a win with a pot shows the
+# Coin Rewards popup, any win awards a chest. Defaults are fresh per
+# match (a new MatchScreen is built for every match).
+var last_result_won := false
+var last_result_pot := 0
 # F13 Phase 2 (v11): true when the server verified both stakes and put
 # them in the matched payload (verified_stakes=true) — the pot then
 # uses ONLY the server-sent stakes, never the claimed ones. False for
@@ -240,6 +299,52 @@ var _aim_send_accum := 0.0
 var _aim_last_sent := {}
 var _aim_broadcast_on := false
 
+# v9-match: HUD polish + smoothness state.
+var _hud_root: Control = null # the full-rect HUD root (bubbles + corner buttons live here)
+var _pot_value_label: Label = null # "◉ N" line inside the gold pot pill
+var _stake_line_label: Label = null # per-stake text, inside the pill's row
+var _chat_button: Button = null # floating round chat button, board bottom-left
+var _menu_button: Button = null # floating round menu button, board bottom-right
+var _quick_chat: QuickChat = null # quick-chat panel (built lazily on first tap)
+# Toast queue: sequenced toasts wait for the message pill to free
+# (match-start sequence, queen cover reminder) instead of stomping
+# the toast already showing. _shoot clears it — once play starts,
+# start-of-match tooltips are stale.
+var _toast_queue: Array = []
+var _start_toasts_queued := false
+# Slow-connection toast (online live matches only): the relay is
+# silent for >3 s. _last_relay_rx_msec is stamped by every inbound
+# relay signal (see _note_relay_activity); no new network message.
+const SLOW_CONNECTION_TEXT := "Slow Connection, please wait."
+const SLOW_CONNECTION_STALL_S := 3.0
+var _last_relay_rx_msec := 0
+var _slow_toast_shown := false
+# Remote-aim ease: _on_remote_aim used to SNAP the striker to the
+# peer's latest slide position every message (up to 10/s) — the
+# opponent's striker visibly jumped. Now it only records the target
+# and _tick_remote_aim eases the striker toward it.
+var _remote_aim_target := Vector2.ZERO
+var _remote_aim_active := false
+# Settle glide: _place_striker_for_turn used to SNAP the striker from
+# wherever it stopped to the next baseline at the end of every shot.
+# With smooth=true it glides there on the same eased path as the
+# remote striker glide (no shot attached — the glide just ends).
+const SETTLE_GLIDE_DURATION := 0.25 # seconds for the end-of-shot settle glide
+var _striker_glide_settle := false
+var _striker_glide_duration := STRIKER_GLIDE_DURATION
+# First-match tutorial (bot/first match only — never online): teaches
+# slider positioning first, then aiming. Shown once until dismissed
+# (Save.tutorial_seen), always skippable.
+var _tutorial_active := false
+var _tutorial_step := 0 # 0 = off, 1 = slider, 2 = aim
+var _tutorial_time := 0.0
+var _tutorial_panel: PanelContainer = null
+var _tutorial_text: Label = null
+var _tutorial_sub: Label = null
+var _tutorial_finger: Label = null
+var _tutorial_skip_btn: Button = null
+var _tutorial_next_btn: Button = null
+
 # HUD nodes.
 var _hud: CanvasLayer
 var _opp_dots: Dots
@@ -361,6 +466,13 @@ func _rederive_after_setup() -> void:
 	_show_breaker_message(breaker)
 	_connect_net_signals()
 	_update_hud()
+	# v9-match: setup() ran after _ready() — the mode is only real
+	# now. A tutorial _ready() started on the default (solo) mode
+	# must not survive into a live online match, and a bot match
+	# whose mode was unknown at _ready() gets its tutorial here.
+	if _tutorial_active and mode == "online":
+		_cancel_tutorial_silent()
+	_maybe_start_tutorial()
 
 ## Connect the net signals (guarded: _ready() already connects them
 ## when setup() ran first, and a double-connect would deliver every
@@ -386,6 +498,15 @@ func _connect_net_signals() -> void:
 		net.aim_received.connect(_on_remote_aim)
 	if not net.resync_requested.is_connected(_on_resync_requested):
 		net.resync_requested.connect(_on_resync_requested)
+	# v9-match: slow-connection stall timer — every inbound relay
+	# signal stamps the last-activity clock (see _note_relay_activity).
+	# No new network message; the stamp is all the detector needs.
+	_last_relay_rx_msec = Time.get_ticks_msec()
+	for sig in [net.shot_received, net.state_received, net.aim_received,
+			net.turn_received, net.result_received, net.result_ack_received,
+			net.resync_requested, net.auth_result_received, net.opponent_left]:
+		if not sig.is_connected(_note_relay_activity):
+			sig.connect(_note_relay_activity)
 
 ## v8.4: the ONE turn/result authority for this online match is the
 ## breaker — the phone whose seat broke. Both phones know the breaker
@@ -504,6 +625,10 @@ func _ready() -> void:
 	_show_breaker_message(breaker)
 	_show_turn_banner(breaker)
 	_connect_net_signals()
+	# v9-match: sequenced match-start tooltips, then the first-match
+	# tutorial (bot matches only — see _maybe_start_tutorial).
+	_queue_start_toasts()
+	_maybe_start_tutorial()
 	# v8.4: the authority announces the opening turn + its fixed
 	# length, so the peer's display timer starts from the same value.
 	if mode == "online" and net != null and _is_turn_authority():
@@ -539,7 +664,7 @@ func _find_piece(kind: String):
 			return p
 	return null
 
-func _place_striker_for_turn() -> void:
+func _place_striker_for_turn(smooth: bool = false) -> void:
 	var seat: int = rules_state["turn"]
 	_striker["active"] = true
 	_striker["vel"] = Vector2.ZERO
@@ -556,7 +681,16 @@ func _place_striker_for_turn() -> void:
 	# teleported a top-waiting striker 418 px. The shot is now
 	# MIRRORED on receipt (_on_remote_shot), so it starts on the
 	# same top baseline the striker already waits on — no teleport.
-	_striker["pos"] = CarromPhysics.baseline_pos(seat)
+	# v9-match: smooth=true (end-of-shot settle from _resolve_shot)
+	# GLIDES the striker to the baseline instead of snapping it
+	# there — the old snap was the visible hitch at the end of every
+	# shot. Every other caller places directly (match start, resync).
+	var target := CarromPhysics.baseline_pos(seat)
+	if smooth:
+		_glide_striker_to(target, SETTLE_GLIDE_DURATION)
+	else:
+		_cancel_striker_glide()
+		_striker["pos"] = target
 	board_view.aim_visible = false
 	_sync_slider_to_striker()
 	# v6 slider fix (user 2026-12-01: the track showed but never
@@ -619,6 +753,10 @@ func _on_slider_value(v: float) -> void:
 	if not _is_local_turn() or _striker == null:
 		return
 	_slide_striker_to(v)
+	# v9-match: dragging the slider completes tutorial step 1 — the
+	# lesson moves on to aiming at once.
+	if _tutorial_active and _tutorial_step == 1:
+		_set_tutorial_step(2)
 
 func _is_local_turn() -> bool:
 	# .get("turn", -1): _build_hud() refreshes the slider before
@@ -784,6 +922,14 @@ func _lined_up_pocket(dir: Vector2) -> int:
 func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = -1.0) -> void:
 	if phase != "place":
 		return
+	# v9-match: the first-match tutorial teaches aiming but never
+	# lets a shot go — a local stroke while it is up just cancels
+	# the aim (the release handler hides the guide).
+	if _tutorial_active and by_local:
+		return
+	# v9-match: a shot makes the start-of-match tooltips stale —
+	# the queued sequence never shows after play has begun.
+	_toast_queue.clear()
 	# v8 motion: a shot never starts from mid-correction positions —
 	# finish any remote-state ease first (it snaps to its targets),
 	# and cancel a striker glide in progress (a glide only runs on
@@ -948,7 +1094,9 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 		# even if this stroke's foul rules would have kept it.
 		rules_state["turn"] = (shooter + 1) % int(rules_state.get("players", player_count))
 	phase = "place"
-	_place_striker_for_turn()
+	# v9-match: the settle GLIDES the striker to the next baseline
+	# (see _place_striker_for_turn) — no end-of-shot snap.
+	_place_striker_for_turn(true)
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
 	# Timeout counters reset only on a REAL shot (F4) — and v8.4: a
@@ -1007,7 +1155,15 @@ func _apply_events(events: Array, shooter: int) -> void:
 	for e in events:
 		match e["type"]:
 			"queen_pocketed":
-				_show_message("QUEEN pocketed! Cover her next shot.", 2.5)
+				# v9-match: exact-moment tooltips — the queen went in
+				# uncovered, so the shooter still owes the cover.
+				if shooter == local_seat:
+					_show_message("Pot the Red then cover it with another puck", 2.5)
+					# While the cover is pending, remind the shooter
+					# on their next turn (queued behind this toast).
+					_queue_toast("Pot one more puck to cover the Red", 2.5)
+				else:
+					_show_message("Opponent pocketed the Red — they must cover it with another puck", 2.5)
 				Sfx.pocket()
 				if shooter == local_seat:
 					_my_queen_pending = true
@@ -1024,7 +1180,13 @@ func _apply_events(events: Array, shooter: int) -> void:
 				_show_message("Queen too early — back to the centre.", 2.5)
 				_reactivate("queen", CarromPhysics.BOARD_CENTER)
 			"queen_returned":
-				_show_message("Queen NOT covered — back to the centre.", 2.5)
+				# v9-match: the cover FAILED — say so plainly, to the
+				# shooter. (The old "Queen NOT covered" line never
+				# said whose cover it was.)
+				if shooter == local_seat:
+					_show_message("You were unable to cover Red", 2.5)
+				else:
+					_show_message("%s could not cover the Red" % opponent_name, 2.5)
 				if shooter == local_seat:
 					_my_queen_pending = false
 				_reactivate("queen", CarromPhysics.BOARD_CENTER)
@@ -1204,6 +1366,8 @@ func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 		_striker_glide_from = _striker["pos"]
 		_striker_glide_to = target
 		_striker_glide_t = 0.0
+		_striker_glide_duration = STRIKER_GLIDE_DURATION
+		_striker_glide_settle = false
 		_striker_glide_shot = data.duplicate()
 		return
 	_start_remote_shot(data, target)
@@ -1214,6 +1378,9 @@ func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 	if phase != "place" or int(rules_state["turn"]) == local_seat:
 		return
+	# v9-match: the shot owns the striker now — the live-aim ease
+	# stands down (its target is this same spot anyway).
+	_remote_aim_active = false
 	_striker["pos"] = target
 	# v8.5: the shot replaces the live aim picture — the guide goes
 	# away the moment the stroke starts (same as the local release).
@@ -1265,8 +1432,16 @@ func _on_remote_aim(data: Dictionary) -> void:
 	_finish_remote_sync()
 	# The striker position travels in the SENDER's frame — mirror it
 	# to the far side (2p online); 4p seats are real, as received.
+	# v9-match: the position is a TARGET now, not a placement — the
+	# striker EASES toward it in _tick_remote_aim instead of snapping
+	# there on every aim message (up to 10/s). A striker glide in
+	# progress owns the striker (its shot replays next), so aim
+	# messages stand down until the glide lands.
 	var pos := _mirror_remote_pos(Vector2(float(data.get("sx", 360.0)), float(data.get("sy", 799.0))))
-	_striker["pos"] = pos
+	if not _striker_glide_shot.is_empty():
+		return
+	_remote_aim_target = pos
+	_remote_aim_active = true
 	_striker["vel"] = Vector2.ZERO
 	if bool(data.get("aiming", false)):
 		var dir := _mirror_remote_dir(Vector2(float(data.get("dx", 0.0)), float(data.get("dy", -1.0))))
@@ -1275,7 +1450,10 @@ func _on_remote_aim(data: Dictionary) -> void:
 			board_view.pocket_glow = -1
 			return
 		board_view.aim_visible = true
-		board_view.aim_from = pos
+		# v9-match: the guide starts from the EASED striker position,
+		# not the raw target — _tick_remote_aim keeps it in sync as
+		# the striker glides toward the target.
+		board_view.aim_from = _striker["pos"]
 		board_view.aim_dir = dir.normalized()
 		board_view.aim_power = clampf(float(data.get("power", 0.0)), 0.0, 1.0)
 		board_view.aim_assist = false
@@ -1324,23 +1502,67 @@ func _maybe_send_aim(delta: float) -> void:
 func _cancel_striker_glide() -> void:
 	_striker_glide_shot = {}
 	_striker_glide_t = 0.0
+	_striker_glide_settle = false
+	_striker_glide_duration = STRIKER_GLIDE_DURATION
+
+## v9-match: glide the striker to a baseline spot with no shot
+## attached (end-of-shot settle). Near enough already: place it.
+func _glide_striker_to(target: Vector2, duration: float) -> void:
+	if _striker == null:
+		return
+	if (_striker["pos"] as Vector2).distance_to(target) <= STRIKER_GLIDE_MIN_DIST:
+		_cancel_striker_glide()
+		_striker["pos"] = target
+		return
+	_striker_glide_from = _striker["pos"]
+	_striker_glide_to = target
+	_striker_glide_t = 0.0
+	_striker_glide_duration = duration
+	_striker_glide_settle = true
+	_striker_glide_shot = {}
 
 func _tick_striker_glide(delta: float) -> void:
-	if _striker_glide_shot.is_empty():
+	if _striker_glide_shot.is_empty() and not _striker_glide_settle:
 		return
 	if phase != "place":
 		# The board left "place" without us (game over) — the glide
 		# is void.
 		_cancel_striker_glide()
 		return
-	_striker_glide_t += delta / STRIKER_GLIDE_DURATION
+	_striker_glide_t += delta / _striker_glide_duration
 	var t := minf(1.0, _striker_glide_t)
-	_striker["pos"] = _striker_glide_from.lerp(_striker_glide_to, t)
+	# v9-match: smoothstep ease (was linear) — the glide starts and
+	# lands gently instead of moving at a flat rate and stopping dead.
+	var e := t * t * (3.0 - 2.0 * t)
+	_striker["pos"] = _striker_glide_from.lerp(_striker_glide_to, e)
+	if _striker_glide_settle:
+		# The slider handle follows the gliding striker, so the
+		# track never disagrees with the board mid-settle.
+		_sync_slider_to_striker()
 	if t >= 1.0:
 		var shot := _striker_glide_shot
 		var target := _striker_glide_to
 		_cancel_striker_glide()
-		_start_remote_shot(shot, target)
+		if not shot.is_empty():
+			_start_remote_shot(shot, target)
+
+## v9-match: ease the remote striker toward its live-aim target
+## (see _on_remote_aim). Critically damped follow — ~50 ms behind
+## the peer's latest message, never a snap. The aim guide's origin
+## rides along, so the whole far-side picture glides.
+func _tick_remote_aim(delta: float) -> void:
+	if not _remote_aim_active or _striker == null or board_view == null:
+		return
+	if phase != "place" or int(rules_state["turn"]) == local_seat:
+		_remote_aim_active = false
+		return
+	var cur: Vector2 = _striker["pos"]
+	var next := cur.lerp(_remote_aim_target, minf(1.0, delta * 18.0))
+	if next.distance_to(_remote_aim_target) < 1.0:
+		next = _remote_aim_target
+	_striker["pos"] = next
+	if board_view.aim_visible:
+		board_view.aim_from = next
 
 func _on_remote_state(data: Dictionary) -> void:
 	if phase == "shooting":
@@ -1452,8 +1674,11 @@ func _tick_remote_sync(delta: float) -> void:
 		return
 	_remote_sync_t += delta / REMOTE_SYNC_DURATION
 	var t := minf(1.0, _remote_sync_t)
+	# v9-match: smoothstep ease (was linear) — the snapshot lands
+	# gently instead of sliding flat and stopping dead.
+	var e := t * t * (3.0 - 2.0 * t)
 	for i in range(mini(_remote_sync_targets.size(), pieces.size())):
-		(pieces[i] as Dictionary)["pos"] = (_remote_sync_from[i] as Vector2).lerp(_remote_sync_targets[i], t)
+		(pieces[i] as Dictionary)["pos"] = (_remote_sync_from[i] as Vector2).lerp(_remote_sync_targets[i], e)
 	if t >= 1.0:
 		_remote_sync_from.clear()
 		_remote_sync_targets.clear()
@@ -1563,6 +1788,9 @@ func _process(delta: float) -> void:
 	# the render clock, never on the physics sim.
 	_tick_remote_sync(delta)
 	_tick_striker_glide(delta)
+	# v9-match: the opponent's live aim eases toward its target here
+	# too (never a snap on receipt).
+	_tick_remote_aim(delta)
 	# Held press on the striker arms aim (gesture reconciliation):
 	# once armed, any drag — even a purely sideways one — is an aim
 	# pull in any direction. A drag started before the hold resolves
@@ -1574,6 +1802,14 @@ func _process(delta: float) -> void:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
 			_msg_pill.visible = false
+	# v9-match: sequenced toasts drain when the pill frees up.
+	if _msg_timer <= 0.0 and not _toast_queue.is_empty() and phase != "over" and not result_shown:
+		var nx: Dictionary = _toast_queue.pop_front()
+		_show_message(String(nx["text"]), float(nx["seconds"]))
+	# v9-match: slow-connection stall watch (online live matches only)
+	# + first-match tutorial finger animation.
+	_tick_slow_connection()
+	_tick_tutorial(delta)
 	if _hint_timer > 0.0:
 		_hint_timer -= delta
 		if _hint_timer <= 0.0:
@@ -1588,10 +1824,14 @@ func _process(delta: float) -> void:
 		# The other phone counts its DISPLAY timer down (never below
 		# 0, never deciding) and freezes it while a remote shot is in
 		# flight, so it cannot time out a player who already shot.
-		if _is_local_ai_mode():
+		# v9-match: the tutorial freezes the clock and the bot — the
+		# player learns the controls with no timer pressure and no
+		# bot shooting over the lesson. Every branch below carries
+		# the not _tutorial_active condition for that reason.
+		if _is_local_ai_mode() and not _tutorial_active:
 			if int(rules_state["turn"]) == local_seat:
 				_tick_timer(delta)
-		elif mode == "online" and not _is_turn_authority():
+		elif mode == "online" and not _is_turn_authority() and not _tutorial_active:
 			# v8.4: a STARTED match only ever displays the authority's
 			# timer (never decides). A match that NEVER started (no
 			# real shot by either side) is different: either phone
@@ -1604,10 +1844,10 @@ func _process(delta: float) -> void:
 				_tick_display_timer(delta)
 			else:
 				_tick_timer(delta)
-		elif not _remote_shot_in_flight:
+		elif not _remote_shot_in_flight and not _tutorial_active:
 			_tick_timer(delta)
 		# AI move.
-		if _is_local_ai_mode() and int(rules_state["turn"]) != local_seat:
+		if _is_local_ai_mode() and int(rules_state["turn"]) != local_seat and not _tutorial_active:
 			_run_ai(delta)
 		# v8.5: broadcast my live aim/slide to the peer (online
 		# only) — the peer renders my aiming on the far side.
@@ -1882,6 +2122,12 @@ func _show_result() -> void:
 		else:
 			my_share = Settlement.credit_for_outcome(your_stake, opp_stake, "win" if won else ("draw" if is_draw else "loss"), _server_settlement, true)
 		pot = _server_settlement_pot
+	# v9 rewards: the just-finished result, for Main's exit-to-home
+	# wrapper. Set once, here, after the pot is final (settlement
+	# override included). A loss/draw reports a 0 pot — the Coin
+	# Rewards popup only ever shows for a win with a pot.
+	last_result_won = won
+	last_result_pot = my_share if won else 0
 	# F13 Phase 2: report the outcome so the server can settle the pot.
 	# It pays only when both sides' reports agree (win+loss, or
 	# draw+draw); a forfeit/disconnect win reports too, but the room is
@@ -1953,6 +2199,10 @@ func _show_result() -> void:
 	Save.total_coins_pocketed += my_coins
 	if won:
 		Save.win_streak += 1
+		# v9-match: profile-screen counters — best streak is the max
+		# ever reached; winnings sum my share on every win.
+		Save.best_win_streak = maxi(Save.best_win_streak, Save.win_streak)
+		Save.total_match_winnings += my_share
 	else:
 		Save.win_streak = 0
 	Save.save()
@@ -2030,21 +2280,84 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	_result_pop = pop
 	_hud.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
+	# Merge fix (2026-12-03): the v9 winner additions (stage row +
+	# avatar row + mode label) pushed this popup's content to ~1005 px
+	# and the HOME button was cut off at the 1280 edge (render-measured).
+	# Tighten the gaps so the whole screen fits 720x1280 with slack.
+	box.add_theme_constant_override("separation", 6)
 	# Fireworks over the whole screen (mouse-transparent, so the win
 	# buttons underneath keep working).
 	_fireworks = Fireworks.new()
 	UiKit.full_rect(_fireworks)
 	_hud.add_child(_fireworks)
 	_fireworks.start_celebration()
+	# v9-match: stage badge on top — small shield (own drawing) +
+	# stage name text.
+	var stage_row := HBoxContainer.new()
+	stage_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	stage_row.add_theme_constant_override("separation", 10)
+	box.add_child(stage_row)
+	var shield := ShieldBadge.new()
+	shield.name = "StageShield"
+	stage_row.add_child(shield)
+	var stage_l := Label.new()
+	stage_l.name = "StageName"
+	stage_l.text = _stage_name()
+	stage_l.add_theme_font_size_override("font_size", 22)
+	stage_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	stage_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stage_row.add_child(stage_l)
 	var big := Label.new()
 	big.text = "★ WINNER ★"
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	big.add_theme_font_size_override("font_size", 52)
+	big.add_theme_font_size_override("font_size", 44)
 	big.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	big.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	big.add_theme_constant_override("shadow_offset_x", 3)
 	big.add_theme_constant_override("shadow_offset_y", 3)
 	box.add_child(big)
+	# v9-match: winner + opponent avatars under the gold "Winner" —
+	# a small chat-bubble badge rides on the winner's avatar, a
+	# green add-friend badge on the opponent's.
+	var av_row := HBoxContainer.new()
+	av_row.name = "WinnerAvatars"
+	av_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	av_row.add_theme_constant_override("separation", 64)
+	box.add_child(av_row)
+	var win_cell := VBoxContainer.new()
+	win_cell.add_theme_constant_override("separation", 4)
+	av_row.add_child(win_cell)
+	var win_tag := Label.new()
+	win_tag.name = "WinnerTag"
+	win_tag.text = "Winner"
+	win_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	win_tag.add_theme_font_size_override("font_size", 20)
+	win_tag.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	win_cell.add_child(win_tag)
+	win_cell.add_child(_avatar_with_badge(Save.player_name.substr(0, 1).to_upper(), "CHAT", Color(0.15, 0.15, 0.15)))
+	var win_name := Label.new()
+	win_name.text = Save.player_name
+	win_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	win_name.add_theme_font_size_override("font_size", 18)
+	win_name.add_theme_color_override("font_color", UiKit.TEXT)
+	win_cell.add_child(win_name)
+	var opp_cell := VBoxContainer.new()
+	opp_cell.add_theme_constant_override("separation", 4)
+	av_row.add_child(opp_cell)
+	var opp_tag := Label.new()
+	opp_tag.name = "OppTag"
+	opp_tag.text = opponent_name
+	opp_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	opp_tag.add_theme_font_size_override("font_size", 20)
+	opp_tag.add_theme_color_override("font_color", UiKit.MUTED)
+	opp_cell.add_child(opp_tag)
+	opp_cell.add_child(_avatar_with_badge(opponent_name.substr(0, 1).to_upper(), "+", Color(0.20, 0.70, 0.30)))
+	var opp_sub := Label.new()
+	opp_sub.text = "Opponent"
+	opp_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	opp_sub.add_theme_font_size_override("font_size", 18)
+	opp_sub.add_theme_color_override("font_color", UiKit.MUTED)
+	opp_cell.add_child(opp_sub)
 	# Win-screen honesty: a forfeit win used to look identical to a clean
 	# win. When the loser forfeited (rules_state["lose_reason"] is set),
 	# say so plainly, naming the opponent — mirroring the lose screen's
@@ -2079,31 +2392,31 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 				reason_text = "You win — %s left the match." % opponent_name
 		else:
 			reason_text = "You win — %s (%s)." % [opponent_name, lose_reason.replace("_", " ")]
-		box.add_child(UiKit.body_label(reason_text, 20))
+		box.add_child(UiKit.body_label(reason_text, 18))
 	if _is_staked_mode():
 		if my_share > 0:
 			if player_count == 4:
-				box.add_child(UiKit.body_label("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share], 20))
+				box.add_child(UiKit.body_label("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share], 18))
 			else:
 				# v8.4: named per-player stake lines + the pot total —
 				# "Your stake ◉ 100 + Opponent stake ◉ 100" never said
 				# WHO put in what, and the pot total was not shown.
-				box.add_child(UiKit.body_label("You put in ◉ %d — %s" % [your_stake, Save.player_name], 20))
-				box.add_child(UiKit.body_label("%s put in ◉ %d" % [opponent_name, opp_stake], 20))
-				box.add_child(UiKit.body_label("Pot ◉ %d — winner takes all" % pot, 20))
+				box.add_child(UiKit.body_label("You put in ◉ %d — %s" % [your_stake, Save.player_name], 18))
+				box.add_child(UiKit.body_label("%s put in ◉ %d" % [opponent_name, opp_stake], 18))
+				box.add_child(UiKit.body_label("Pot ◉ %d — winner takes all" % pot, 18))
 			if mode == "tour":
 				# The opponent is a computer — say so right on the win screen.
-				box.add_child(UiKit.body_label("World Tour — you beat %s" % opponent_name, 20))
+				box.add_child(UiKit.body_label("World Tour — you beat %s" % opponent_name, 18))
 		else:
 			# Stake 0: a friendly match — no numbers at all, never ◉ 0.
 			if mode == "tour":
-				box.add_child(UiKit.body_label("World Tour — you beat %s (friendly match, no stake)" % opponent_name, 20))
+				box.add_child(UiKit.body_label("World Tour — you beat %s (friendly match, no stake)" % opponent_name, 18))
 			elif player_count == 4:
-				box.add_child(UiKit.body_label("Friendly doubles — no stakes.", 20))
+				box.add_child(UiKit.body_label("Friendly doubles — no stakes.", 18))
 			else:
-				box.add_child(UiKit.body_label("Friendly match — no stake.", 20))
+				box.add_child(UiKit.body_label("Friendly match — no stake.", 18))
 	else:
-		box.add_child(UiKit.body_label("Practice win — no coins earned.", 20))
+		box.add_child(UiKit.body_label("Practice win — no coins earned.", 18))
 	# Button 1 — COLLECT (staked, pot > 0): the TOTAL big in the middle.
 	if _is_staked_mode():
 		if my_share > 0:
@@ -2202,6 +2515,11 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	var info_l := UiKit.muted_label(info, 18)
 	info_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(info_l)
+	# v9-match: mode label at the bottom of the win screen.
+	var mode_l := UiKit.muted_label(_mode_label_text(), 18)
+	mode_l.name = "ModeLabel"
+	mode_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(mode_l)
 	var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
 	var home := UiKit.dark_button("HOME", 26)
 	box.add_child(again)
@@ -2209,6 +2527,83 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	pop["close"].pressed.connect(func() -> void: _exit_result_home())
 	home.pressed.connect(func() -> void: _exit_result_home())
 	again.pressed.connect(func() -> void: _exit_result_rematch())
+
+## v9-match: stage name for the win screen's shield badge.
+func _stage_name() -> String:
+	if mode == "tour":
+		return "World Tour"
+	if mode == "online":
+		if your_stake + opp_stake > 0:
+			return "Online Match  •  ◉ %d pot" % (your_stake + opp_stake)
+		return "Online Match"
+	return "Practice Match"
+
+## v9-match: mode label for the bottom of the win screen.
+func _mode_label_text() -> String:
+	if mode == "tour":
+		return "Mode: World Tour  •  vs %s" % opponent_name
+	if mode == "online":
+		return "Mode: Online  •  %d Players" % player_count
+	return "Mode: Practice  •  vs %s" % opponent_name
+
+## v9-match: a gold avatar circle (initial) with a small badge riding
+## on its top-right corner — a drawn chat bubble for the winner
+## ("CHAT" marker; the 💬 emoji renders as tofu, see ChatBubbleIcon),
+## green "+" add-friend for the opponent. Visual badges only in v9
+## (the add-friend action is not wired yet).
+func _avatar_with_badge(initial: String, badge_text: String, badge_bg: Color) -> Control:
+	var wrap := Control.new()
+	# Merge fix (2026-12-03): 64 px, not 76 — the v9 avatar row was
+	# part of why the win popup overflowed 720x1280 (HOME cut off).
+	wrap.custom_minimum_size = Vector2(64, 64)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var av := PanelContainer.new()
+	av.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 32, 2))
+	av.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	av.offset_left = 6
+	av.offset_top = 6
+	av.offset_right = 58
+	av.offset_bottom = 58
+	av.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(av)
+	var il := Label.new()
+	il.text = initial
+	il.add_theme_font_size_override("font_size", 26)
+	il.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+	il.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	il.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	il.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	av.add_child(il)
+	var badge := PanelContainer.new()
+	badge.add_theme_stylebox_override("panel", UiKit.panel_style(badge_bg, Color(1, 1, 1, 0.7), 14, 2))
+	badge.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	badge.offset_left = 40
+	badge.offset_top = 0
+	badge.offset_right = 64
+	badge.offset_bottom = 26
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(badge)
+	if badge_text == "CHAT":
+		# Drawn bubble (gold on the dark badge) instead of a text glyph.
+		var icon := ChatBubbleIcon.new(Color(1.0, 0.85, 0.30), Color(0.15, 0.12, 0.08))
+		icon.set_anchors_preset(Control.PRESET_CENTER)
+		icon.custom_minimum_size = Vector2(20, 20)
+		icon.offset_left = -10
+		icon.offset_top = -10
+		icon.offset_right = 10
+		icon.offset_bottom = 10
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(icon)
+	else:
+		var bl := Label.new()
+		bl.text = badge_text
+		bl.add_theme_font_size_override("font_size", 16)
+		bl.add_theme_color_override("font_color", Color(1, 1, 1))
+		bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(bl)
+	return wrap
 
 ## A big chunky 3D button with stacked centred lines (amount BIG in the
 ## middle). Returns {button, labels}. `style` picks the tile pair:
@@ -2220,7 +2615,7 @@ func _stacked_button(lines: Array, style: String) -> Dictionary:
 	elif style == "pink":
 		pair = UiKit.TILE_BALLOON
 	var b := UiKit.tile_button("", 28, pair)
-	b.custom_minimum_size = Vector2(0, 124)
+	b.custom_minimum_size = Vector2(0, 104)
 	var vb := VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(vb)
@@ -2481,6 +2876,7 @@ func _build_hud() -> void:
 	var root := Control.new()
 	UiKit.full_rect(root)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root = root
 	_hud.add_child(root)
 	# Every non-interactive HUD piece must be IGNORE too (v2): a STOP panel
 	# or label over the board would eat the drag before _unhandled_input.
@@ -2708,22 +3104,15 @@ func _build_hud() -> void:
 			opp_box.add_child(row)
 	# Online: show both stakes under the opponent name so the pot is
 	# visible for the whole match. Tour shows the same line (the bot
-	# mirrors your stake).
+	# mirrors your stake). v9-match: the stake line is a centred GOLD
+	# POT PILL (◉ + pot number, gold on dark wood) with the per-stake
+	# text on the same line inside it — see _ensure_pot_pill /
+	# _refresh_pot_pill (the StakeLine label lives inside the pill
+	# at OppBox/PotPill/PotRow/StakeLine with its exact text, so the
+	# pairing tests still read it).
 	if _is_staked_mode():
-		var stake_l := Label.new()
-		stake_l.name = "StakeLine"
-		stake_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if player_count == 4:
-			stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
-		else:
-			stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
-		stake_l.add_theme_font_size_override("font_size", 18)
-		stake_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		# v8.5: the stake line wraps instead of forcing the panel
-		# wider than the viewport (same overflow class as the
-		# bottom-bar fix below).
-		stake_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		opp_box.add_child(stake_l)
+		_ensure_pot_pill()
+		_refresh_pot_pill()
 	# 4p only: the dots ride under the rows. (2p dots live in the
 	# ScoreRow halves built above.)
 	if player_count == 4:
@@ -2806,13 +3195,15 @@ func _build_hud() -> void:
 	_turn_banner.offset_left = -360
 	_turn_banner.offset_right = 360
 	root.add_child(_turn_banner)
-	# Message banner (centre of board): dark pill with a gold border
-	# + the gold crown at the left (reference queen banner). The pill
-	# is the positioned node and the visibility toggle; the label
-	# inside only carries the text.
+	# Message banner (centre of board): a BLACK rounded bubble with a
+	# gold border + the gold crown at the left (reference queen
+	# banner). v9-match: blacker + rounder than the old dark-wood
+	# pill, so toasts read as bubbles. The pill is the positioned
+	# node and the visibility toggle; the label inside only carries
+	# the text.
 	_msg_pill = PanelContainer.new()
 	_msg_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_msg_pill.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.10, 0.08, 0.05, 0.92), UiKit.GOLD, 20, 2))
+	_msg_pill.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.05, 0.05, 0.05, 0.95), UiKit.GOLD, 24, 2))
 	_msg_pill.set_anchors_preset(Control.PRESET_CENTER)
 	_msg_pill.offset_top = -300
 	_msg_pill.offset_bottom = -240
@@ -2984,6 +3375,90 @@ func _build_hud() -> void:
 	var hint := UiKit.muted_label("Drag the striker to slide • Hold it, then pull any way to aim • Release to shoot", 16)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	my_box.add_child(hint)
+	# v9-match: GLOWING CORNER BUTTONS — floating round gold buttons
+	# at the board's bottom corners: chat (bottom-left) and menu
+	# (bottom-right). They sit on the board frame's bottom edge
+	# (y 900-948): above the bottom panel (top 1104), clear of the
+	# striker slider strip (970-1080) and the power bar (top 1084),
+	# and clear of the striker baseline (y 872, x 78-642) so they
+	# never cover the striker at either end. Each covers only its
+	# own 48 px circle — board drags starting anywhere else pass
+	# through to _unhandled_input untouched.
+	_chat_button = _corner_button("", "ChatButton", true)
+	_chat_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_chat_button.offset_left = 20
+	_chat_button.offset_top = 900
+	_chat_button.offset_right = 68
+	_chat_button.offset_bottom = 948
+	_chat_button.pressed.connect(_on_chat_pressed)
+	root.add_child(_chat_button)
+	_menu_button = _corner_button("☰", "MenuButton")
+	_menu_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_menu_button.offset_left = 652
+	_menu_button.offset_top = 900
+	_menu_button.offset_right = 700
+	_menu_button.offset_bottom = 948
+	_menu_button.pressed.connect(_on_pause_pressed)
+	root.add_child(_menu_button)
+
+## v9-match: one floating round gold corner button (chat / menu).
+## Gold fill, dark glyph, soft gold glow shadow — the reference feel.
+## The glyph is a CHILD, not the Button's text: a Button's own text +
+## stylebox margins inflate its minimum size past 48 px (the symbol
+## fallback line height is ~72 px), which pushed the button over the
+## slider strip. With empty text and zero content margins the Button
+## stays exactly 48x48. The chat glyph is a drawn bubble (see
+## ChatBubbleIcon) — the 💬 emoji renders as tofu boxes here.
+func _corner_button(text: String, node_name: String, draw_chat: bool = false) -> Button:
+	var b := Button.new()
+	b.name = node_name
+	b.text = ""
+	b.custom_minimum_size = Vector2(48, 48)
+	var normal := UiKit.panel_style(UiKit.GOLD, Color(0.55, 0.38, 0.05), 24, 2)
+	normal.shadow_color = Color(0.85, 0.65, 0.15, 0.55)
+	normal.shadow_size = 6
+	normal.content_margin_left = 0
+	normal.content_margin_right = 0
+	normal.content_margin_top = 0
+	normal.content_margin_bottom = 0
+	b.add_theme_stylebox_override("normal", normal)
+	var hover := UiKit.panel_style(UiKit.GOLD.lightened(0.12), Color(0.55, 0.38, 0.05), 24, 2)
+	hover.shadow_color = Color(0.85, 0.65, 0.15, 0.65)
+	hover.shadow_size = 8
+	hover.content_margin_left = 0
+	hover.content_margin_right = 0
+	hover.content_margin_top = 0
+	hover.content_margin_bottom = 0
+	b.add_theme_stylebox_override("hover", hover)
+	var pressed := UiKit.panel_style(UiKit.GOLD.darkened(0.15), Color(0.55, 0.38, 0.05), 24, 2)
+	pressed.shadow_color = Color(0.85, 0.65, 0.15, 0.45)
+	pressed.shadow_size = 4
+	pressed.content_margin_left = 0
+	pressed.content_margin_right = 0
+	pressed.content_margin_top = 0
+	pressed.content_margin_bottom = 0
+	b.add_theme_stylebox_override("pressed", pressed)
+	if draw_chat:
+		var icon := ChatBubbleIcon.new(Color(0.15, 0.12, 0.08), Color(1.0, 0.85, 0.30))
+		icon.set_anchors_preset(Control.PRESET_CENTER)
+		icon.custom_minimum_size = Vector2(30, 30)
+		icon.offset_left = -15
+		icon.offset_top = -15
+		icon.offset_right = 15
+		icon.offset_bottom = 15
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(icon)
+	else:
+		var glyph := Label.new()
+		glyph.text = text
+		glyph.add_theme_font_size_override("font_size", 24)
+		glyph.add_theme_color_override("font_color", UiKit.DARK_TEXT)
+		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glyph.set_anchors_preset(Control.PRESET_FULL_RECT)
+		b.add_child(glyph)
+	return b
 
 ## Aim-line switch handler (user 2026-11-30): visibility ONLY.
 ## It flips the saved choice and the board's effective guide mode,
@@ -3054,6 +3529,248 @@ func _show_message(text: String, seconds: float) -> void:
 	_msg_label.text = text
 	_msg_pill.visible = true
 	_msg_timer = seconds
+
+## v9-match: sequenced toasts — queue a toast to show once the pill
+## frees up (match-start sequence, queen cover reminder) instead of
+## stomping the toast already showing. _shoot clears the queue.
+func _queue_toast(text: String, seconds: float) -> void:
+	_toast_queue.append({"text": text, "seconds": seconds})
+
+## v9-match: match-start tooltip sequence — the breaker announce
+## shows first (2.5 s, from _show_breaker_message), then these drain
+## in order: "You go first, it's your turn" (only when I break),
+## "Pot all your pucks to win the match", "Clock is ticking".
+func _queue_start_toasts() -> void:
+	if _start_toasts_queued:
+		return
+	_start_toasts_queued = true
+	if int(rules_state.get("breaker", -1)) == local_seat:
+		_queue_toast("You go first, it's your turn", 2.5)
+	_queue_toast("Pot all your pucks to win the match", 2.5)
+	_queue_toast("Clock is ticking", 2.5)
+
+## v9-match: stamp the last relay activity. Connected to every
+## inbound relay signal in _connect_net_signals; also clears a
+## showing slow-connection toast the moment traffic resumes.
+func _note_relay_activity() -> void:
+	_last_relay_rx_msec = Time.get_ticks_msec()
+	if _slow_toast_shown:
+		_slow_toast_shown = false
+		if _msg_label != null and _msg_label.text == SLOW_CONNECTION_TEXT:
+			_msg_timer = 0.0
+			if _msg_pill != null:
+				_msg_pill.visible = false
+
+## v9-match: slow-connection toast — during a LIVE online match only
+## (never bot matches), if the relay stalls (no relay message for
+## >3 s), show "Slow Connection, please wait."; clear it when relay
+## traffic resumes (see _note_relay_activity). A stalled pill is
+## re-shown while the stall lasts, so the toast stays up until the
+## relay recovers; any other toast gets its turn first.
+func _tick_slow_connection() -> void:
+	if mode != "online" or net == null or result_shown or phase == "over":
+		_slow_toast_shown = false
+		return
+	if _last_relay_rx_msec <= 0:
+		# Never stamped (or a bogus stamp from before the clock had
+		# run long enough): start the window now, never toast on a
+		# stamp that predates the engine clock.
+		_last_relay_rx_msec = Time.get_ticks_msec()
+		return
+	var gap_s := float(Time.get_ticks_msec() - _last_relay_rx_msec) / 1000.0
+	if gap_s > SLOW_CONNECTION_STALL_S:
+		# Re-show while the stall lasts (a local toast may have
+		# borrowed the pill meanwhile — the slow toast returns
+		# once the pill frees up).
+		if _msg_timer <= 0.0:
+			_show_message(SLOW_CONNECTION_TEXT, 5.0)
+			_slow_toast_shown = true
+	elif _slow_toast_shown:
+		_slow_toast_shown = false
+		if _msg_label != null and _msg_label.text == SLOW_CONNECTION_TEXT:
+			_msg_timer = 0.0
+			if _msg_pill != null:
+				_msg_pill.visible = false
+
+## v9-match: chat corner button — toggle the quick-chat panel.
+func _on_chat_pressed() -> void:
+	if phase == "over":
+		return
+	_ensure_quick_chat()
+	_quick_chat.toggle()
+
+func _ensure_quick_chat() -> void:
+	if _quick_chat != null:
+		return
+	_quick_chat = QuickChat.new()
+	_quick_chat.name = "QuickChat"
+	_quick_chat.position = Vector2(QuickChat.CLOSED_X, QuickChat.PANEL_TOP)
+	_quick_chat.size = Vector2(QuickChat.PANEL_W, QuickChat.PANEL_HEIGHT)
+	_quick_chat.visible = false
+	_quick_chat.line_chosen.connect(_on_quick_chat_line)
+	_hud_root.add_child(_quick_chat)
+
+## v9-match: a quick-chat line was tapped — show it as a speech
+## bubble on the board near the sender (local display only in v9 —
+## no network send).
+func _on_quick_chat_line(text: String) -> void:
+	if _hud_root != null:
+		QuickChat.show_bubble(_hud_root, text, "local")
+
+## v9-match: FIRST-MATCH TUTORIAL (bot/first match only — never
+## online). The board is empty, the slider is taught first, then
+## aiming. Shown once until dismissed (Save.tutorial_seen) — SKIP /
+## "Got it" dismisses it for good. Our words, our art.
+func _maybe_start_tutorial() -> void:
+	if _tutorial_active or Save.tutorial_seen:
+		return
+	if Save.matches_played > 0:
+		return
+	if mode != "solo" and mode != "tour":
+		return
+	if int(rules_state.get("breaker", -1)) != local_seat:
+		return
+	if phase == "over" or result_shown:
+		return
+	_build_tutorial()
+	_tutorial_active = true
+	_tutorial_time = 0.0
+	# The panel may have been hidden by a silent cancel (online
+	# match) — show it again for this bot match.
+	if _tutorial_panel != null:
+		_tutorial_panel.visible = true
+	if _tutorial_finger != null:
+		_tutorial_finger.visible = true
+	_set_tutorial_step(1)
+
+func _build_tutorial() -> void:
+	if _tutorial_panel != null or _hud_root == null:
+		return
+	_tutorial_panel = PanelContainer.new()
+	_tutorial_panel.name = "TutorialPanel"
+	_tutorial_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tutorial_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.05, 0.05, 0.05, 0.95), UiKit.GOLD, 20, 2))
+	_tutorial_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_tutorial_panel.offset_left = -280
+	_tutorial_panel.offset_right = 280
+	_tutorial_panel.offset_top = -110
+	_tutorial_panel.offset_bottom = 110
+	_hud_root.add_child(_tutorial_panel)
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 12)
+	_tutorial_panel.add_child(vb)
+	_tutorial_text = Label.new()
+	_tutorial_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tutorial_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tutorial_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tutorial_text.add_theme_font_size_override("font_size", 24)
+	_tutorial_text.add_theme_color_override("font_color", Color(1.0, 0.95, 0.80))
+	_tutorial_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(_tutorial_text)
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 16)
+	vb.add_child(btn_row)
+	_tutorial_skip_btn = UiKit.dark_button("SKIP", 20)
+	_tutorial_skip_btn.custom_minimum_size = Vector2(120, 48)
+	_tutorial_skip_btn.pressed.connect(_dismiss_tutorial)
+	btn_row.add_child(_tutorial_skip_btn)
+	_tutorial_next_btn = UiKit.gold_button("NEXT →", 20)
+	_tutorial_next_btn.custom_minimum_size = Vector2(160, 48)
+	_tutorial_next_btn.pressed.connect(_on_tutorial_next)
+	btn_row.add_child(_tutorial_next_btn)
+	# "Drag to position" under the board (free band 932-968, between
+	# the board frame bottom and the slider strip).
+	_tutorial_sub = Label.new()
+	_tutorial_sub.name = "TutorialSub"
+	_tutorial_sub.text = "Drag to position"
+	_tutorial_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tutorial_sub.add_theme_font_size_override("font_size", 20)
+	_tutorial_sub.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	_tutorial_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tutorial_sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_tutorial_sub.offset_top = 932
+	_tutorial_sub.offset_bottom = 962
+	_tutorial_sub.offset_left = -200
+	_tutorial_sub.offset_right = 200
+	_hud_root.add_child(_tutorial_sub)
+	_tutorial_finger = Label.new()
+	_tutorial_finger.name = "TutorialFinger"
+	# "☝" (U+261D) is in the default font — the 👆 emoji is tofu here.
+	_tutorial_finger.text = "☝"
+	_tutorial_finger.add_theme_font_size_override("font_size", 44)
+	_tutorial_finger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_tutorial_finger)
+
+func _set_tutorial_step(step: int) -> void:
+	_tutorial_step = step
+	if _tutorial_text == null:
+		return
+	if step == 1:
+		# Step 1 — slider positioning, empty board.
+		if board_view != null:
+			board_view.hide_coins = true
+		_tutorial_text.text = "Drag the slider to select where you want to place the striker"
+		if _tutorial_sub != null:
+			_tutorial_sub.visible = true
+		if _tutorial_next_btn != null:
+			_tutorial_next_btn.text = "NEXT →"
+	else:
+		# Step 2 — aiming, coins back on the board.
+		if board_view != null:
+			board_view.hide_coins = false
+		_tutorial_text.text = "Now hold the striker, pull back to aim, then release to shoot"
+		if _tutorial_sub != null:
+			_tutorial_sub.visible = false
+		if _tutorial_next_btn != null:
+			_tutorial_next_btn.text = "GOT IT ✓"
+
+func _on_tutorial_next() -> void:
+	if not _tutorial_active:
+		return
+	if _tutorial_step == 1:
+		_set_tutorial_step(2)
+	else:
+		_dismiss_tutorial()
+
+## Dismiss for good — never shows again (Save.tutorial_seen).
+func _dismiss_tutorial() -> void:
+	_hide_tutorial()
+	Save.tutorial_seen = true
+	Save.save()
+
+## Hide the overlay without marking it seen (the match turned out
+## to be online — the tutorial may still show on a later first bot
+## match).
+func _cancel_tutorial_silent() -> void:
+	_hide_tutorial()
+
+func _hide_tutorial() -> void:
+	_tutorial_active = false
+	_tutorial_step = 0
+	if board_view != null:
+		board_view.hide_coins = false
+	if _tutorial_panel != null:
+		_tutorial_panel.visible = false
+	if _tutorial_sub != null:
+		_tutorial_sub.visible = false
+	if _tutorial_finger != null:
+		_tutorial_finger.visible = false
+
+## Finger-drag demo: step 1 slides along the slider track, step 2
+## bobs above the striker (pull-back demo). Runs on the render clock.
+func _tick_tutorial(delta: float) -> void:
+	if not _tutorial_active or _tutorial_finger == null:
+		return
+	_tutorial_time += delta
+	if _tutorial_step == 1:
+		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, 966.0)
+		_tutorial_finger.visible = true
+	elif _tutorial_step == 2 and _striker != null:
+		var sp: Vector2 = _striker["pos"]
+		_tutorial_finger.position = Vector2(sp.x - 22.0, sp.y - 96.0 - 16.0 * sin(_tutorial_time * 2.2))
+		_tutorial_finger.visible = true
 
 ## F2 layer 2: create the missing OppRow1/OppRow2 rows when a 4p match
 ## was configured after _ready() built a 2-player HUD — the same rows
@@ -3166,6 +3883,114 @@ func _ensure_opp_rows() -> void:
 	_timer_bar.offset_bottom = 250
 	_assist_chip.offset_top = 256
 
+## v9-match: the gold POT PILL — a centred gold pill under the
+## opponent panel with the coin-pile glyph + pot number ("◉ 200",
+## gold on dark wood) and the per-stake text on the SAME line inside
+## the pill ("◉ 200 • Your stake ◉ 100 • Opponent stake ◉ 100 •
+## Pot ◉ 200"). ONE line, not two: the two-line version overflowed
+## the fixed 126 px top panel and the turn pill covered the pot
+## (seen on the first Xvfb renders), and the band below the panel is
+## already packed (turn pill / timer / point legend down to the board
+## top at y 250). The pill is ~30 px tall, so names + scores + pill
+## fit inside the panel with room to spare. The pot number repeats
+## at the end of the stake line — that is the price of keeping the
+## exact v8.4 stake text the VS pairing + stake picker tests read;
+## the headline "◉ 200" is what the eye scans. The pill never
+## overflows the viewport: it shrink-centres inside the full-width
+## OppBox. The StakeLine label now lives INSIDE the pill
+## (OppBox/PotPill/PotRow/StakeLine) with its exact v8.4 text.
+func _ensure_pot_pill() -> void:
+	if _opp_panel == null:
+		return
+	var opp_box: VBoxContainer = _opp_panel.get_node("OppBox")
+	var pill: PanelContainer = opp_box.get_node_or_null("PotPill")
+	if pill == null:
+		pill = PanelContainer.new()
+		pill.name = "PotPill"
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var style := UiKit.panel_style(Color(0.12, 0.08, 0.03, 0.95), UiKit.GOLD, 18, 2)
+		style.content_margin_left = 16
+		style.content_margin_right = 16
+		style.content_margin_top = 2
+		style.content_margin_bottom = 2
+		pill.add_theme_stylebox_override("panel", style)
+		var row := HBoxContainer.new()
+		row.name = "PotRow"
+		row.add_theme_constant_override("separation", 10)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.add_child(row)
+		_pot_value_label = Label.new()
+		_pot_value_label.name = "PotValue"
+		_pot_value_label.text = "◉ 0"
+		_pot_value_label.add_theme_font_size_override("font_size", 20)
+		_pot_value_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_pot_value_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(_pot_value_label)
+		var sep := Label.new()
+		sep.text = "•"
+		sep.add_theme_font_size_override("font_size", 16)
+		sep.add_theme_color_override("font_color", Color(0.65, 0.50, 0.20))
+		sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(sep)
+		var stake_l := Label.new()
+		stake_l.name = "StakeLine"
+		stake_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stake_l.add_theme_font_size_override("font_size", 15)
+		stake_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		stake_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		# NO autowrap here: an autowrapped Label reports a ~0 minimum
+		# width, so the HBox starved it to one character per line and
+		# the pill grew into a full-height vertical strip (seen on
+		# the Xvfb renders). The line is short enough to fit on one
+		# line at 720 px without wrapping.
+		row.add_child(stake_l)
+		_stake_line_label = stake_l
+		opp_box.add_child(pill)
+	# Order under the names/scores: pill after the scores, above the
+	# dots (2p: dots live inside the ScoreRow; 4p: the trailing dots row).
+	if _score_row != null:
+		opp_box.move_child(pill, _score_row.get_index() + 1)
+	elif _opp_dots != null:
+		opp_box.move_child(pill, _opp_dots.get_index())
+
+## v9-match: refresh the pot pill + per-stake line from the stakes.
+## A 0-stake (friendly) match shows NEITHER — the v10 clean-UI rule
+## is never a bare "◉ 0" anywhere. The StakeLine lives inside the
+## pill, so hiding the pill hides it (no queue_free — it is rebuilt
+## only if the pill itself is ever rebuilt).
+func _refresh_pot_pill() -> void:
+	if _opp_panel == null:
+		return
+	var opp_box: VBoxContainer = _opp_panel.get_node("OppBox")
+	var pill: PanelContainer = opp_box.get_node_or_null("PotPill")
+	var pot_total := Stakes.pot_4p(stakes4) if player_count == 4 else your_stake + opp_stake
+	if pot_total <= 0:
+		if pill != null:
+			pill.visible = false
+		return
+	_ensure_pot_pill()
+	pill = opp_box.get_node_or_null("PotPill")
+	if pill != null:
+		pill.visible = true
+	# The pooled pot from VS pairing IS the pot total when present.
+	var pot_shown := pot_from_pairing if pot_from_pairing > 0 else pot_total
+	if _pot_value_label != null:
+		_pot_value_label.text = "◉ %d" % pot_shown
+	var stake_l: Label = _stake_line_label
+	if stake_l != null:
+		if player_count == 4:
+			stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
+		else:
+			stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
+		# VS pairing pot pill: the pooled pot is APPENDED to the
+		# per-player stakes line (v8.4 — the old code REPLACED the
+		# line with just "Pot ◉ 200", hiding who put in what for
+		# the whole match).
+		if pot_from_pairing > 0:
+			stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d  •  Pot ◉ %d" % [your_stake, opp_stake, pot_from_pairing]
+
 func _update_hud() -> void:
 	# F2 layer 1: setup()/setup_4p() may run before add_child now, so
 	# this is called before _ready() built the HUD — return early;
@@ -3181,43 +4006,9 @@ func _update_hud() -> void:
 	# _build_hud stake line never existed for staked matches. setup()
 	# and setup_4p() both call _update_hud(), so the line appears once
 	# the mode and stakes are known, and its text stays current.
+	# v9-match: the pot pill lives here too (see _refresh_pot_pill).
 	if _is_staked_mode():
-		# A 0-stake (friendly) match shows NO stake line at all — the
-		# v10 clean-UI rule is never a bare "◉ 0" anywhere (the win
-		# screen test checks this). Only show the line when a real
-		# pot exists.
-		var pot_total := Stakes.pot_4p(stakes4) if player_count == 4 else your_stake + opp_stake
-		var opp_box: VBoxContainer = _opp_panel.get_node("OppBox")
-		var stake_l: Label = opp_box.get_node_or_null("StakeLine")
-		if pot_total <= 0:
-			if stake_l != null:
-				stake_l.queue_free()
-		else:
-			if stake_l == null:
-				stake_l = Label.new()
-				stake_l.name = "StakeLine"
-				stake_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				stake_l.add_theme_font_size_override("font_size", 18)
-				stake_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-				stake_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				opp_box.add_child(stake_l)
-				# Keep it under the names/scores and above the dots:
-				# 2p has the ScoreRow (dots live inside it), 4p has
-				# the trailing dots row.
-				if _score_row != null:
-					opp_box.move_child(stake_l, _score_row.get_index() + 1)
-				elif _opp_dots != null:
-					opp_box.move_child(stake_l, _opp_dots.get_index())
-			if player_count == 4:
-				stake_l.text = "Pot ◉ %d — your team's half ◉ %d" % [Stakes.pot_4p(stakes4), Stakes.payout_4p(stakes4, local_seat, "win")]
-			else:
-				stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake]
-			# VS pairing pot pill: the pooled pot is APPENDED to the
-			# per-player stakes line (v8.4 — the old code REPLACED
-			# the line with just "Pot ◉ 200", hiding who put in what
-			# for the whole match).
-			if pot_from_pairing > 0:
-				stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d  •  Pot ◉ %d" % [your_stake, opp_stake, pot_from_pairing]
+		_refresh_pot_pill()
 	if player_count == 4:
 		# Top panel lists the three other players in seat order, with
 		# a team tag (PARTNER = my team, OPP = the other team).

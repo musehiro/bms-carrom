@@ -1,16 +1,19 @@
 extends Node
 
-## v8.2 entry-flow test. Drives the REAL Main scene through the whole
+## v9 entry-flow test. Drives the REAL Main scene through the whole
 ## launch matrix against tests/mock_supabase.py on port 18084 (its
 ## own port):
-##   fresh install: loading screen shows, the gold bar animates
-##   0 -> 100, home appears, NO prompt, NO auth screen, and the
-##   player is an anonymous guest with a persisted session;
-##   saved anon session: a re-launch restores the SAME uid;
+##   fresh install: loading screen shows, then the LOGIN-CHOICE
+##   screen (Google first, Guest second) — Guest reaches home on
+##   the anonymous guest session, the gold bar animates 0 -> 100,
+##   and the choice is remembered;
+##   saved anon session: a re-launch restores the SAME uid, no
+##   entry screen;
 ##   saved session with a failed refresh: the auth screen shows with
 ##   the expired notice;
-##   offline (dead port): loading still reaches home, bot play works,
-##   and an online tap says "You're offline" instead of hanging;
+##   offline (dead port): the entry screen still shows, Guest reaches
+##   home, bot play works, and an online tap says "You're offline"
+##   instead of hanging;
 ##   home with the SAVE banner (anon guest): the banner reads SAVE
 ##   YOUR PROGRESS, the footer pill reads SIGN IN, the bottom nav is
 ##   reachable by scrolling, the banner button opens the link sheet
@@ -135,6 +138,7 @@ func _reset_save_fresh() -> void:
 	Save.xp = 0
 	Save.matches_played = 0
 	Save.matches_won = 0
+	Save.entry_choice_made = false
 	Save.session_access_token = ""
 	Save.session_refresh_token = ""
 	Save.session_saved_at = 0
@@ -156,7 +160,7 @@ func _free_main() -> void:
 	await _frames(5)
 
 func _run() -> void:
-	print("=== BMS Carrom v8.2 entry-flow tests ===")
+	print("=== BMS Carrom v9 entry-flow tests ===")
 	_had_save = FileAccess.file_exists(SAVE_PATH)
 	if _had_save:
 		_saved_cfg = FileAccess.get_file_as_string(SAVE_PATH)
@@ -179,26 +183,46 @@ func _run() -> void:
 	await _test_save_banner()
 	_finish()
 
-# --- fresh install: loading -> anon -> home, no prompt, no auth ---
+# --- fresh install: loading -> entry screen -> Guest -> anon -> home ---
 func _test_fresh_install() -> void:
 	_reset_save_fresh()
 	_new_main()
 	await _frames(2)
 	_check("entry: loading screen shows on a fresh install", _main._loading != null)
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	_check("entry: login-choice screen shows on a fresh install", entry_ok)
+	_check("entry: auth screen NOT shown at launch", _main._auth == null)
+	_check("entry: Google is offered first", _find_button(_main._entry, "Continue with Google") != null if _main._entry != null else false)
+	_check("entry: Guest is offered too", _find_button(_main._entry, "Play as Guest") != null if _main._entry != null else false)
+	_check("entry: no register prompt anywhere at launch", _find_button(_main, "Register with Gmail") == null)
+	if not entry_ok:
+		return
+	# Guest continues the launch: the gold bar animates 0 -> 100,
+	# then home appears on the anonymous session.
+	(_main._entry._guest_button as Button).pressed.emit()
 	var bar0 := -1.0
 	var bar1 := -1.0
 	if _main._loading != null:
 		bar0 = _main._loading._bar.value
 		await get_tree().create_timer(0.6).timeout
 		bar1 = _main._loading._bar.value
-	_check("entry: gold bar animates (0 -> 100, never a jump)", bar0 >= 0.0 and bar1 > bar0, "bar0=%s bar1=%s" % [str(bar0), str(bar1)])
+	_check("entry: gold bar animates after Guest (0 -> 100, never a jump)", bar0 >= 0.0 and bar1 > bar0, "bar0=%s bar1=%s" % [str(bar0), str(bar1)])
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("entry: home appears after the loading screen", home_ok)
-	_check("entry: auth screen NOT shown at launch", _main._auth == null)
-	_check("entry: no register prompt anywhere in the tree", _find_button(_main, "Register with Gmail") == null)
-	_check("entry: no Play as Guest anywhere at launch", _find_button(_main, "Play as Guest") == null)
+	_check("entry: home appears after Guest", home_ok)
 	_check("entry: fresh install signs in anonymously", Accounts.is_anonymous())
 	_check("entry: anon session persisted across restarts", Save.session_refresh_token != "" and Save.account_id == Supabase.user_id)
+	_check("entry: the Guest choice is remembered", Save.entry_choice_made)
+
+## Fresh install: wait for the entry screen and tap Guest, so the
+## launch continues to home (v9 entry — the old flow went straight
+## to home; the entry screen is the only difference).
+func _tap_guest_to_home() -> bool:
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	_check("entry: login-choice screen shows", entry_ok)
+	if not entry_ok:
+		return false
+	(_main._entry._guest_button as Button).pressed.emit()
+	return true
 
 # --- saved anon session: re-launch restores the SAME uid ---
 func _test_saved_anon_restore() -> void:
@@ -210,6 +234,7 @@ func _test_saved_anon_restore() -> void:
 	_check("entry: home appears on the re-launch", home_ok)
 	_check("entry: re-launch restores the SAME anon uid", Supabase.user_id == uid, Supabase.user_id)
 	_check("entry: re-launch shows no auth screen", _main._auth == null)
+	_check("entry: re-launch shows no entry screen", _main._entry == null)
 	_check("entry: restored session is still anonymous", Accounts.is_anonymous())
 
 # --- saved session with a failed refresh: auth screen + notice ---
@@ -224,12 +249,14 @@ func _test_expired_session() -> void:
 	_check("entry: expired session shows the expired notice", _main._auth != null and _find_label_containing(_main._auth, "expired") != null)
 	_check("entry: expired session shows no home", _main._home == null)
 
-# --- offline: loading still reaches home, bots play, online says so ---
+# --- offline: entry screen, Guest, then home; bots play, online says so ---
 func _test_offline() -> void:
 	Supabase.set_config(DEAD_URL, "test-anon-key", "")
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
+	if not await _tap_guest_to_home():
+		return
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: offline loading still reaches home", home_ok)
 	_check("entry: offline launch shows no auth screen", _main._auth == null)
@@ -261,6 +288,9 @@ func _test_server_error_toast() -> void:
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
+	if not await _tap_guest_to_home():
+		await _set_fail_signup(false)
+		return
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: server-error launch still reaches home", home_ok)
 	_check("entry: server-error launch has no identity", not Accounts.has_identity())
@@ -290,6 +320,8 @@ func _test_save_banner() -> void:
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
+	if not await _tap_guest_to_home():
+		return
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: home appears for the banner check", home_ok)
 	if not home_ok:

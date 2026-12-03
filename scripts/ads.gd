@@ -29,6 +29,17 @@ var _interstitial_load_cb := InterstitialAdLoadCallback.new()
 var _interstitial_content_cb := FullScreenContentCallback.new()
 var _rewarded_timer: Timer = null
 var _load_timeout: Timer = null
+# v9 rewards: the simulated-ad chrome overlay (AdChrome, shown only
+# for simulated ads — real Android ads render the SDK's own chrome).
+# Added to the tree root, never to Ads, so the L9 child-count checks
+# in the ads tests are unaffected. Null when no simulated ad is up.
+var _ad_chrome: AdChrome = null
+# Guards so a simulated ad emits exactly one outcome even when its
+# timer and its chrome finish on the same frame (or the player taps
+# the chrome's close X first).
+var _sim_rewarded_done := false
+var _sim_interstitial_timer: Timer = null
+var _sim_interstitial_done := false
 # F12: set when maybe_show_interstitial() has to load an ad on demand
 # (no preloaded one) — the load callback shows it once it arrives.
 # A warm_up() preload leaves this false and just stays preloaded.
@@ -137,6 +148,17 @@ func show_rewarded(reason: String) -> void:
 
 func _simulate_rewarded() -> void:
 	print("[Ads] Simulated test ad (editor/desktop) for: ", _rewarded_reason)
+	_sim_rewarded_done = false
+	# v9 rewards: the simulated ad shows the ad-player chrome (close
+	# X, skip gate, progress bar, SIMULATED label). The 1.2 s length
+	# is unchanged — existing tests drain on it. A still-pending
+	# timer from an earlier show is freed first, so a rapid re-show
+	# (e.g. a Coin Rewards retry) can never let the old timer fire
+	# late and free the new one.
+	_show_sim_chrome("rewarded", 1.2)
+	if _rewarded_timer:
+		_rewarded_timer.queue_free()
+		_rewarded_timer = null
 	_rewarded_timer = Timer.new()
 	_rewarded_timer.wait_time = 1.2
 	_rewarded_timer.one_shot = true
@@ -144,7 +166,55 @@ func _simulate_rewarded() -> void:
 	add_child(_rewarded_timer)
 	_rewarded_timer.start()
 
+## Show the simulated-ad chrome overlay (non-Android only). Returns
+## the chrome, or null when there is no tree to attach it to.
+func _show_sim_chrome(kind: String, duration_sec: float) -> AdChrome:
+	if get_tree() == null:
+		return null
+	_free_sim_chrome()
+	var chrome := AdChrome.new()
+	get_tree().root.add_child(chrome)
+	chrome.show_ad(duration_sec, kind)
+	_ad_chrome = chrome
+	if kind == "rewarded":
+		chrome.closed_early.connect(_on_sim_rewarded_closed_early)
+	else:
+		chrome.closed_early.connect(_on_sim_interstitial_closed_early)
+	return chrome
+
+func _free_sim_chrome() -> void:
+	if _ad_chrome != null and is_instance_valid(_ad_chrome):
+		_ad_chrome.queue_free()
+	_ad_chrome = null
+
+## The player closed the simulated rewarded ad early (close X / skip)
+## — a rewarded ad closed early earns NOTHING.
+func _on_sim_rewarded_closed_early() -> void:
+	if _sim_rewarded_done:
+		return
+	_sim_rewarded_done = true
+	_ad_chrome = null
+	if _rewarded_timer:
+		_rewarded_timer.queue_free()
+		_rewarded_timer = null
+	rewarded_failed.emit(_rewarded_reason)
+
+## The player closed the simulated interstitial early — it just closes.
+func _on_sim_interstitial_closed_early() -> void:
+	if _sim_interstitial_done:
+		return
+	_sim_interstitial_done = true
+	_ad_chrome = null
+	if _sim_interstitial_timer:
+		_sim_interstitial_timer.queue_free()
+		_sim_interstitial_timer = null
+	interstitial_closed.emit()
+
 func _on_simulated_rewarded_done() -> void:
+	if _sim_rewarded_done:
+		return
+	_sim_rewarded_done = true
+	_ad_chrome = null
 	rewarded_earned.emit(_rewarded_reason, true)
 	# L9: free the one-shot timer instead of leaking it as a child of
 	# the Ads autoload on every simulated ad.
@@ -204,14 +274,29 @@ func maybe_show_interstitial() -> bool:
 	return true
 
 func _simulate_interstitial() -> void:
+	_sim_interstitial_done = false
+	# v9 rewards: the simulated interstitial shows the ad-player
+	# chrome too. The 1.0 s length is unchanged. A still-pending
+	# timer from an earlier show is freed first (same rapid re-show
+	# hazard as the rewarded path above).
+	_show_sim_chrome("interstitial", 1.0)
+	if _sim_interstitial_timer:
+		_sim_interstitial_timer.queue_free()
+		_sim_interstitial_timer = null
 	var t := Timer.new()
+	_sim_interstitial_timer = t
 	t.wait_time = 1.0
 	t.one_shot = true
 	t.timeout.connect(func() -> void:
+		if _sim_interstitial_done:
+			return
+		_sim_interstitial_done = true
+		_ad_chrome = null
 		interstitial_closed.emit()
 		# L9: free the one-shot timer instead of leaking it as a
 		# child of the Ads autoload on every simulated interstitial.
-		t.queue_free())
+		t.queue_free()
+		_sim_interstitial_timer = null)
 	add_child(t)
 	t.start()
 

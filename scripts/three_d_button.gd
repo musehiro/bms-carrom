@@ -34,10 +34,11 @@ extends Button
 ##     draw_string_outline() — no fake-bold double-draw anywhere.
 ## It IS a Button — `is Button`, `.text`, `.pressed` and `.disabled`
 ## all work exactly as before, so every test that finds buttons by text
-## keeps working. Public API is unchanged: same exported properties,
-## same set_colors(), same static helpers (gradient_mesh() and friends
+## keeps working. Public API: same exported properties, same
+## set_colors(), same static helpers (gradient_mesh() and friends
 ## are kept as pure helpers for the tests, but _draw() no longer uses
-## the mesh).
+## the mesh) — plus v9-home's `sub_text` (empty = no sub-label, a
+## smaller gold/yellow descriptor under the main label).
 
 ## Bundled display font: Baloo 2 Bold, static wght=700 instance of the
 ## OFL-1.1 variable font from https://github.com/google/fonts
@@ -66,6 +67,21 @@ var lip_color := Color(0.08, 0.35, 0.67)
 var text_color := Color.WHITE
 var pill := true # fully round (btn-chunky: radius 9999px); false = tile
 var corner_radius := 24.0 # px, tiles only (game-tiles: 22, tile-poster: 26)
+## v9 theme + v9-home (merged): optional smaller gold/yellow sub-label
+## drawn centred below the main label (main label + smaller sub-label
+## shape; reference chunky buttons: main name + smaller yellow
+## descriptor underneath, e.g. "Carrom" / "1 vs 1 — online"). Empty =
+## no sub-label, and the button draws exactly as before. The home
+## worker applies it to the mode tiles with `b.sub_text = "..."`.
+var sub_text := "":
+	set(v):
+		sub_text = v
+		# (No update_minimum_size here: ThreeDButton._get_minimum_size
+		# is dead code for layout — Button's C++ minimum wins — and
+		# the home mode tiles carry their height explicitly
+		# (custom_minimum_size 96). The 96 px face fits the two-line
+		# block with room.)
+		queue_redraw()
 
 var _sink := 0.0 # 0 = up, 1 = sunk
 var _sink_target := 0.0
@@ -162,6 +178,8 @@ func _process(delta: float) -> void:
 ## custom_minimum_size the caller sets. Measured in Baloo 2 Bold
 ## (DISPLAY_FONT directly: _ready() may not have run yet when the
 ## layout first asks, e.g. in the headless tests).
+## v9 theme: a set sub_text grows the minimum — its line height plus a
+## gap — and the width covers the sub-label too when it is longer.
 func _get_minimum_size() -> Vector2:
 	var fsize := get_theme_font_size("font_size")
 	var h := float(fsize) * 2.0 + 24.0
@@ -172,7 +190,20 @@ func _get_minimum_size() -> Vector2:
 		for line in text.split("\n"):
 			longest = maxf(longest, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x)
 		w = longest + 32.0
+	if sub_text != "":
+		var sub_fsize := _sub_font_size(fsize)
+		var font2: Font = DISPLAY_FONT
+		# The sub-label counts toward the width (a short main label
+		# with a long descriptor, e.g. "2v2" / "Doubles — online",
+		# must not clip) and adds one smaller line to the height
+		# (line height + the same 6 px gap the draw code uses).
+		w = maxf(w, font2.get_string_size(sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_fsize).x + 32.0)
+		h += float(font2.get_height(sub_fsize)) + 6.0
 	return Vector2(w, h)
+
+## Sub-label font size: a little over half the main size, never tiny.
+static func _sub_font_size(fsize: int) -> int:
+	return maxi(14, int(roundf(float(fsize) * 0.55)))
 
 func set_colors(top: Color, bottom: Color, lip: Color, label_color: Color = Color.WHITE) -> void:
 	top_color = top
@@ -281,13 +312,37 @@ func _draw() -> void:
 	# contrast the old offset shadow was for: dark around light
 	# labels, light around dark (gold-button) labels. Multi-line
 	# text ("SOLO\nvs AI") is centred as a block, exactly as before.
+	# v9-home: an optional sub_text renders below the main block,
+	# smaller and gold/yellow (reference button style) — the block
+	# (main + sub) is centred as one unit, so the main label sits
+	# a touch high when a sub-label is present, exactly like the
+	# reference.
 	if text != "":
 		var font: Font = DISPLAY_FONT
 		var fsize := get_theme_font_size("font_size")
 		var lines := text.split("\n")
 		var line_h := font.get_height(fsize)
-		var total_h := line_h * lines.size()
-		var y := sink_px + (body.size.y - total_h) * 0.5 + font.get_ascent(fsize)
+		var main_h := line_h * lines.size()
+		# v9 theme: the sub-label sits below the main label as one
+		# centred block — the block (main + gap + sub) is centred in
+		# the body, so a button with a sub-label keeps its main label
+		# visually centred with the sub underneath it.
+		# Baseline trap (v9-home render): the sub-label's baseline is
+		# block_top + main_h + gap + sub ascent — i.e. one gap below
+		# the last main line's descenders. NOT y + sub ascent: y has
+		# already advanced a full main line-height past the last
+		# baseline, which would push the descriptor a whole main
+		# ascent too low and clip it at the tile edge.
+		var sub_fsize := 0
+		var sub_h := 0.0
+		var sub_gap := 0.0
+		if sub_text != "":
+			sub_fsize = _sub_font_size(fsize)
+			sub_h = font.get_height(sub_fsize)
+			sub_gap = 6.0
+		var total_h := main_h + sub_gap + sub_h
+		var block_top := sink_px + (body.size.y - total_h) * 0.5
+		var y := block_top + font.get_ascent(fsize)
 		var outline_px := maxi(2, int(roundf(float(fsize) / 12.0)))
 		var outline_col := Color(0, 0, 0, 0.45) if label.get_luminance() > 0.5 else Color(1, 1, 1, 0.35)
 		for line in lines:
@@ -297,6 +352,24 @@ func _draw() -> void:
 			draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsize, outline_px, outline_col)
 			draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsize, label)
 			y += line_h
+		if sub_text != "":
+			# Gold/yellow sub-label, kept pale so it also reads on the
+			# dark mode tiles — with a STRONG dark outline, which is
+			# what makes it legible on the bright gold face too (a pale
+			# yellow with a faint outline washed out on gold, seen on
+			# the first render; a deep amber would vanish on dark teal).
+			var sub_col := Color(1.0, 0.85, 0.30)
+			if disabled:
+				sub_col = sub_col.lerp(Color(0.55, 0.55, 0.55), 0.5)
+			elif _hover:
+				sub_col = sub_col.lerp(Color.WHITE, 0.10)
+			var sub_outline_px := maxi(3, int(roundf(float(sub_fsize) / 8.0)))
+			var sub_outline_col := Color(0.10, 0.06, 0.02, 0.85)
+			var sw := font.get_string_size(sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_fsize).x
+			var spos := Vector2((rect.size.x - sw) * 0.5,
+				block_top + main_h + sub_gap + font.get_ascent(sub_fsize))
+			draw_string_outline(font, spos, sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sub_fsize, sub_outline_px, sub_outline_col)
+			draw_string(font, spos, sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sub_fsize, sub_col)
 
 # ------------------------------------------------------------ pure helpers
 # (unit-tested in tests/test_runner.gd — no drawing needed to check them.

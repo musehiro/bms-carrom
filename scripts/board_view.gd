@@ -21,6 +21,12 @@ var draw_backdrop := true
 # Optional photo backdrop (match screen only): when set, the wood-table
 # photo replaces the procedural gradient + halo behind the board.
 var backdrop_texture: Texture2D = null
+## v9 theme — the in-game background is the same light wood everywhere:
+## the match screen sets backdrop_texture to the light-wood photo, and
+## the procedural fallback below uses these same light-wood tones, so
+## no mode ever shows a dark backdrop behind the board.
+const LIGHT_WOOD_TOP := Color(0.96, 0.93, 0.88) # pale ivory wood
+const LIGHT_WOOD_BOTTOM := Color(0.83, 0.78, 0.69) # warm sand wood
 # Labelled diagram (home only): English part names with leader lines so new
 # players learn the board — Striker, White coin, Black coin, Queen, Pocket,
 # Base line, Centre circle, Diagonal (Buddhika, 2026-11-22).
@@ -76,6 +82,16 @@ var pocket_glow := -1
 # True when it is the local player's turn: the striker gets a glowing
 # orange halo (Carrom Pool look). Set by the match controller.
 var your_turn := false
+# v9-match: the first-match tutorial hides the coins (empty board) while
+# it teaches slider positioning; the striker stays visible.
+var hide_coins := false
+
+## v9-match: the ACTIVE striker's glow-ring colour — GOLD on the local
+## player's side, a clearly different GREEN/TEAL on the opponent's
+## side (the ring renders for whichever side's turn it is, on that
+## side's baseline). Pure function so tests can pin the two colours.
+static func striker_glow_color(is_local_turn: bool) -> Color:
+	return Color(1.0, 0.78, 0.20) if is_local_turn else Color(0.20, 0.85, 0.60)
 
 var _grain: Array = []
 var _puffs: Array = []
@@ -214,8 +230,8 @@ func _draw() -> void:
 			# light, so the gradient + halo are skipped entirely.
 			draw_texture_rect(backdrop_texture, bg_rect, false)
 		else:
-			var top_col := Color(0.96, 0.93, 0.88)
-			var bot_col := Color(0.83, 0.78, 0.69)
+			var top_col := LIGHT_WOOD_TOP
+			var bot_col := LIGHT_WOOD_BOTTOM
 			var strips := 28
 			for i in range(strips):
 				var t := float(i) / float(strips - 1)
@@ -242,9 +258,11 @@ func _draw() -> void:
 		var pp: Vector2 = pockets[pocket_glow]
 		var t := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
 		draw_arc(pp, CarromPhysics.POCKET_R + 7.0, 0, TAU, 32, Color(1.0, 0.85, 0.3, 0.6 + 0.4 * t), 4.0, true)
-	# Coins + striker.
+	# Coins + striker (tutorial step 1 hides the coins — empty board).
 	for p in pieces:
 		if not p["active"]:
+			continue
+		if hide_coins and String(p["kind"]) != "striker":
 			continue
 		_draw_piece(p)
 	# Aim guide on top.
@@ -553,15 +571,18 @@ func _draw_piece(p: Dictionary) -> void:
 	# bottom inner shadow. The striker keeps its shop look (not a coin).
 	var pal: Dictionary = piece_palette(kind, striker_id)
 	var base: Color = pal["base"]
-	# Glowing orange halo around the striker on your turn.
-	if kind == "striker" and your_turn:
-		var rim: Color = pal["rim"]
+	# v9-match: glowing ring around the ACTIVE striker on the
+	# shooter's baseline — GOLD on my side, GREEN/TEAL on the
+	# opponent's (frame k_1010: green ring on the top baseline).
+	# It renders for whichever side's turn it is, never only mine.
+	if kind == "striker":
+		var glow: Color = striker_glow_color(your_turn)
 		var pulse := 0.55 + 0.35 * sin(Time.get_ticks_msec() / 180.0)
-		draw_circle(pos, r + 7.0, Color(1.0, 0.55, 0.15, 0.10 + 0.08 * pulse), true, -1.0, true)
-		draw_arc(pos, r + 7.0, 0, TAU, 40, Color(1.0, 0.55, 0.15, 0.5 + 0.3 * pulse), 3.0, true)
+		draw_circle(pos, r + 7.0, Color(glow, 0.10 + 0.08 * pulse), true, -1.0, true)
+		draw_arc(pos, r + 7.0, 0, TAU, 40, Color(glow, 0.5 + 0.3 * pulse), 3.0, true)
 		# Second, wider pulsing ring (skipped on low-end GPUs).
 		if not quality_low:
-			draw_circle(pos, r + 14.0, Color(1.0, 0.55, 0.15, 0.05 + 0.04 * pulse), true, -1.0, true)
+			draw_circle(pos, r + 14.0, Color(glow, 0.05 + 0.04 * pulse), true, -1.0, true)
 	# The face: ONE solid circle of the piece's own colour, full radius.
 	draw_circle(pos, r, base, true, -1.0, true)
 	# Same-colour shading only: gloss = a lighter shade of the face,
@@ -627,18 +648,18 @@ func _draw_aim_guide() -> void:
 	# gets a dark halo + bright core so it reads on pale beech wood
 	# AND on dark boards, over a faint dark underlay line.
 	_draw_dotted(from, hit_pos, Color(1, 1, 1, 1.0))
-	# Bold orange arrow with a dark edge right at the striker, so it
+	# Bold red-orange arrow with a dark edge right at the striker, so it
 	# reads on light wood. Shaft length unchanged (44 px).
 	var arrow_start := from + dir * (CarromPhysics.STRIKER_R + 4.0)
 	var arrow_end := arrow_start + dir * 44.0
 	var arrow_dark := Color(0.25, 0.1, 0.0, 0.85)
-	var arrow_col := Color(1.0, 0.55, 0.1)
+	var arrow_col := Color(1.0, 0.42, 0.08)
 	draw_line(arrow_start, arrow_end, arrow_dark, 11.0, true)
-	draw_line(arrow_end, arrow_end - dir.rotated(0.45) * 18.0, arrow_dark, 11.0, true)
-	draw_line(arrow_end, arrow_end - dir.rotated(-0.45) * 18.0, arrow_dark, 11.0, true)
+	draw_line(arrow_end, arrow_end - dir.rotated(0.45) * 20.0, arrow_dark, 11.0, true)
+	draw_line(arrow_end, arrow_end - dir.rotated(-0.45) * 20.0, arrow_dark, 11.0, true)
 	draw_line(arrow_start, arrow_end, arrow_col, 7.0, true)
-	draw_line(arrow_end, arrow_end - dir.rotated(0.45) * 18.0, arrow_col, 7.0, true)
-	draw_line(arrow_end, arrow_end - dir.rotated(-0.45) * 18.0, arrow_col, 7.0, true)
+	draw_line(arrow_end, arrow_end - dir.rotated(0.45) * 20.0, arrow_col, 7.0, true)
+	draw_line(arrow_end, arrow_end - dir.rotated(-0.45) * 20.0, arrow_col, 7.0, true)
 	# Large faint translucent circle around the striker area.
 	draw_circle(from, 64.0, Color(1, 1, 1, 0.07), true, -1.0, true)
 	draw_arc(from, 64.0, 0, TAU, 48, Color(1, 1, 1, 0.28), 2.5, true)

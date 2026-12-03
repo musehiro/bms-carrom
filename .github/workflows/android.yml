@@ -301,6 +301,21 @@ jobs:
           test -f android/build/res/drawable/splash_icon_transparent.xml || { echo "ERROR: transparent splash drawable missing"; exit 1; }
           echo "Android customizations restored (intent filter + onNewIntent + dark splash theme present)."
 
+      - name: Rebuild GodotGoogleSignIn .aar from tracked Java
+        run: |
+          set -e
+          # The export packages the .aar from addons/GodotGoogleSignIn/bin/
+          # — it does NOT compile the Java sources. If Java changed (v9:
+          # 60 s watchdog, cancelSignIn) and the .aar was not rebuilt, the
+          # APK silently ships the STALE native code while the GDScript
+          # side degrades gracefully. Rebuild here from the tracked
+          # source every time, so the APK always matches the Java.
+          # JDK + SDK were located above (JDK/SDK in GITHUB_ENV).
+          export JAVA_HOME="$JDK"
+          export ANDROID_HOME="$SDK"
+          bash addons/GodotGoogleSignIn/android/build_aar.sh
+          ls -lh addons/GodotGoogleSignIn/bin/release/GodotGoogleSignIn-release.aar
+
       - name: Export release APK
         run: |
           mkdir -p build

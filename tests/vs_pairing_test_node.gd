@@ -343,7 +343,10 @@ func _run() -> void:
 		_main._match != null and _main._match.pot_from_pairing == 200,
 		str(_main._match.pot_from_pairing) if _main._match else "no match")
 	if _main._match != null:
-		var stake_l: Label = _main._match._opp_panel.get_node_or_null("OppBox/StakeLine")
+		# v9-match: the stake line lives INSIDE the pot pill now
+		# (one-line pill — a second line overflowed the top panel);
+		# the text itself is unchanged.
+		var stake_l: Label = _main._match._opp_panel.get_node_or_null("OppBox/PotPill/PotRow/StakeLine")
 		# v8.4: the pooled pot is APPENDED to the per-player stakes
 		# line now — the old code replaced the line with just the
 		# pot, hiding who put in what for the whole match.

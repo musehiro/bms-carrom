@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://v9homerender1"]
+
+[ext_resource type="Script" path="res://tests/v9_home_render_node.gd" id="1"]
+
+[node name="V9HomeRender" type="Node"]
+script = ExtResource("1")

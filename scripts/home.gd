@@ -16,6 +16,21 @@ extends Control
 ## text blanked out with wood cloned from the image itself, so every
 ## live value (coins, level, ladder progress, sign-in state) is the
 ## live UI, never baked paint.
+## v9-home: the v8.5 clone SMEARED (parent's own eyes: flat orange
+## patch right, dark smear left, y 470-900) — art/bg_home_user.jpg is
+## rebuilt by tools/rebuild_home_bg.py from the same mock with crisp
+## procedural planks everywhere except the crown+board, lantern and
+## plants. Plus: the tile row above the modes (Free Rewards / Free
+## Coins / Leaderboards, real Save data only), red count badges on
+## the Friends nav tab (pending invites) and the Free Rewards tile
+## (daily available + chests ready — our nav has NO Events tab to
+## badge, so the count lives on the tile; see events_badge_count),
+## a red "!" on the daily tile while the bonus is claimable, mode
+## tiles with a main name + smaller gold sub-label (ThreeDButton
+## .sub_text), and the avatar opens the profile screen.
+## Deliberately OMITTED: gems, chest slots, Carrom Pass (no such
+## feature exists — never faked), level-gated modes (Arena/World
+## Tour stay open to everyone).
 ##
 ## Deliberately OMITTED from the reference (no fakes): gems (our game
 ## has coins only) and chest slots (we have no chests — the ad ladder
@@ -88,6 +103,9 @@ signal sign_in_requested
 # v11 coin loop: the OUT OF COINS banner offers a free bot match next to
 # the ad — a broke player can play right away while earning back.
 signal play_broke_bot
+# v9-home: tapping the avatar opens the profile screen (Main mounts
+# ProfileScreen; this screen only asks for it).
+signal profile_requested
 # v7 invites: the invite box lives on this screen; Main owns the stake
 # picker + the game-server join, so these signals hand the choice over.
 signal invite_accept_chosen(invite: Dictionary)
@@ -119,6 +137,13 @@ var _verify_body: Label
 var _verify_btn: Button
 var _ladder_box: VBoxContainer
 var _nav_friends_label: Label
+var _nav_friends_badge: Label = null # v9-home: red count badge, pending invites
+var _daily_badge: Label = null # v9-home: red "!" while the daily bonus is claimable
+# v9-home tile row (above the modes): value labels keyed by tile id,
+# so refresh() / the 1 s countdown tick update the text in place.
+var _tile_value_labels: Dictionary = {}
+var _tile_rewards_badge: Label = null # v9-home: events count (daily + chests)
+var _daily_claimable := false # last refresh()'s can_claim_daily(), for the tick
 var _mode_buttons: Dictionary = {}
 var _nav_buttons: Dictionary = {}
 # v7 invite box (side panel) + friend search state.
@@ -230,6 +255,20 @@ func _ready() -> void:
 	_level_star_label.size = Vector2(32, 32)
 	_level_star_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	avatar_wrap.add_child(_level_star_label)
+	# v9-home: tapping the avatar opens the profile screen. A
+	# transparent button over the avatar wrap (added last, so it
+	# takes the tap; it draws nothing, so the star stays visible).
+	var avatar_btn := Button.new()
+	avatar_btn.text = ""
+	var avatar_empty := StyleBoxEmpty.new()
+	avatar_btn.add_theme_stylebox_override("normal", avatar_empty)
+	avatar_btn.add_theme_stylebox_override("hover", avatar_empty)
+	avatar_btn.add_theme_stylebox_override("pressed", avatar_empty)
+	avatar_btn.add_theme_stylebox_override("disabled", avatar_empty)
+	avatar_btn.add_theme_stylebox_override("focus", avatar_empty)
+	UiKit.full_rect(avatar_btn)
+	avatar_btn.pressed.connect(func() -> void: profile_requested.emit())
+	avatar_wrap.add_child(avatar_btn)
 	var id_box := VBoxContainer.new()
 	id_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var name_label := Label.new()
@@ -372,6 +411,11 @@ func _ready() -> void:
 	_daily_button = _icon_tile("gift", UiKit.TILE_GOLD, UiKit.DARK_TEXT)
 	_daily_button.pressed.connect(func() -> void: watch_ad_daily.emit())
 	left_col.add_child(_daily_button)
+	# v9-home: a red "!" on the daily tile while the bonus is ready
+	# to claim — the player sees at a glance that a reward waits.
+	_daily_badge = _count_badge(_daily_button, 26.0)
+	_daily_badge.text = "!"
+	_daily_badge.add_theme_font_size_override("font_size", 17)
 	_daily_label = _side_label()
 	left_col.add_child(_daily_label)
 	_free_coins_button = _icon_tile("film", UiKit.TILE_PURPLE, Color.WHITE)
@@ -405,6 +449,28 @@ func _ready() -> void:
 	var howto_label := _side_label()
 	howto_label.text = "HOW TO"
 	right_col.add_child(howto_label)
+	# ---- Tile row above the modes (v9-home, reference look, our real
+	# data only — no fake countdowns, no fake rewards) ----
+	# Free Rewards: the daily bonus state — "Collect now! +N" while
+	# claimable, else a REAL countdown to the next daily (midnight
+	# local, ticked once a second below). Free Coins: the ad-ladder
+	# next tier + ads remaining, from Save. Leaderboards: the lifetime
+	# match-points total; tapping opens the Play Games leaderboard
+	# via the existing nav_leaderboard signal (Main toasts when Play
+	# Games is unavailable — never a dead button). The Free Rewards
+	# tile also carries the events count badge (see
+	# events_badge_count): our bottom nav has no Events tab, so the
+	# count lives here, on the reference's own Free Rewards tile.
+	var tiles := HBoxContainer.new()
+	tiles.add_theme_constant_override("separation", 12)
+	root.add_child(tiles)
+	var tile_rewards := _info_tile(tiles, "rewards", "Free Rewards", UiKit.TILE_GOLD)
+	tile_rewards.pressed.connect(func() -> void: watch_ad_daily.emit())
+	_tile_rewards_badge = _count_badge(tile_rewards, 28.0)
+	var tile_coins := _info_tile(tiles, "coins", "Free Coins", UiKit.TILE_PURPLE)
+	tile_coins.pressed.connect(func() -> void: watch_ad_coins.emit())
+	var tile_leader := _info_tile(tiles, "leader", "Leaderboards", UiKit.TILE_BLUE)
+	tile_leader.pressed.connect(func() -> void: nav_leaderboard.emit())
 	# ---- Five big mode buttons — the modes, right on the home ----
 	# No Play step: each button goes straight into its flow (Main
 	# wires the signals). Two columns + a centred Arena, like the
@@ -413,18 +479,21 @@ func _ready() -> void:
 	var mode_row1 := HBoxContainer.new()
 	mode_row1.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row1)
-	mode_row1.add_child(_mode_tile("carrom", "Carrom\n1 vs 1 — online", UiKit.TILE_GREEN, "people", "globe"))
-	mode_row1.add_child(_mode_tile("freestyle", "Freestyle\nPlay with a bot", UiKit.TILE_GOLD, "robot", ""))
+	# v9-home: main name + smaller gold sub-label (ThreeDButton
+	# .sub_text, reference button style) — the descriptor is no
+	# longer a second line of the main label.
+	mode_row1.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "people", "globe"))
+	mode_row1.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_GOLD, "robot", ""))
 	var mode_row2 := HBoxContainer.new()
 	mode_row2.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row2)
-	mode_row2.add_child(_mode_tile("friends", "Friends\nInvite & play", UiKit.TILE_BLUE, "group", ""))
-	mode_row2.add_child(_mode_tile("doubles", "2v2\nDoubles — online", UiKit.TILE_TEAL, "people", "group"))
+	mode_row2.add_child(_mode_tile("friends", "Friends", "Invite & play", UiKit.TILE_BLUE, "group", ""))
+	mode_row2.add_child(_mode_tile("doubles", "2v2", "Doubles — online", UiKit.TILE_TEAL, "people", "group"))
 	var mode_row3 := HBoxContainer.new()
 	mode_row3.add_theme_constant_override("separation", 12)
 	mode_row3.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(mode_row3)
-	var arena := _mode_tile("arena", "Arena\nWorld Tour", UiKit.TILE_ORANGE, "trophy", "")
+	var arena := _mode_tile("arena", "Arena", "World Tour", UiKit.TILE_ORANGE, "trophy", "")
 	arena.custom_minimum_size = Vector2(380, 96)
 	arena.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mode_row3.add_child(arena)
@@ -434,8 +503,8 @@ func _ready() -> void:
 	var mode_row4 := HBoxContainer.new()
 	mode_row4.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row4)
-	mode_row4.add_child(_mode_tile("same2p", "SAME 2 PLAYER\nSame level only", UiKit.TILE_WOOD, "", "star", 22, false, Color.WHITE))
-	mode_row4.add_child(_mode_tile("nearby", "NEARBY\nPlay nearby", UiKit.TILE_WOOD, "wifi", "", 22, false, Color.WHITE))
+	mode_row4.add_child(_mode_tile("same2p", "SAME 2 PLAYER", "Same level only", UiKit.TILE_WOOD, "", "star", 22, false, Color.WHITE))
+	mode_row4.add_child(_mode_tile("nearby", "NEARBY", "Play nearby", UiKit.TILE_WOOD, "wifi", "", 22, false, Color.WHITE))
 	# ---- Ad-ladder strip (visible tiers, current one highlighted) ----
 	# The daily bonus + free coins used to share a row here; they now
 	# live as icon tiles flanking the logo (hero row above).
@@ -494,6 +563,9 @@ func _ready() -> void:
 	var tab_friends := _nav_tab("friends", "Friends", "people", Color.WHITE, UiKit.TEXT, false)
 	tab_friends.pressed.connect(func() -> void: nav_friends.emit())
 	nav.add_child(tab_friends)
+	# v9-home: red count badge on the Friends tab — pending invites
+	# only, real count, hidden at zero (never a "0").
+	_nav_friends_badge = _count_badge(tab_friends, 28.0)
 	var tab_leaderboard := _nav_tab("leaderboard", "Leaderboard", "trophy", Color.WHITE, UiKit.TEXT, false)
 	tab_leaderboard.pressed.connect(func() -> void: nav_leaderboard.emit())
 	nav.add_child(tab_leaderboard)
@@ -519,6 +591,15 @@ func _ready() -> void:
 	banner_v.add_child(ad_tag)
 	var ad_sub := UiKit.muted_label("Sponsored", 15)
 	banner_v.add_child(ad_sub)
+	# v9-home: tick the Free Rewards countdown once a second. The
+	# tick only rewrites that one label (never a full refresh, which
+	# rebuilds the ladder) — unless the day rolled over, in which
+	# case the daily claimability flipped and a full refresh is due.
+	var tick := Timer.new()
+	tick.wait_time = 1.0
+	tick.autostart = true
+	tick.timeout.connect(_on_countdown_tick)
+	add_child(tick)
 	refresh()
 
 ## v8 home audit: the root VBox is at least as tall as the viewport
@@ -542,6 +623,17 @@ func refresh() -> void:
 	_xp_bar.max_value = Save.XP_PER_LEVEL
 	var pending := Friends.pending_count()
 	_nav_friends_label.text = "Friends (%d)" % pending if pending > 0 else "Friends"
+	# v9-home: the Friends tab badge carries the same real count —
+	# hidden at zero, never a "0".
+	if _nav_friends_badge != null:
+		_nav_friends_badge.text = str(pending)
+		_nav_friends_badge.visible = pending > 0
+	# v9-home: the daily "!" shows exactly while the bonus is ready
+	# to claim (the tile itself is hidden otherwise).
+	_daily_claimable = Save.can_claim_daily()
+	if _daily_badge != null:
+		_daily_badge.visible = _daily_claimable
+	_update_tile_values()
 	# v8.2: the banner stays the VERIFY GMAIL banner for an unverified
 	# account (v8 logic) — and becomes the SAVE YOUR PROGRESS banner
 	# for an anonymous guest: the same exposure (progress only on
@@ -599,6 +691,85 @@ func refresh() -> void:
 	_build_ladder()
 	if _invite_panel != null:
 		_refresh_invite_box()
+
+## v9-home: the tile row's live values, from real Save state only.
+## Free Rewards: "Collect now! +N" while claimable, else a real
+## countdown to the next daily (midnight local). Free Coins: the
+## ad-ladder next tier + ads remaining. Leaderboards: the lifetime
+## match-points total. The events badge on the Free Rewards tile
+## carries events_badge_count() (hidden at zero).
+func _update_tile_values() -> void:
+	var rewards_label: Label = _tile_value_labels.get("rewards")
+	if rewards_label != null:
+		if Save.can_claim_daily():
+			rewards_label.text = "Collect now! +%d" % Save.daily_bonus_amount()
+		else:
+			rewards_label.text = "Next in %s" % format_countdown(seconds_until_next_daily(Time.get_datetime_dict_from_system()))
+	var coins_label: Label = _tile_value_labels.get("coins")
+	if coins_label != null:
+		if Save.ad_cap_reached():
+			coins_label.text = "Cap reached"
+		else:
+			var remaining := Save.ad_ads_remaining()
+			coins_label.text = "+%d · %d %s left" % [Save.ad_claim_amount(), remaining, "ad" if remaining == 1 else "ads"]
+	var leader_label: Label = _tile_value_labels.get("leader")
+	if leader_label != null:
+		leader_label.text = "Match Points: %d" % Save.match_points
+	if _tile_rewards_badge != null:
+		var events := events_badge_count()
+		_tile_rewards_badge.text = str(events)
+		_tile_rewards_badge.visible = events > 0
+
+## v9-home: the 1 s countdown tick — rewrites only the Free Rewards
+## value label (the countdown), unless the daily claimability
+## flipped (day rolled over, or a claim landed), in which case the
+## whole screen refreshes (badges, tiles, hero).
+func _on_countdown_tick() -> void:
+	if _tile_value_labels.is_empty():
+		return
+	if Save.can_claim_daily() != _daily_claimable:
+		refresh()
+		return
+	_update_tile_values()
+
+## v9-home: seconds from a local datetime dict (Time
+## .get_datetime_dict_from_system()) to the next midnight — the real
+## wait until the next daily bonus. Pure — unit-tested.
+static func seconds_until_next_daily(now: Dictionary) -> int:
+	var h := int(now.get("hour", 0))
+	var m := int(now.get("minute", 0))
+	var s := int(now.get("second", 0))
+	return (23 - h) * 3600 + (59 - m) * 60 + (60 - s)
+
+## v9-home: HH:MM:SS for a countdown. Pure — unit-tested.
+static func format_countdown(total_sec: int) -> String:
+	var t := maxi(0, total_sec)
+	return "%02d:%02d:%02d" % [t / 3600, (t % 3600) / 60, t % 60]
+
+## v9-home: chests ready to open — 0 until the rewards workstream
+## lands its chest state. Read defensively off Save (the field does
+## not exist yet, so this is 0 today): whatever name the rewards
+## workstream uses, a missing field reads as "none ready", never a
+## crash and never a faked count.
+static func chests_ready_count() -> int:
+	var v = Save.get("chests_ready")
+	if v == null:
+		v = Save.get("chests_ready_count")
+	if v == null:
+		return 0
+	return maxi(0, int(v))
+
+## v9-home: the events count for the red badge — daily bonus
+## available (1/0) + chests ready to open. Real counts only.
+## NOTE: our bottom nav is Friends / Leaderboard / Home / Equipment
+## / Store — there is NO Events tab to badge (the reference nav has
+## one; we have no events screen, and a tab with no destination
+## would be a dead button). The count therefore lives as the badge
+## on the Free Rewards tile (the reference's own Free Rewards tile
+## carries a red badge) — and this helper is the seam: if an Events
+## tab ever lands, badge it with this count.
+static func events_badge_count() -> int:
+	return (1 if Save.can_claim_daily() else 0) + chests_ready_count()
 
 func _on_invites_changed() -> void:
 	refresh()
@@ -1044,6 +1215,71 @@ func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = 
 		ic.offset_right = px * 0.5
 	btn.add_child(ic)
 
+## v9-home: one tile of the row above the modes — a chunky 3D tile
+## with an empty text (ThreeDButton draws nothing for it) and a
+## mouse-transparent VBox of two centred labels on top: the title
+## and the live value (rewritten by _update_tile_values). The value
+## label is kept in _tile_value_labels under `tile_id`, so refresh()
+## finds it. The button text stays empty on purpose: the existing
+## suites join button texts to find mode/nav buttons, and a tile
+## titled "Free Coins" must never be mistaken for the hero's
+## free-coins tile.
+func _info_tile(parent: Control, tile_id: String, title: String, pair: Dictionary) -> Button:
+	var b := UiKit.tile_button("", 18, pair)
+	b.custom_minimum_size = Vector2(0, 64)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(b)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 0)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.full_rect(vb)
+	b.add_child(vb)
+	var t := Label.new()
+	t.text = title
+	t.add_theme_font_size_override("font_size", 17)
+	t.add_theme_color_override("font_color", Color.WHITE)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(t)
+	var v := Label.new()
+	v.text = ""
+	v.add_theme_font_size_override("font_size", 15)
+	v.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(v)
+	_tile_value_labels[tile_id] = v
+	return b
+
+## v9-home: a small red count badge pinned to a control's top-right
+## corner (bottom-nav tabs, the Free Rewards tile, the daily tile).
+## The caller sets .text and .visible — hidden when the count is 0,
+## never a "0". Mouse-transparent, so taps still hit the control.
+func _count_badge(parent: Control, diameter: float) -> Label:
+	var b := Label.new()
+	b.text = ""
+	b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	b.add_theme_font_size_override("font_size", 15)
+	b.add_theme_color_override("font_color", Color.WHITE)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.90, 0.12, 0.10)
+	sb.border_color = Color.WHITE
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(int(diameter * 0.5))
+	sb.content_margin_left = 2
+	sb.content_margin_right = 2
+	b.add_theme_stylebox_override("normal", sb)
+	b.anchor_left = 1.0
+	b.anchor_right = 1.0
+	b.offset_left = -diameter - 4.0
+	b.offset_right = -4.0
+	b.offset_top = 2.0
+	b.offset_bottom = 2.0 + diameter
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(b)
+	return b
+
 ## A 72x72 chunky icon tile with a centred code-drawn icon (hero
 ## side columns: daily bonus, free coins, aim-assist, how to play).
 func _icon_tile(kind: String, pair: Dictionary, icon_col: Color) -> Button:
@@ -1069,12 +1305,17 @@ func _side_label() -> Label:
 ## (dark label + dark icons) — retained for pale tiles elsewhere;
 ## the home screen no longer uses it: every home tile is a rich
 ## colour with a white label now (v4, user 2026-11-30).
-func _mode_tile(button_id: String, title: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE) -> Button:
+## v9-home: `sub` is the smaller gold descriptor under the main name
+## (ThreeDButton.sub_text, reference button style) — e.g. "Carrom"
+## / "1 vs 1 — online".
+func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE) -> Button:
 	var b: Button
 	if dark_text:
 		b = UiKit.cream_tile(title, font_size)
 	else:
 		b = UiKit.tile_button(title, font_size, pair)
+	if sub != "" and b is ThreeDButton:
+		(b as ThreeDButton).sub_text = sub
 	b.custom_minimum_size = Vector2(0, 96)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
