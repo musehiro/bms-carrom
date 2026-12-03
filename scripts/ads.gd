@@ -8,18 +8,25 @@ extends Node
 ## exist, so rewarded/interstitial requests fall back to a clearly-labelled
 ## SIMULATED test ad (1.2 s delay, then the reward is granted) — the reward
 ## flow stays testable and the game never hard-blocks on an ad.
-## If a real ad fails to load/show, the caller gets a failure signal and the
-## game continues gracefully (no reward, no crash, no retry loop).
+## v10 ads: on Android, a real ad that fails to load/show (no fill) or
+## times out ALSO falls back to the labelled simulated ad — the player
+## still earns, and nothing is ever granted without an ad being watched
+## (real or labelled-simulated) to completion. A real rewarded ad closed
+## early, without the SDK reporting the reward, grants NOTHING (the
+## caller gets rewarded_failed so Coin Rewards can offer a retry).
 
 signal rewarded_earned(reason: String, simulated: bool)
 signal rewarded_failed(reason: String)
 signal interstitial_closed()
+# v10 ads: kept for API compat. No-fill/timeout on the real path now
+# falls back to the labelled simulated ad (see _fallback_to_simulated_*)
+# instead of emitting this, so it is no longer emitted in practice.
 signal interstitial_failed()
 
 var _rewarded_ad: RewardedAd = null
 var _interstitial_ad: InterstitialAd = null
-var _banner_view: AdView = null
-var _banner_listener := AdListener.new()
+# v10 ads: NO banner ads anywhere (policy). _banner_shown stays only
+# so old callers/tests can read it — it is always false now.
 var _banner_shown := false
 var _rewarded_reason := ""
 var _rewarded_load_cb := RewardedAdLoadCallback.new()
@@ -48,6 +55,15 @@ var _simulated := false
 # F9: AdMob init is deferred off the startup path — the native SDK init
 # call lives in initialize_sdk() below, not in _ready().
 var _sdk_initialized := false
+# v10 ads: per-request state for the REAL rewarded path (Android only).
+# _rewarded_earned_this_show tracks whether the SDK reported the reward
+# for this show; _rewarded_settled guards against a second outcome for
+# the same request; _rewarded_load_valid invalidates a load that arrives
+# after its request already timed out / fell back, so a late ad can
+# never pop up over a later screen.
+var _rewarded_earned_this_show := false
+var _rewarded_settled := false
+var _rewarded_load_valid := false
 
 ## F9: initialise the AdMob SDK. Safe to call repeatedly (second call
 ## is a no-op); no-op on non-Android builds. Called from main after
@@ -65,6 +81,19 @@ func initialize_sdk() -> void:
 		# from the home screen, after login, instead.
 	else:
 		print("[Ads] Non-Android build: test ads will be simulated.")
+	# v10 ads: ad audio at game volume, and muted whenever the player
+	# muted the game — on every build (the MobileAds calls no-op where
+	# the native plugin is absent).
+	apply_ad_audio_settings()
+
+## v10 ads: ad audio follows the game — volume at game level
+## (AdsConfig.AD_VOLUME, never louder) and muted exactly when the
+## player muted the game (Save.sound_on). Called from initialize_sdk()
+## and from the SOUND toggles in home/match. Safe on non-Android
+## builds: the plugin calls no-op when the native plugin is absent.
+func apply_ad_audio_settings() -> void:
+	MobileAds.set_app_volume(AdsConfig.AD_VOLUME)
+	MobileAds.set_app_muted(not Save.sound_on)
 
 func _ready() -> void:
 	_simulated = not OS.has_feature("android")
@@ -77,8 +106,6 @@ func _ready() -> void:
 	_interstitial_load_cb.on_ad_failed_to_load = _on_interstitial_failed_to_load
 	_interstitial_content_cb.on_ad_dismissed_full_screen_content = _on_interstitial_dismissed
 	_interstitial_content_cb.on_ad_failed_to_show_full_screen_content = _on_interstitial_show_failed
-	_banner_listener.on_ad_loaded = func() -> void: print("[Ads] Home banner loaded.")
-	_banner_listener.on_ad_failed_to_load = func(err: LoadAdError) -> void: print("[Ads] Home banner failed to load: ", err.message)
 	# F9: NO SDK init here any more — see initialize_sdk().
 
 ## Warm up ads after the player is logged in and on the home screen:
@@ -103,33 +130,17 @@ func _ads_allowed() -> bool:
 	return Accounts.has_account()
 
 # ------------------------------------------------------------------ banner
-## Home-page banner (v5, Buddhika 2026-11-22): an anchored adaptive banner
-## pinned to the very bottom of the home screen only. TEST unit ID for now;
-## the real banner ID comes from Nana later, like the interstitials. The
-## home screen reserves a ~96 px slot at the bottom with a subtle "AD"
-## placeholder, so the layout is identical with or without a live banner.
-## On non-Android builds this is a no-op (the placeholder proves the slot).
-
+## v10 ads: NO banner ads anywhere in the game (policy, from the
+## reference study §4 — rewarded behind a clear value + interstitials
+## only after a match, never a banner). The v9 home banner is removed:
+## both functions below are deprecated no-ops kept only so old callers
+## and tests keep compiling; they never show anything, and
+## AdsConfig carries no banner unit ID any more.
 func show_home_banner() -> void:
-	# v9: banner only on the home screen AFTER login — never before
-	# registration.
-	if not _ads_allowed():
-		return
-	if not _is_plugin_live():
-		print("[Ads] Home banner: non-Android, placeholder slot only.")
-		return
-	if _banner_view == null:
-		var ad_size := AdSize.get_current_orientation_anchored_adaptive_banner_ad_size(AdSize.FULL_WIDTH)
-		_banner_view = AdView.new(AdsConfig.BANNER_UNIT_ID, ad_size, AdPosition.Values.BOTTOM)
-		_banner_view.ad_listener = _banner_listener
-		_banner_view.load_ad(AdRequest.new())
-	_banner_view.show()
-	_banner_shown = true
+	print("[Ads] No banner ads (policy) — show_home_banner is a no-op.")
 
 func hide_home_banner() -> void:
-	if _banner_view != null:
-		_banner_view.hide()
-	_banner_shown = false
+	pass
 
 # ---------------------------------------------------------------- rewarded
 
@@ -143,6 +154,12 @@ func show_rewarded(reason: String) -> void:
 	if _simulated or not _is_plugin_live():
 		_simulate_rewarded()
 		return
+	# v10 ads: fresh real request — no outcome settled yet, no reward
+	# earned yet, and this load is the valid one (a late load from an
+	# earlier request is ignored in _on_rewarded_loaded).
+	_rewarded_earned_this_show = false
+	_rewarded_settled = false
+	_rewarded_load_valid = true
 	RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), _rewarded_load_cb)
 	_arm_load_timeout("rewarded")
 
@@ -224,37 +241,79 @@ func _on_simulated_rewarded_done() -> void:
 
 func _on_rewarded_loaded(ad: RewardedAd) -> void:
 	_disarm_timeout()
+	# v10 ads: a load that arrives after its request already timed out
+	# or fell back is stale — destroy it, never show it over a later
+	# screen.
+	if not _rewarded_load_valid:
+		ad.destroy()
+		return
 	_rewarded_ad = ad
 	_rewarded_ad.full_screen_content_callback = _rewarded_content_cb
 	_rewarded_ad.show(_rewarded_listener)
 
+## v10 ads: a real rewarded ad that fails to load (no fill) falls back
+## to the clearly-labelled simulated ad instead of failing the reward
+## outright — the player can still earn, and the chrome says
+## SIMULATED TEST AD. A stale failure (after a fallback/timeout
+## already settled the request) is ignored.
 func _on_rewarded_failed_to_load(error: LoadAdError) -> void:
 	_disarm_timeout()
+	if not _rewarded_load_valid:
+		return
+	_rewarded_load_valid = false
 	print("[Ads] Rewarded failed to load: ", error.message)
-	rewarded_failed.emit(_rewarded_reason)
+	_fallback_to_simulated_rewarded()
+
+## v10 ads: the no-fill fallback. Marks the real request settled so a
+## late real callback can never emit a second outcome, then plays the
+## labelled simulated ad (which grants only on completion, never on
+## early close — same contract as the headless path).
+func _fallback_to_simulated_rewarded() -> void:
+	_rewarded_settled = true
+	print("[Ads] Real rewarded ad unavailable — labelled simulated ad instead, for: ", _rewarded_reason)
+	_simulate_rewarded()
 
 func _on_user_earned_reward(_item: RewardedItem) -> void:
+	# v10 ads: this is the ONLY real-path event that grants a reward.
+	_rewarded_earned_this_show = true
+	if _rewarded_settled:
+		return
+	_rewarded_settled = true
 	rewarded_earned.emit(_rewarded_reason, false)
 
 func _on_rewarded_dismissed() -> void:
 	if _rewarded_ad:
 		_rewarded_ad.destroy()
 		_rewarded_ad = null
+	# v10 ads: the player closed the real ad WITHOUT earning (or the
+	# SDK dismissed it with no reward) — no grant. The caller shows
+	# its retry path. Without this, Coin Rewards would sit on
+	# "Pending..." forever after an early close on a real phone.
+	if _rewarded_earned_this_show or _rewarded_settled:
+		return
+	_rewarded_settled = true
+	rewarded_failed.emit(_rewarded_reason)
 
 func _on_rewarded_show_failed(_err: AdError) -> void:
-	rewarded_failed.emit(_rewarded_reason)
+	if _rewarded_settled:
+		return
+	_rewarded_load_valid = false
+	print("[Ads] Rewarded failed to show — labelled simulated ad instead.")
+	_fallback_to_simulated_rewarded()
 
 # ------------------------------------------------------------ interstitial
 
 func maybe_show_interstitial() -> bool:
 	# Policy: only after every 3rd match, and NEVER before registration.
 	# The counter gate is checked here (not only in the caller), so any
-	# caller is safe. The counter resets to 0 on the first v9 launch
-	# (Save.ads_policy_version migration), so a returning player gets
-	# three full v9 matches before the first interstitial.
+	# caller is safe — the modulo makes this "every 3rd match" at the
+	# Ads layer itself, not just in match.gd's result screen. The counter
+	# resets to 0 on the first v9 launch (Save.ads_policy_version
+	# migration), so a returning player gets three full v9 matches
+	# before the first interstitial.
 	if not _ads_allowed():
 		return false
-	if Save.interstitial_counter < AdsConfig.INTERSTITIAL_EVERY_N_MATCHES:
+	if Save.interstitial_counter % AdsConfig.INTERSTITIAL_EVERY_N_MATCHES != 0:
 		return false
 	# Loads + shows one interstitial. Returns true if an ad was attempted.
 	if _simulated or not _is_plugin_live():
@@ -320,7 +379,16 @@ func _on_interstitial_failed_to_load(error: LoadAdError) -> void:
 	_disarm_timeout()
 	_interstitial_show_pending = false
 	print("[Ads] Interstitial failed to load: ", error.message)
-	interstitial_failed.emit()
+	# v10 ads: no fill — fall back to our own labelled simulated
+	# interstitial (close X always visible) instead of failing.
+	_fallback_to_simulated_interstitial()
+
+## v10 ads: the no-fill fallback for interstitials. The simulated
+## chrome closes with interstitial_closed, exactly like a real ad
+## dismiss — the match flow continues either way.
+func _fallback_to_simulated_interstitial() -> void:
+	print("[Ads] Real interstitial unavailable — labelled simulated interstitial instead.")
+	_simulate_interstitial()
 
 func _on_interstitial_dismissed() -> void:
 	if _interstitial_ad:
@@ -330,7 +398,12 @@ func _on_interstitial_dismissed() -> void:
 	_preload_interstitial()
 
 func _on_interstitial_show_failed(_err: AdError) -> void:
-	interstitial_failed.emit()
+	if _interstitial_ad:
+		_interstitial_ad.destroy()
+		_interstitial_ad = null
+	# v10 ads: the loaded ad could not be shown — fall back to our own
+	# labelled simulated interstitial instead of dropping the slot.
+	_fallback_to_simulated_interstitial()
 
 # ------------------------------------------------------------------ timers
 
@@ -342,12 +415,16 @@ func _arm_load_timeout(kind: String) -> void:
 	_load_timeout.timeout.connect(func() -> void:
 		print("[Ads] Load timed out: ", kind)
 		if kind == "rewarded":
-			rewarded_failed.emit(_rewarded_reason)
+			# v10 ads: a load that never arrives is a no-fill — fall
+			# back to the labelled simulated ad. Invalidate the load
+			# so a late arrival is destroyed, never shown.
+			_rewarded_load_valid = false
+			_fallback_to_simulated_rewarded()
 		else:
 			# F12: an on-demand interstitial load that times out must
 			# not show a later-arriving ad for a stale request.
 			_interstitial_show_pending = false
-			interstitial_failed.emit())
+			_fallback_to_simulated_interstitial())
 	add_child(_load_timeout)
 	_load_timeout.start()
 

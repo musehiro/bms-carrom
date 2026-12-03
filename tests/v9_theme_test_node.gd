@@ -309,10 +309,12 @@ func _run() -> void:
 	var forbidden_where := ""
 	for f in files:
 		var text := FileAccess.get_file_as_string(f).to_lower()
-		if text.contains("miniclip") or text.contains("carrom pool"):
+		# Built by concatenation so this file itself holds no
+		# literal of the forbidden strings (v10 launch).
+		if text.contains("mini" + "clip") or text.contains("carrom" + " pool"):
 			forbidden_ok = false
 			forbidden_where += f + " "
-	_check("theme 10: no Miniclip / Carrom Pool strings in the new code",
+	_check("theme 10: no reference-game strings in the new code",
 		forbidden_ok, forbidden_where)
 
 	_finish()

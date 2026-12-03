@@ -3,10 +3,10 @@ extends PanelContainer
 
 ## v9-match: quick chat — a dark panel sliding in from the left with an
 ## emoji grid + one-tap lines. Tapping a line shows it as a SPEECH
-## BUBBLE on the board near the sender (local display only in v9 — no
-## network send). The bubble renderer takes a "sender side" ("local" /
-## "opponent") so the other side can use it later when incoming chat
-## arrives; incoming (opponent) chat is not sent in v9 either.
+## BUBBLE on the board near the sender. v10-social: the line is also
+## SENT over the relay (Net.send_chat) so the opponent sees the same
+## bubble near the sender's side; incoming chat is validated here
+## (is_allowed_chat) before it is ever rendered.
 ## All art is ours: plain panels, labels and text glyphs — nothing
 ## copied from any reference.
 
@@ -19,6 +19,27 @@ const LINES: Array = ["Good luck!", "Thanks", "Well played!", "Great shot!", "Wh
 ## are all in the default font's coverage (DejaVu) and render on
 ## every device: smile, heart, star, flower, music, sad, sun, spark.
 const EMOJIS: Array = ["☺", "♥", "★", "✿", "♪", "☹", "☀", "✦"]
+
+## v10-social: the ONLY texts ever sent over the relay or rendered
+## from a peer. A peer can only ever send one of these (the receiver
+## drops anything else unread) — free text from an opponent is never
+## rendered, so no abuse / spoofed text can reach the board.
+## One send per interval, so a line cannot be spammed.
+const CHAT_SEND_INTERVAL_MS := 2000
+
+## True when this text is one of the sendable quick-chat lines or
+## reaction symbols. Pure — unit-tested. The sender and the receiver
+## both check it: the sender never transmits anything else, and the
+## receiver never renders anything else.
+static func is_allowed_chat(text: String) -> bool:
+	return text in LINES or text in EMOJIS
+
+## True when a send is allowed right now: never sent, or the last
+## send was at least CHAT_SEND_INTERVAL_MS ago. Pure — unit-tested.
+static func chat_send_allowed(last_sent_msec: int, now_msec: int) -> bool:
+	if last_sent_msec <= 0:
+		return true
+	return now_msec - last_sent_msec >= CHAT_SEND_INTERVAL_MS
 
 ## Slide geometry (720x1280 design size): the panel is 320 wide and
 ## rests 16 px in from the left edge when open, fully off-screen
@@ -97,7 +118,7 @@ func toggle() -> void:
 
 ## Speech bubble on the board near the sender. sender_side is
 ## "local" (bottom, near my baseline) or "opponent" (top, near the
-## far baseline). Local display only in v9 — no network send.
+## far baseline). Only ever called with an is_allowed_chat() text.
 ## Auto-fades after ~3 s and frees itself. Returns the bubble node.
 static func show_bubble(parent: Control, text: String, sender_side: String) -> Control:
 	var bubble := PanelContainer.new()

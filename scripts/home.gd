@@ -2,12 +2,12 @@ class_name HomeScreen
 extends Control
 
 ## Homepage (v12 home redesign, 2026-11-30, user request — match the
-## Carrom Gold home look with OUR OWN original art): wooden
+## earlier home look with OUR OWN original art): wooden
 ## background, top bar (avatar + level star, coins + shop, settings
 ## gear), the big BMS CARROM crown logo flanked by the daily-bonus /
 ## free-coins / aim-assist / how-to-play icons, FIVE big chunky mode
 ## buttons right on the home (Carrom, Freestyle, Friends, 2v2,
-## Arena) — NO separate Play button step — plus SAME 2 PLAYER and
+## WORLD TOUR) — NO separate Play button step — plus SAME 2 PLAYER and
 ## NEARBY in a second row, the ad-ladder strip, level bar, version +
 ## sign out, a bottom nav (Friends / Leaderboard / Home / Equipment /
 ## Store), and a banner-ad slot at the very bottom.
@@ -28,9 +28,12 @@ extends Control
 ## a red "!" on the daily tile while the bonus is claimable, mode
 ## tiles with a main name + smaller gold sub-label (ThreeDButton
 ## .sub_text), and the avatar opens the profile screen.
-## Deliberately OMITTED: gems, chest slots, Carrom Pass (no such
-## feature exists — never faked), level-gated modes (Arena/World
-## Tour stay open to everyone).
+## Deliberately OMITTED: gems, chest slots (no such features exist
+## — never faked), level-gated modes (Arena/World Tour stay open to
+## everyone as a MODE; v10-tourpass gates only the LATER World Tour
+## STAGES, by tour wins + level, and says the requirement honestly
+## on the locked card). The BMS Pass banner (v10-tourpass) is real:
+## it opens the pass screen with live progress, never a fake.
 ##
 ## Deliberately OMITTED from the reference (no fakes): gems (our game
 ## has coins only) and chest slots (we have no chests — the ad ladder
@@ -51,6 +54,7 @@ const APP_VERSION := "1.0"
 ## Tour, "same2p" same-level 1 vs 1, "nearby" nearby play.
 const MODE_BUTTONS := {
 	"carrom": "2p",
+	"discpool": "discpool",
 	"freestyle": "bot",
 	"friends": "friends",
 	"doubles": "4p",
@@ -66,6 +70,7 @@ func mode_flow(button_id: String) -> String:
 # Mode buttons — tapping one goes straight into that mode's flow
 # (no Play step in between). Main wires each to the matching handler.
 signal carrom_chosen
+signal discpool_chosen # v10 Disc Pool: the blue main-mode tile
 signal freestyle_chosen
 signal friends_chosen
 signal doubles_chosen
@@ -86,6 +91,8 @@ signal open_howto
 signal open_aim_assist
 signal watch_ad_coins
 signal watch_ad_daily
+# v10-lucky: tapping the Lucky Shot tile opens the free daily spin.
+signal lucky_shot_chosen
 # v11 re-sign-in entry: the home screen's sign-out button. Main signs
 # the player out (Accounts.sign_out clears the saved session) and
 # shows the auth screen again, so a player whose saved sign-in could
@@ -106,6 +113,9 @@ signal play_broke_bot
 # v9-home: tapping the avatar opens the profile screen (Main mounts
 # ProfileScreen; this screen only asks for it).
 signal profile_requested
+# v10-tourpass: tapping the BMS Pass banner opens the pass screen
+# (Main mounts BmsPassScreen; this screen only asks for it).
+signal pass_requested
 # v7 invites: the invite box lives on this screen; Main owns the stake
 # picker + the game-server join, so these signals hand the choice over.
 signal invite_accept_chosen(invite: Dictionary)
@@ -139,6 +149,8 @@ var _ladder_box: VBoxContainer
 var _nav_friends_label: Label
 var _nav_friends_badge: Label = null # v9-home: red count badge, pending invites
 var _daily_badge: Label = null # v9-home: red "!" while the daily bonus is claimable
+var _lucky_badge: Label = null # v10-lucky: red "!" while a free shot is ready
+var _lucky_claimable := false # last refresh()'s LuckyShot.is_ready(), for the tick
 # v9-home tile row (above the modes): value labels keyed by tile id,
 # so refresh() / the 1 s countdown tick update the text in place.
 var _tile_value_labels: Dictionary = {}
@@ -156,6 +168,9 @@ var _search_results: Array = []
 # v8 home audit: the last friend-search error, shown in the invite
 # box so a failed search never looks like a dead tap.
 var _search_error := ""
+# v10-social: the last friend-request error (accept / decline /
+# send), shown in the invite box the same way.
+var _friends_error := ""
 var _selected_4p: Dictionary = {} # player id -> {id, name, level}
 
 func _ready() -> void:
@@ -326,6 +341,9 @@ func _ready() -> void:
 	_settings_button.pressed.connect(_open_settings_popup)
 	top.add_child(_settings_button)
 	Friends.invites_changed.connect(_on_invites_changed)
+	# v10-social: friend requests / friends list changed — the same
+	# refresh rebuilds the Friends tab (badge + invite-box lists).
+	Friends.friends_changed.connect(_on_invites_changed)
 	# ---- Verify-Gmail banner (v7, only until the Gmail is proven) ----
 	# An unverified account has no cloud profile yet — if the player
 	# deletes the app now, there is nothing to restore. The banner
@@ -471,6 +489,24 @@ func _ready() -> void:
 	tile_coins.pressed.connect(func() -> void: watch_ad_coins.emit())
 	var tile_leader := _info_tile(tiles, "leader", "Leaderboards", UiKit.TILE_BLUE)
 	tile_leader.pressed.connect(func() -> void: nav_leaderboard.emit())
+	# v10-lucky: fourth tile — the free daily spin. "Free Shot Ready"
+	# while claimable (with a red "!" badge), else a real countdown
+	# to the next shot. Tapping opens the Lucky Shot wheel.
+	var tile_lucky := _info_tile(tiles, "lucky", "Lucky Shot", UiKit.TILE_TEAL)
+	tile_lucky.pressed.connect(func() -> void: lucky_shot_chosen.emit())
+	_lucky_badge = _count_badge(tile_lucky, 28.0)
+	_lucky_badge.text = "!"
+	_lucky_badge.add_theme_font_size_override("font_size", 17)
+	# ---- BMS Pass banner (v10-tourpass, below the tile row) ----
+	# Our own FREE rewards track: the value line is the live progress
+	# to the next milestone + the real days left in the season (from
+	# BmsPass — never a fake countdown). Tapping opens the pass
+	# screen. The text never says "chest" here (the home tests forbid
+	# "CHEST" on this screen) — the pass screen itself names the
+	# chest rewards.
+	var tile_pass := _info_tile(root, "pass", "BMS PASS — FREE rewards", UiKit.TILE_PURPLE)
+	tile_pass.custom_minimum_size = Vector2(0, 64)
+	tile_pass.pressed.connect(func() -> void: pass_requested.emit())
 	# ---- Five big mode buttons — the modes, right on the home ----
 	# No Play step: each button goes straight into its flow (Main
 	# wires the signals). Two columns + a centred Arena, like the
@@ -483,6 +519,9 @@ func _ready() -> void:
 	# .sub_text, reference button style) — the descriptor is no
 	# longer a second line of the main label.
 	mode_row1.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "people", "globe"))
+	# v10 Disc Pool: the blue main-mode tile — pot all your pucks,
+	# no queen. No edge icons: "DISC POOL" needs the full tile width.
+	mode_row1.add_child(_mode_tile("discpool", "DISC POOL", "Pot all your pucks", UiKit.TILE_BLUE, "", ""))
 	mode_row1.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_GOLD, "robot", ""))
 	var mode_row2 := HBoxContainer.new()
 	mode_row2.add_theme_constant_override("separation", 12)
@@ -493,7 +532,7 @@ func _ready() -> void:
 	mode_row3.add_theme_constant_override("separation", 12)
 	mode_row3.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(mode_row3)
-	var arena := _mode_tile("arena", "Arena", "World Tour", UiKit.TILE_ORANGE, "trophy", "")
+	var arena := _mode_tile("arena", "WORLD TOUR", "Pick a stage to play", UiKit.TILE_ORANGE, "trophy", "")
 	arena.custom_minimum_size = Vector2(380, 96)
 	arena.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mode_row3.add_child(arena)
@@ -534,7 +573,7 @@ func _ready() -> void:
 	var ver_row := HBoxContainer.new()
 	ver_row.add_theme_constant_override("separation", 12)
 	root.add_child(ver_row)
-	var ver := UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play", 15)
+	var ver := UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play  •  by BMS buddhika", 15)
 	ver.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ver_row.add_child(ver)
 	_sign_out_button = UiKit.dark_button("SIGN OUT", 16)
@@ -616,12 +655,15 @@ func _fit_root_height() -> void:
 	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 28.0))
 
 func refresh() -> void:
+	# v10-tourpass: a new month resets the pass claims (BmsPass does
+	# the rollover; no-op when the season is already current).
+	BmsPass.ensure_season()
 	_coins_label.text = _fmt(Save.coins)
 	_level_label.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
 	_level_star_label.text = str(Save.level())
 	_xp_bar.value = Save.xp_into_level()
 	_xp_bar.max_value = Save.XP_PER_LEVEL
-	var pending := Friends.pending_count()
+	var pending := Friends.pending_total_count()
 	_nav_friends_label.text = "Friends (%d)" % pending if pending > 0 else "Friends"
 	# v9-home: the Friends tab badge carries the same real count —
 	# hidden at zero, never a "0".
@@ -633,6 +675,9 @@ func refresh() -> void:
 	_daily_claimable = Save.can_claim_daily()
 	if _daily_badge != null:
 		_daily_badge.visible = _daily_claimable
+	# v10-lucky: the Lucky Shot "!" shows exactly while a free shot
+	# is ready (the tile value + badge update in _update_tile_values).
+	_lucky_claimable = LuckyShot.is_ready()
 	_update_tile_values()
 	# v8.2: the banner stays the VERIFY GMAIL banner for an unverified
 	# account (v8 logic) — and becomes the SAVE YOUR PROGRESS banner
@@ -715,6 +760,21 @@ func _update_tile_values() -> void:
 	var leader_label: Label = _tile_value_labels.get("leader")
 	if leader_label != null:
 		leader_label.text = "Match Points: %d" % Save.match_points
+	# v10-tourpass: the BMS Pass banner value — live progress to the
+	# next milestone + real days left in the season.
+	var pass_label: Label = _tile_value_labels.get("pass")
+	if pass_label != null:
+		pass_label.text = BmsPass.banner_text(Save.matches_won, Save.bms_pass_claimed)
+	# v10-lucky: "Free Shot Ready" while claimable, else a real
+	# countdown to the next shot; the red "!" mirrors the state.
+	var lucky_label: Label = _tile_value_labels.get("lucky")
+	if lucky_label != null:
+		if LuckyShot.is_ready():
+			lucky_label.text = "Free Shot Ready"
+		else:
+			lucky_label.text = "Next in %s" % LuckyShot.format_countdown(LuckyShot.seconds_left())
+	if _lucky_badge != null:
+		_lucky_badge.visible = LuckyShot.is_ready()
 	if _tile_rewards_badge != null:
 		var events := events_badge_count()
 		_tile_rewards_badge.text = str(events)
@@ -723,11 +783,12 @@ func _update_tile_values() -> void:
 ## v9-home: the 1 s countdown tick — rewrites only the Free Rewards
 ## value label (the countdown), unless the daily claimability
 ## flipped (day rolled over, or a claim landed), in which case the
-## whole screen refreshes (badges, tiles, hero).
+## whole screen refreshes (badges, tiles, hero). v10-lucky: a Lucky
+## Shot flip (shot claimed / cooldown ended) refreshes the same way.
 func _on_countdown_tick() -> void:
 	if _tile_value_labels.is_empty():
 		return
-	if Save.can_claim_daily() != _daily_claimable:
+	if Save.can_claim_daily() != _daily_claimable or LuckyShot.is_ready() != _lucky_claimable:
 		refresh()
 		return
 	_update_tile_values()
@@ -894,6 +955,11 @@ func _toggle_invite_box() -> void:
 	_invite_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_invite_body)
 	_refresh_invite_box()
+	# v10-social: opening the Friends tab reloads friend requests +
+	# friends (fire-and-forget — friends_changed rebuilds the box
+	# when the lists land, and a missing server side just shows its
+	# plain message in the box).
+	Friends.refresh_friends()
 
 func _refresh_invite_box() -> void:
 	if _invite_panel == null or _invite_body == null:
@@ -989,6 +1055,100 @@ func _refresh_invite_box() -> void:
 				if not bool(res.get("ok", false)):
 					refresh())
 			grow.add_child(cancel)
+	# ---- v10-social: my friends + friend requests ----
+	body.add_child(UiKit.title_label("MY FRIENDS", 24))
+	if not Friends.friends_available:
+		var not_on := UiKit.body_label(Friends.friends_error, 17)
+		not_on.add_theme_color_override("font_color", UiKit.RED)
+		body.add_child(not_on)
+	if _friends_error != "":
+		var ferr := UiKit.body_label(_friends_error, 17)
+		ferr.add_theme_color_override("font_color", UiKit.RED)
+		body.add_child(ferr)
+	# Incoming friend requests first — answering one is the reason
+	# the player opened this tab.
+	for req in Friends.friend_requests_incoming:
+		var rcard := PanelContainer.new()
+		rcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, UiKit.GOLD, 12, 1))
+		body.add_child(rcard)
+		var rvb := VBoxContainer.new()
+		rvb.add_theme_constant_override("separation", 6)
+		rcard.add_child(rvb)
+		rvb.add_child(UiKit.body_label("%s wants to be your friend" % String(req.get("requester_name", "A player")), 20))
+		var rrow := HBoxContainer.new()
+		rrow.add_theme_constant_override("separation", 10)
+		rvb.add_child(rrow)
+		var req_copy: Dictionary = req
+		var racc := UiKit.gold_button("ACCEPT", 22)
+		racc.custom_minimum_size = Vector2(0, 68)
+		racc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		racc.pressed.connect(func() -> void:
+			var res := await Friends.accept_friend_request(req_copy)
+			if bool(res.get("ok", false)):
+				_friends_error = ""
+			else:
+				_friends_error = String(res.get("error", "Could not accept the friend request."))
+			refresh())
+		rrow.add_child(racc)
+		var rdec := UiKit.dark_button("DECLINE", 22)
+		rdec.custom_minimum_size = Vector2(0, 68)
+		rdec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rdec.pressed.connect(func() -> void:
+			var res := await Friends.decline_friend_request(req_copy)
+			if bool(res.get("ok", false)):
+				_friends_error = ""
+			else:
+				_friends_error = String(res.get("error", "Could not decline the friend request."))
+			refresh())
+		rrow.add_child(rdec)
+	# Accepted friends (live list; the Save cache while offline or
+	# before the first refresh). Each row can invite that friend
+	# straight into a 1 vs 1 match, like a search hit.
+	var shown_friends: Array = Friends.friends_list if not Friends.friends_list.is_empty() else Save.friends_cache
+	if shown_friends.is_empty():
+		body.add_child(UiKit.muted_label("No friends yet — win a match and tap + ADD FRIEND on the Winner screen, or search below.", 17))
+	else:
+		for f in shown_friends:
+			var fcard := PanelContainer.new()
+			fcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.83, 0.69, 0.22, 0.35), 12, 1))
+			body.add_child(fcard)
+			var frow := HBoxContainer.new()
+			frow.add_theme_constant_override("separation", 10)
+			fcard.add_child(frow)
+			var flabel := UiKit.body_label(String(f.get("name", "Player")), 20)
+			flabel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			frow.add_child(flabel)
+			var finv := UiKit.gold_button("INVITE", 20)
+			# ThreeDButton's minimum width does not grow with its
+			# text (a bare (0, 64) renders a gold CIRCLE with the
+			# label spilling out both sides) — pin the width.
+			finv.custom_minimum_size = Vector2(140, 64)
+			var friend_player := {"id": String(f.get("id", "")), "display_name": String(f.get("name", "Player")), "level": 1}
+			finv.pressed.connect(func() -> void:
+				_toggle_invite_box()
+				invite_send_chosen.emit(friend_player))
+			frow.add_child(finv)
+	# Sent friend requests still waiting for an answer.
+	if not Friends.friend_requests_outgoing.is_empty():
+		body.add_child(UiKit.muted_label("FRIEND REQUESTS SENT — WAITING…", 17))
+		for req in Friends.friend_requests_outgoing:
+			var wrow := HBoxContainer.new()
+			wrow.add_theme_constant_override("separation", 10)
+			body.add_child(wrow)
+			var wlabel := UiKit.body_label("• %s" % String(req.get("addressee_name", "a player")), 18)
+			wlabel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			wrow.add_child(wlabel)
+			var wcancel := UiKit.dark_button("CANCEL", 18)
+			wcancel.custom_minimum_size = Vector2(110, 60)
+			var req_copy2: Dictionary = req
+			wcancel.pressed.connect(func() -> void:
+				var res := await Friends.cancel_friend_request(req_copy2)
+				if bool(res.get("ok", false)):
+					_friends_error = ""
+				else:
+					_friends_error = String(res.get("error", "Could not cancel the friend request."))
+				refresh())
+			wrow.add_child(wcancel)
 	# ---- Friends: search + invite ----
 	body.add_child(UiKit.title_label("FRIENDS", 24))
 	body.add_child(UiKit.muted_label("Search by display name — never by Gmail.", 16))
@@ -1033,7 +1193,9 @@ func _refresh_invite_box() -> void:
 			_refresh_invite_box())
 		prow.add_child(sel_btn)
 		var inv_btn := UiKit.gold_button("INVITE", 20)
-		inv_btn.custom_minimum_size = Vector2(0, 64)
+		# Same pinned width as the friends-list INVITE above
+		# (bare (0, 64) renders a circle with the label spilling).
+		inv_btn.custom_minimum_size = Vector2(140, 64)
 		inv_btn.pressed.connect(func() -> void: _show_count_choice(player))
 		prow.add_child(inv_btn)
 	if not _selected_4p.is_empty():
@@ -1177,6 +1339,7 @@ func _fmt(n: int) -> String:
 func _on_sound_pressed() -> void:
 	Save.sound_on = not Save.sound_on
 	Sfx.set_enabled(Save.sound_on)
+	Ads.apply_ad_audio_settings() # v10 ads: ad audio follows the game mute.
 	Save.save()
 	refresh()
 
@@ -1383,6 +1546,8 @@ func _on_mode_pressed(button_id: String) -> void:
 	match mode_flow(button_id):
 		"2p":
 			carrom_chosen.emit()
+		"discpool":
+			discpool_chosen.emit()
 		"bot":
 			freestyle_chosen.emit()
 		"friends":
@@ -1421,5 +1586,5 @@ func _open_settings_popup() -> void:
 		pop["dim"].queue_free()
 		achievements_chosen.emit())
 	box.add_child(ach)
-	box.add_child(UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play", 15))
+	box.add_child(UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play  •  by BMS buddhika", 15))
 	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())

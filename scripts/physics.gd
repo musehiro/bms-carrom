@@ -84,6 +84,35 @@ static func setup_pieces() -> Array:
 	pieces.append(make_piece("striker", Vector2(BOARD_CENTER.x, baseline_y(0))))
 	return pieces
 
+## Disc Pool setup (v10): NO queen, and fewer coins — 4 per side in
+## 1v1 (8 on the board), 9 per side in 2v2 (18: inner ring of 6 +
+## outer ring of 12, equal whites/blacks). One tight centre cluster
+## so the break plays like the reference mode: pot all your own
+## pucks to win. Striker starts on the bottom baseline, as usual.
+static func setup_pieces_discpool(player_count: int = 2) -> Array:
+	var pieces: Array = []
+	var per_side := 4 if int(player_count) != 4 else 9
+	if per_side <= 4:
+		# 1v1: a single ring of 8, alternating colours.
+		for i in range(8):
+			var a := deg_to_rad(float(i * 45))
+			var color := "white" if i % 2 == 0 else "black"
+			pieces.append(make_piece(color, BOARD_CENTER + Vector2(cos(a), sin(a)) * (COIN_R * 2.0 + 1.0)))
+	else:
+		# 2v2: inner ring 6 (3 white / 3 black) + outer ring 12
+		# (6 white / 6 black) — the classic rings minus the queen.
+		var inner_colors := ["white", "black", "white", "black", "white", "black"]
+		var inner_angles := [90.0, 30.0, 150.0, 210.0, 270.0, 330.0]
+		for i in range(6):
+			var a2 := deg_to_rad(inner_angles[i])
+			pieces.append(make_piece(inner_colors[i], BOARD_CENTER + Vector2(cos(a2), sin(a2)) * (COIN_R * 2.0 + 1.0)))
+		for i in range(12):
+			var a3 := deg_to_rad(float(i * 30))
+			var color3 := "white" if i % 2 == 1 else "black"
+			pieces.append(make_piece(color3, BOARD_CENTER + Vector2(cos(a3), sin(a3)) * (COIN_R * 4.0 + 2.0)))
+	pieces.append(make_piece("striker", Vector2(BOARD_CENTER.x, baseline_y(0))))
+	return pieces
+
 static func _pocket_hit(pos: Vector2) -> int:
 	var centers := pocket_centers()
 	for i in range(centers.size()):

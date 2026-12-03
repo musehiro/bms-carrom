@@ -159,7 +159,7 @@ func _run() -> void:
 	# --- F1: the home shows the five mode buttons; the legacy Play
 	# menu still opens (direct call — it is the VS-back fallback now,
 	# no PLAY button leads to it any more) ---
-	for mode_id in ["Carrom", "Freestyle", "Friends", "2v2", "Arena"]:
+	for mode_id in ["Carrom", "Freestyle", "Friends", "2v2", "WORLD TOUR"]:
 		_check("F1: home mode button %s exists" % mode_id, _find_button(home, mode_id) != null)
 	_main._open_mode_choice()
 	await _frames(3)

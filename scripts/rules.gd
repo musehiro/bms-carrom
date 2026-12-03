@@ -14,11 +14,20 @@ extends RefCounted
 ##   due: [n0, n1] — coins owed by each team (come back from next pocket)
 ##   over: bool, winner: -1/player, lose_reason: String
 
-static func fresh_state(breaker: int = 0, players: int = 2) -> Dictionary:
+const MODE_CLASSIC := "classic"
+const MODE_DISCPOOL := "discpool"
+## Disc Pool piece counts (own pucks each side): 4 in 1v1, 9 in 2v2.
+const DISCPOOL_PIECES_1V1 := 4
+const DISCPOOL_PIECES_2V2 := 9
+## Classic: 9 coins each side.
+const CLASSIC_PIECES_PER_SIDE := 9
+
+static func fresh_state(breaker: int = 0, players: int = 2, game_mode: String = MODE_CLASSIC) -> Dictionary:
 	return {
 		"turn": breaker,
 		"breaker": breaker,
 		"players": players,
+		"game_mode": MODE_DISCPOOL if game_mode == MODE_DISCPOOL else MODE_CLASSIC,
 		"pocketed": [0, 0],
 		"queen": "board",
 		"queen_owner": -1,
@@ -28,6 +37,17 @@ static func fresh_state(breaker: int = 0, players: int = 2) -> Dictionary:
 		"lose_reason": "",
 		"shots_taken": 0,
 	}
+
+## Coins each side must pot to win: Disc Pool 4 (1v1) / 9 (2v2),
+## Classic always 9.
+static func pieces_per_side(state: Dictionary) -> int:
+	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
+		return DISCPOOL_PIECES_2V2 if int(state.get("players", 2)) == 4 else DISCPOOL_PIECES_1V1
+	return CLASSIC_PIECES_PER_SIDE
+
+## Disc Pool has no queen at all — the red piece never exists.
+static func has_queen(state: Dictionary) -> bool:
+	return String(state.get("game_mode", MODE_CLASSIC)) != MODE_DISCPOOL
 
 ## Team of a player: singles → the player; doubles → seats 0,2 are team 0
 ## (white, the breaker's team) and seats 1,3 are team 1 (black).
@@ -87,8 +107,10 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 	state["shots_taken"] = int(state["shots_taken"]) + 1
 
 	# --- Queen pocketed this stroke -------------------------------------
+	# Disc Pool has no queen: this whole block is skipped there, so no
+	# queen event can ever fire in a Disc Pool match.
 	var queen_covered_this_shot := false
-	if queen_pocketed:
+	if queen_pocketed and has_queen(state):
 		if state["queen"] == "board" or state["queen"] == "returned":
 			if own_before <= 0 and own_pocketed <= 0:
 				# Queen before your first coin: she returns to the centre.
@@ -105,7 +127,7 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 					queen_covered_this_shot = true
 					events.append({"type": "queen_covered", "player": shooter})
 	# --- Cover from a previous stroke -----------------------------------
-	elif state["queen"] == "pending" and int(state["queen_owner"]) == shooter:
+	elif has_queen(state) and state["queen"] == "pending" and int(state["queen_owner"]) == shooter:
 		if own_pocketed > 0:
 			state["queen"] = "covered"
 			queen_covered_this_shot = true
@@ -146,8 +168,8 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 
 	# --- Queen cover missed: the queen was pocketed on the shooter's
 	#     previous stroke and this stroke (their very next one) pocketed no
-	#     own coin, so she goes back to the centre.
-	if state["queen"] == "pending" and int(state["queen_owner"]) == shooter and not queen_pocketed and not queen_covered_this_shot:
+	#     own coin, so she goes back to the centre. Classic only.
+	if has_queen(state) and state["queen"] == "pending" and int(state["queen_owner"]) == shooter and not queen_pocketed and not queen_covered_this_shot:
 		state["queen"] = "returned"
 		state["queen_owner"] = -1
 		events.append({"type": "queen_returned", "player": shooter})
@@ -159,19 +181,29 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 		due[team] = int(due[team]) - 1
 		events.append({"type": "due_paid", "player": shooter})
 
-	# --- Losing conditions ----------------------------------------------
-	# Pocketing the opponent's LAST coin loses the board. The winner is
-	# the opposing team's first seat (for singles that is 1 - shooter).
-	if int(pocketed[1 - team]) >= 9 and opp_pocketed > 0:
+	# --- Losing / winning conditions ------------------------------------
+	# The target is pieces_per_side: 9 in Classic, 4 (1v1) / 9 (2v2)
+	# in Disc Pool. Pocketing the opponent's LAST coin loses the board.
+	# The winner is the opposing team's first seat (for singles that
+	# is 1 - shooter).
+	var target := pieces_per_side(state)
+	if int(pocketed[1 - team]) >= target and opp_pocketed > 0:
 		state["over"] = true
 		state["winner"] = 1 - team
 		state["lose_reason"] = "pocketed_opponent_last"
 		events.append({"type": "board_lost", "player": shooter, "reason": "pocketed_opponent_last"})
 		return {"events": events}
-	# Pocketing your last coin while the queen is still on the board
-	# (uncovered) loses the board.
-	if int(pocketed[team]) >= 9:
-		if state["queen"] == "covered" and int(state["queen_owner"]) == shooter:
+	# Pot ALL your own pucks to win. Disc Pool: that is the whole
+	# rule — no queen exists, so clearing your coins wins outright.
+	# Classic: pocketing your last coin while the queen is still on
+	# the board (uncovered) loses the board.
+	if int(pocketed[team]) >= target:
+		if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
+			state["over"] = true
+			state["winner"] = shooter
+			state["lose_reason"] = ""
+			events.append({"type": "board_won", "player": shooter, "queen": false})
+		elif state["queen"] == "covered" and int(state["queen_owner"]) == shooter:
 			state["over"] = true
 			state["winner"] = shooter
 			state["lose_reason"] = ""
@@ -212,11 +244,15 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 		events.append({"type": "turn_passed", "player": state["turn"]})
 	return {"events": events}
 
-## Board score for the winning TEAM: 1 per opponent coin left + 3 for a
-## covered queen (doc 1.7). `winner` is a player; the queen points count
-## when a player on the winning team covered her. Kept for display.
+## Board score for the winning TEAM: Classic 1 per opponent coin left
+## + 3 for a covered queen (doc 1.7). Disc Pool has no queen: the
+## score is simply the coins the winning team pocketed. `winner` is a
+## player; the queen points count when a player on the winning team
+## covered her. Kept for display.
 static func board_score(state: Dictionary, winner: int) -> int:
 	var wteam := team_of(state, winner)
+	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
+		return int(state["pocketed"][wteam])
 	var score := 9 - int(state["pocketed"][1 - wteam])
 	if state["queen"] == "covered" and int(state["queen_owner"]) >= 0 and team_of(state, int(state["queen_owner"])) == wteam:
 		score += 3

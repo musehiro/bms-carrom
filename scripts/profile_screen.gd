@@ -23,7 +23,7 @@ extends Control
 ## the claim RPC supports updating the name (see
 ## rename_supported()), so a rename really renames; if that ever
 ## stops being true, the pencil falls back to a read-only name/ID
-## view instead of a dead button. No Carrom Pass anywhere, no
+## view instead of a dead button. No BMS Pass anywhere, no
 ## level-gating anywhere.
 ##
 ## Pure UI: it only emits signals; Main wires the behaviour (mount,
@@ -376,6 +376,9 @@ func _rebuild_content() -> void:
 		_content.add_child(equip)
 		equip.add_child(_striker_card())
 		equip.add_child(_board_card())
+		# v10-equipment: the rest of the equipped set, honestly from
+		# Save / EquipmentData — change it in Equipment.
+		_content.add_child(_equipment_set_row())
 		var medals := HBoxContainer.new()
 		medals.add_theme_constant_override("separation", 12)
 		_content.add_child(medals)
@@ -400,6 +403,29 @@ func _show_readonly_name_view() -> void:
 	box.add_child(UiKit.body_label("ID: %s_%s" % [Save.player_name, profile_number(Save.account_id)], 22))
 	box.add_child(UiKit.muted_label("Names cannot be changed right now — your name and ID above are read-only.", 16))
 	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
+
+## v10-equipment: the equipped puck finish, trail and pocket rim —
+## the rest of the equipped set beyond the striker + board cards.
+func _equipment_set_row() -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.08, 0.05, 0.97), UiKit.GOLD, 14, 1))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	card.add_child(vb)
+	var t := Label.new()
+	t.text = "Equipment Set"
+	t.add_theme_font_size_override("font_size", 20)
+	t.add_theme_color_override("font_color", UiKit.TEXT)
+	vb.add_child(t)
+	var s := Label.new()
+	s.text = EquipmentData.equipped_summary(Save.equipped_striker, Save.equipped_puck, Save.equipped_trail, Save.equipped_pocket)
+	s.add_theme_font_size_override("font_size", 18)
+	s.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(s)
+	var hint := UiKit.muted_label("Change it in Equipment.", 16)
+	vb.add_child(hint)
+	return card
 
 func _no_club_row() -> PanelContainer:
 	var card := PanelContainer.new()

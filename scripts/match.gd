@@ -1,6 +1,10 @@
 class_name MatchScreen
 extends Node2D
 
+## v10 launch: our brand helper (preload, no class_name — no
+## --import refresh needed).
+const BmsBrand := preload("res://scripts/bms_brand.gd")
+
 ## The match scene: board + physics + rules + turns + AI + HUD + result.
 ## Local player is always the bottom seat (seat 0); the opponent is the top
 ## seat (seat 1). Rules player index == seat index; the breaker plays white.
@@ -73,6 +77,21 @@ class ShieldBadge:
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.85, 0.35))
 
 var mode := "solo" # solo | online | tour (v8 World Tour: staked bot match)
+## v10 Disc Pool: the GAME mode, orthogonal to `mode` above — "classic"
+## (queen, 9 coins a side) or "discpool" (no queen, pot all your pucks:
+## 4 a side in 1v1, 9 a side in 2v2). Set by setup()/setup_4p() from
+## Main; defaults to classic so every old call site is unchanged.
+var game_mode := "classic" # "classic" | "discpool"
+
+# v10-tourpass: the World Tour stage this match plays on ("" = no
+# stage — the old direct tour flow, solo, online). Set by Main via
+# set_tour_stage() before the board opens; the winner screen's stage
+# badge + mode label read it, and _show_result records the win on
+# that stage (TourStages.record_stage_win).
+var tour_stage_id := ""
+
+func set_tour_stage(stage_id: String) -> void:
+	tour_stage_id = stage_id
 var difficulty := 1 # 0 Easy, 1 Medium, 2 Hard, 3 Advanced, 4 Expert, 5 Master
 var table := 0 # online matchmaking band (from Stakes.band_for_stake): 0 <250, 1 <1000, 2 >=1000
 var your_stake := 0 # online: own stake, locked (deducted) at match start
@@ -306,6 +325,8 @@ var _stake_line_label: Label = null # per-stake text, inside the pill's row
 var _chat_button: Button = null # floating round chat button, board bottom-left
 var _menu_button: Button = null # floating round menu button, board bottom-right
 var _quick_chat: QuickChat = null # quick-chat panel (built lazily on first tap)
+var _last_chat_sent_msec := 0 # v10-social: last quick-chat send (rate limit, 1 per 2 s)
+var _add_friend_button: Button = null # v10-social: Winner-screen add-friend button (2p online only)
 # Toast queue: sequenced toasts wait for the message pill to free
 # (match-start sequence, queen cover reminder) instead of stomping
 # the toast already showing. _shoot clears it — once play starts,
@@ -394,8 +415,25 @@ func _pick_breaker() -> int:
 		return _breaker_override
 	return randi() % player_count
 
-func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false) -> void:
+func _is_discpool() -> bool:
+	return game_mode == CarromRules.MODE_DISCPOOL
+
+## (Re)build the board pieces for the current game mode + player count,
+## and re-point the board view + striker at them. Classic: queen centre
+## + 18 coins. Disc Pool: no queen, 4/9 coins a side. Called by
+## _ready() and by _rederive_after_setup() (setup ran after _ready).
+func _rebuild_pieces() -> void:
+	if _is_discpool():
+		pieces = CarromPhysics.setup_pieces_discpool(player_count)
+	else:
+		pieces = CarromPhysics.setup_pieces()
+	_striker = _find_piece("striker")
+	if board_view != null:
+		board_view.pieces = pieces
+
+func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false, p_game_mode: String = "classic") -> void:
 	mode = p_mode
+	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
 	difficulty = p_difficulty
 	table = p_table
 	opponent_name = p_opp_name
@@ -426,8 +464,9 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 ## 4-player doubles setup (v6): p_players is seat-ordered
 ## [{name, level, stake, seat}]; p_your_seat is the local player's seat;
 ## p_breaker_seat is the seat that breaks (their team plays white).
-func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient, p_both_joined: bool = false) -> void:
+func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient, p_both_joined: bool = false, p_game_mode: String = "classic") -> void:
 	mode = "online"
+	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
 	player_count = 4
 	players4 = p_players
 	stakes4 = []
@@ -459,13 +498,15 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 ## no shot has been taken yet, so nothing is lost by rebuilding.
 func _rederive_after_setup() -> void:
 	var breaker := _pick_breaker()
-	rules_state = CarromRules.fresh_state(breaker, player_count)
+	rules_state = CarromRules.fresh_state(breaker, player_count, game_mode)
+	_rebuild_pieces()
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
 	_show_breaker_message(breaker)
 	_connect_net_signals()
 	_update_hud()
+	_refresh_mode_texts()
 	# v9-match: setup() ran after _ready() — the mode is only real
 	# now. A tutorial _ready() started on the default (solo) mode
 	# must not survive into a live online match, and a bot match
@@ -496,6 +537,8 @@ func _connect_net_signals() -> void:
 		net.turn_received.connect(_on_turn_message)
 	if not net.aim_received.is_connected(_on_remote_aim):
 		net.aim_received.connect(_on_remote_aim)
+	if not net.chat_received.is_connected(_on_remote_chat):
+		net.chat_received.connect(_on_remote_chat)
 	if not net.resync_requested.is_connected(_on_resync_requested):
 		net.resync_requested.connect(_on_resync_requested)
 	# v9-match: slow-connection stall timer — every inbound relay
@@ -549,10 +592,21 @@ func _show_breaker_message(breaker: int) -> void:
 func _show_turn_banner(breaker: int) -> void:
 	if _turn_banner == null:
 		return
+	# v10 Disc Pool: no queen to cover — the banner teaches the real
+	# rule for this match instead.
+	var sub := "Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen"
 	if breaker == local_seat:
-		_turn_banner.show_banner("Your Turn", "Clear your coins — cover the queen")
+		_turn_banner.show_banner("Your Turn", sub)
 	else:
-		_turn_banner.show_banner("Opponent's Turn", "Clear your coins — cover the queen")
+		_turn_banner.show_banner("Opponent's Turn", sub)
+
+## v10 Disc Pool: mode-dependent labels, refreshed whenever the real
+## game mode is known (setup may run after _ready — see
+## _rederive_after_setup). The hint line is the persistent rule
+## reminder under the board.
+func _refresh_mode_texts() -> void:
+	if _mode_hint_label != null:
+		_mode_hint_label.text = "Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen to win"
 
 ## Gold-check round 3 (F2): mode hint -> live points swap, 5 s after match
 ## start (their tooltip -> own score, hard swap). Called by _update_hud
@@ -604,24 +658,25 @@ func _ready() -> void:
 	board_view = BoardView.new()
 	board_view.board_id = Save.equipped_board
 	board_view.striker_id = Save.equipped_striker
+	# v10-equipment: the equipped puck finish, trail and pocket rim.
+	board_view.apply_equipment(Save.equipped_puck, Save.equipped_trail, Save.equipped_pocket)
 	board_view.aim_mode = Save.aim_guide_effective()
 	# Premium wood-table backdrop behind the board (reference look).
 	board_view.backdrop_texture = preload("res://art/bg_home_wood.jpg")
 	add_child(board_view)
 	# Place the board behind the HUD.
 	move_child(board_view, 0)
-	pieces = CarromPhysics.setup_pieces()
-	_striker = _find_piece("striker")
+	_rebuild_pieces()
 	# F3: the breaker comes from setup() (server-assigned) when it ran
 	# before add_child; only solo/tour/BOT matches roll locally.
 	var breaker := _pick_breaker()
-	rules_state = CarromRules.fresh_state(breaker, player_count)
-	board_view.pieces = pieces
+	rules_state = CarromRules.fresh_state(breaker, player_count, game_mode)
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
 	_hint_timer = 5.0
 	_update_hud()
+	_refresh_mode_texts()
 	_show_breaker_message(breaker)
 	_show_turn_banner(breaker)
 	_connect_net_signals()
@@ -2158,6 +2213,10 @@ func _show_result() -> void:
 	elif won:
 		if mode == "tour":
 			Save.tour_wins += 1
+			# v10-tourpass: record the win on the stage it was won on
+			# (drives later stage unlocks + the per-stage progress).
+			if tour_stage_id != "":
+				TourStages.record_stage_win(tour_stage_id)
 		else:
 			Save.online_wins += 1
 		_pot_pending = my_share
@@ -2358,6 +2417,17 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	opp_sub.add_theme_font_size_override("font_size", 18)
 	opp_sub.add_theme_color_override("font_color", UiKit.MUTED)
 	opp_cell.add_child(opp_sub)
+	# v10-social: the green "+" badge is now a working button in a
+	# 2-player online match with a known opponent id — it sends a
+	# friend request to this opponent. Bot / tour / 4-player / LAN
+	# have no single online opponent id, so there the badge stays
+	# visual-only and no button is shown.
+	if _opponent_account_id() != "":
+		_add_friend_button = UiKit.dark_button("+ ADD FRIEND", 18)
+		_add_friend_button.custom_minimum_size = Vector2(0, 52)
+		_add_friend_button.pressed.connect(_on_add_friend_pressed)
+		opp_cell.add_child(_add_friend_button)
+		_refresh_add_friend_button()
 	# Win-screen honesty: a forfeit win used to look identical to a clean
 	# win. When the loser forfeited (rules_state["lose_reason"] is set),
 	# say so plainly, naming the opponent — mirroring the lose screen's
@@ -2437,6 +2507,11 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 			_double_amount_label = dbl["labels"][1] # "DOUBLE TO ◉ N" line
 			_double_label = UiKit.muted_label("2 ads double your winnings — each ad also pays the ad ladder.", 17)
 			_double_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			# v10 launch (render fix): this line is ~470 px and the XP
+			# line below wider still — without wrapping, the widest
+			# label forces the popup wider than 620 and its right edge
+			# runs off the screen. Wrap so the popup stays centred.
+			_double_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			box.add_child(_double_label)
 		else:
 			# Pot 0: no COLLECT, no DOUBLE — ONE big earn button. Two
@@ -2454,6 +2529,7 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 				box.add_child(_double_button)
 				_double_label = UiKit.muted_label("Two ads pay the ad ladder twice — no stake needed.", 17)
 				_double_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				_double_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				box.add_child(_double_label)
 			else:
 				var capped := UiKit.muted_label("Ad limit reached today — come back tomorrow for ad coins.", 17)
@@ -2514,12 +2590,21 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 		info += "  •  Board score: %d" % CarromRules.board_score(rules_state, winner)
 	var info_l := UiKit.muted_label(info, 18)
 	info_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# v10 launch (render fix): with XP + match points + a level-up
+	# this line is ~645 px in-game — wider than the 620 popup — so
+	# it forced the popup wider and its right edge off the screen.
+	# Wrap it instead; the popup stays centred and on-screen.
+	info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(info_l)
 	# v9-match: mode label at the bottom of the win screen.
 	var mode_l := UiKit.muted_label(_mode_label_text(), 18)
 	mode_l.name = "ModeLabel"
 	mode_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(mode_l)
+	# v10 launch: our name on the winner screen, under the mode line.
+	var brand_l := BmsBrand.brand_label(18)
+	brand_l.name = "BrandLabel"
+	box.add_child(brand_l)
 	var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
 	var home := UiKit.dark_button("HOME", 26)
 	box.add_child(again)
@@ -2529,8 +2614,17 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	again.pressed.connect(func() -> void: _exit_result_rematch())
 
 ## v9-match: stage name for the win screen's shield badge.
+## v10-tourpass: a tour match ON a stage shows that stage's name
+## (with the pot, like the online line) — a tour match with no stage
+## keeps the plain "World Tour".
 func _stage_name() -> String:
 	if mode == "tour":
+		if tour_stage_id != "":
+			var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
+			if not stage.is_empty():
+				if your_stake + opp_stake > 0:
+					return "%s  •  ◉ %d pot" % [String(stage.get("name", "World Tour")), your_stake + opp_stake]
+				return String(stage.get("name", "World Tour"))
 		return "World Tour"
 	if mode == "online":
 		if your_stake + opp_stake > 0:
@@ -2539,18 +2633,27 @@ func _stage_name() -> String:
 	return "Practice Match"
 
 ## v9-match: mode label for the bottom of the win screen.
+## v10 Disc Pool: the label names the game mode, so a Disc Pool win
+## never reads as a Classic one.
+## v10-tourpass: a staged tour match names its stage here too.
 func _mode_label_text() -> String:
+	var gm := "Disc Pool" if _is_discpool() else "Classic"
 	if mode == "tour":
-		return "Mode: World Tour  •  vs %s" % opponent_name
+		if tour_stage_id != "":
+			var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
+			if not stage.is_empty():
+				return "Mode: World Tour — %s  •  %s  •  vs %s" % [String(stage.get("name", "World Tour")), gm, opponent_name]
+		return "Mode: World Tour  •  %s  •  vs %s" % [gm, opponent_name]
 	if mode == "online":
-		return "Mode: Online  •  %d Players" % player_count
-	return "Mode: Practice  •  vs %s" % opponent_name
+		return "Mode: Online  •  %s  •  %d Players" % [gm, player_count]
+	return "Mode: Practice  •  %s  •  vs %s" % [gm, opponent_name]
 
 ## v9-match: a gold avatar circle (initial) with a small badge riding
 ## on its top-right corner — a drawn chat bubble for the winner
 ## ("CHAT" marker; the 💬 emoji renders as tofu, see ChatBubbleIcon),
-## green "+" add-friend for the opponent. Visual badges only in v9
-## (the add-friend action is not wired yet).
+## green "+" add-friend for the opponent. v10-social: the opponent's
+## badge is backed by a real "+ ADD FRIEND" button below it (2-player
+## online only — see _show_result); the badge itself stays visual.
 func _avatar_with_badge(initial: String, badge_text: String, badge_bg: Color) -> Control:
 	var wrap := Control.new()
 	# Merge fix (2026-12-03): 64 px, not 76 — the v9 avatar row was
@@ -3514,6 +3617,7 @@ func _on_pause_pressed() -> void:
 	sound.pressed.connect(func() -> void:
 		Save.sound_on = not Save.sound_on
 		Sfx.set_enabled(Save.sound_on)
+		Ads.apply_ad_audio_settings() # v10 ads: ad audio follows the game mute.
 		Save.save()
 		sound.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF")
 	forfeit.pressed.connect(func() -> void:
@@ -3610,12 +3714,91 @@ func _ensure_quick_chat() -> void:
 	_quick_chat.line_chosen.connect(_on_quick_chat_line)
 	_hud_root.add_child(_quick_chat)
 
+## v10-social: a quick-chat line arrived from the opponent — render
+## it as a speech bubble near the far baseline. Display-only: this
+## touches no game state, no turn, no timer, no authority. Anything
+## that is not an allowed line/symbol never reaches here (Net drops
+## it), but the check is repeated — defence in depth.
+func _on_remote_chat(data: Dictionary) -> void:
+	if phase == "over" or _hud_root == null:
+		return
+	var text := String(data.get("text", ""))
+	if not QuickChat.is_allowed_chat(text):
+		return
+	# A chat line is relay traffic too: stamp the slow-connection
+	# clock directly (the signal cannot join the _note_relay_activity
+	# loop — that callable takes no arguments and a data-carrying
+	# signal errors on emit).
+	_note_relay_activity()
+	QuickChat.show_bubble(_hud_root, text, "opponent")
+
 ## v9-match: a quick-chat line was tapped — show it as a speech
-## bubble on the board near the sender (local display only in v9 —
-## no network send).
+## bubble on the board near the sender.
+## v10-social: in an online match the line is ALSO sent to the
+## opponent over the relay (at most one per 2 s). The local bubble
+## always shows; only the SEND is rate-limited, so a fast double-tap
+## never looks like a dead tap. Solo / tour / bot matches have no
+## peer, so nothing is sent there.
 func _on_quick_chat_line(text: String) -> void:
 	if _hud_root != null:
 		QuickChat.show_bubble(_hud_root, text, "local")
+	if net == null or mode != "online":
+		return
+	var now_msec := Time.get_ticks_msec()
+	if not QuickChat.chat_send_allowed(_last_chat_sent_msec, now_msec):
+		return
+	_last_chat_sent_msec = now_msec
+	net.send_chat(text)
+
+## v10-social: the opponent's account id for the add-friend badge —
+## a 2-player online match only (Net knows the other seat there).
+## "" everywhere else: bot / tour / 4-player / LAN / no net.
+func _opponent_account_id() -> String:
+	if net == null or mode != "online" or player_count != 2:
+		return ""
+	return net.opponent_account_id()
+
+## v10-social: label the Winner-screen add-friend button from the
+## real friendship state — already friends, request already sent,
+## or free to send.
+func _refresh_add_friend_button() -> void:
+	if _add_friend_button == null:
+		return
+	var opp_id := _opponent_account_id()
+	if opp_id == "":
+		_add_friend_button.disabled = true
+		_add_friend_button.text = "+ ADD FRIEND"
+		return
+	if Friends.is_friend(opp_id):
+		_add_friend_button.disabled = true
+		_add_friend_button.text = "FRIENDS ✓"
+		return
+	if Friends.friend_request_pending_with(opp_id):
+		_add_friend_button.disabled = true
+		_add_friend_button.text = "REQUEST SENT ✓"
+		return
+	_add_friend_button.disabled = false
+	_add_friend_button.text = "+ ADD FRIEND"
+
+## v10-social: the Winner-screen add-friend badge was tapped — send
+## a real friend request to the opponent. A failure (including the
+## friends server side not being applied yet) re-enables the button
+## and says why in the message pill — never a fake success.
+func _on_add_friend_pressed() -> void:
+	var opp_id := _opponent_account_id()
+	if opp_id == "" or _add_friend_button == null:
+		return
+	_add_friend_button.disabled = true
+	_add_friend_button.text = "SENDING…"
+	var res := await Friends.send_friend_request(opp_id, opponent_name)
+	if _add_friend_button == null:
+		return
+	if bool(res.get("ok", false)):
+		_add_friend_button.text = "REQUEST SENT ✓"
+	else:
+		_add_friend_button.disabled = false
+		_add_friend_button.text = "+ ADD FRIEND"
+		_show_message(String(res.get("error", "Could not send the friend request.")), 3.0)
 
 ## v9-match: FIRST-MATCH TUTORIAL (bot/first match only — never
 ## online). The board is empty, the slider is taught first, then
@@ -4108,7 +4291,7 @@ func _update_hud() -> void:
 	else:
 		_turn_label.text = "YOUR TURN — %s" % my_color.to_upper() if turn_seat == local_seat else "OPPONENT'S TURN — %s" % opp_color.to_upper()
 	_turn_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT if turn_seat == local_seat else UiKit.MUTED)
-	# Glowing orange halo around the striker on your turn (Carrom Pool look).
+	# Glowing orange halo around the striker on your turn (classic carrom look).
 	if board_view != null:
 		board_view.your_turn = int(rules_state["turn"]) == local_seat
 	# Striker slider: live only on the local player's turn.

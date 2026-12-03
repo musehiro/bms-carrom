@@ -14,6 +14,16 @@ var board_id := "classic":
 		board_id = v
 		_invalidate_static()
 var striker_id := "classic"
+# v10-equipment: the equipped puck finish (gloss only — the piece
+# base colours NEVER change, one-colour rule), striker trail, and
+# pocket rim. Set by the match controller from Save via
+# apply_equipment(); defaults are the classic set. The pocket rim
+# lives in the cached static board, so changing it re-renders the
+# cache (apply_equipment calls _invalidate_static).
+var puck_id := "classic"
+var trail_id := "none"
+var pocket_id := "classic"
+var _trail: Array = [] # {pos, life, max, color} — fading striker trail
 # Full-screen warm backdrop + glow behind the board (match only). The home
 # mini board must NOT draw it: it is scaled/offset and would paint over the
 # title and top bar drawn before it.
@@ -80,7 +90,7 @@ var aim_mode := "full" # full | basic | off
 var aim_assist := false
 var pocket_glow := -1
 # True when it is the local player's turn: the striker gets a glowing
-# orange halo (Carrom Pool look). Set by the match controller.
+# orange halo (classic carrom look). Set by the match controller.
 var your_turn := false
 # v9-match: the first-match tutorial hides the coins (empty board) while
 # it teaches slider positioning; the striker stays visible.
@@ -113,6 +123,15 @@ var _static_dirty := true
 # every frame the cache would be a re-render, not a cache.
 var _static_draws := 0
 
+## v10-equipment: apply the equipped set from Save. The pocket rim
+## is baked into the static-board cache, so this re-renders it.
+func apply_equipment(p_puck_id: String, p_trail_id: String, p_pocket_id: String) -> void:
+	puck_id = EquipmentData.puck_by_id(p_puck_id)["id"]
+	trail_id = EquipmentData.trail_by_id(p_trail_id)["id"]
+	pocket_id = EquipmentData.pocket_by_id(p_pocket_id)["id"]
+	_trail.clear()
+	_invalidate_static()
+
 func _cache_rect() -> Rect2:
 	var c := CarromPhysics.BOARD_CENTER
 	var half := CarromPhysics.SURFACE_HALF
@@ -123,6 +142,10 @@ func _invalidate_static() -> void:
 	_static_dirty = true
 	if _static_painter != null:
 		_static_painter.board_id = board_id
+		# v10-equipment: the painter draws the pockets + pieces, so
+		# it needs the same equipped rim / finish as the main view.
+		_static_painter.pocket_id = pocket_id
+		_static_painter.puck_id = puck_id
 		# The painter never queue_redraw()s itself (its _process
 		# early-returns by design) — mark its canvas dirty so the
 		# one-shot viewport update has something new to draw.
@@ -188,6 +211,8 @@ func _build_static_cache() -> void:
 	_static_painter = BoardView.new()
 	_static_painter._is_static_painter = true
 	_static_painter.board_id = board_id
+	_static_painter.pocket_id = pocket_id
+	_static_painter.puck_id = puck_id
 	_static_painter.draw_backdrop = false
 	_static_painter.show_labels = false
 	_static_painter.position = -rect.position
@@ -206,6 +231,11 @@ func _process(delta: float) -> void:
 		_puffs[i]["life"] -= delta
 		if _puffs[i]["life"] <= 0.0:
 			_puffs.remove_at(i)
+	# v10-equipment: fade the striker trail.
+	for i in range(_trail.size() - 1, -1, -1):
+		_trail[i]["life"] -= delta
+		if _trail[i]["life"] <= 0.0:
+			_trail.remove_at(i)
 	queue_redraw()
 
 func _draw() -> void:
@@ -258,6 +288,21 @@ func _draw() -> void:
 		var pp: Vector2 = pockets[pocket_glow]
 		var t := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
 		draw_arc(pp, CarromPhysics.POCKET_R + 7.0, 0, TAU, 32, Color(1.0, 0.85, 0.3, 0.6 + 0.4 * t), 4.0, true)
+	# v10-equipment: striker trail — record the striker's position
+	# while it slides, and draw the fading trail under the pieces.
+	if trail_id != "none":
+		var tr: Dictionary = EquipmentData.trail_by_id(trail_id)
+		var tcol: Color = tr["color"]
+		for p in pieces:
+			if String(p["kind"]) == "striker" and bool(p["active"]):
+				var vel: Vector2 = p.get("vel", Vector2.ZERO)
+				if vel.length() > 60.0:
+					_trail.append({"pos": p["pos"], "life": 0.45, "max": 0.45, "color": tcol})
+					if _trail.size() > 24:
+						_trail.remove_at(0)
+		for tp in _trail:
+			var k := float(tp["life"]) / float(tp["max"])
+			draw_circle(tp["pos"], 15.0, Color(tp["color"], 0.45 * k), true, -1.0, true)
 	# Coins + striker (tutorial step 1 hides the coins — empty board).
 	for p in pieces:
 		if not p["active"]:
@@ -391,7 +436,7 @@ func _draw_static() -> void:
 	draw_arc(c, 70.0, 0, TAU, 64, accent, 3.0, true)
 	draw_arc(c, 62.0, 0, TAU, 64, Color(accent, 0.45), 14.0, true)
 	draw_arc(c, 54.0, 0, TAU, 64, accent, 3.0, true)
-	# Centre sunburst (Carrom Gold look-study round 2/3): 12 pale
+	# Centre sunburst (earlier look-study round 2/3): 12 pale
 	# triangles radiating inside the centre circle, our own wood-tone
 	# shading at low alpha — no asset, no second colour. Drawn before
 	# the red centre spot so the spot covers the triangle tips.
@@ -408,8 +453,8 @@ func _draw_static() -> void:
 	_draw_side_markings(c, half, line_c, accent, 1)
 	_draw_side_markings(c, half, line_c, accent, 2)
 	_draw_side_markings(c, half, line_c, accent, 3)
-	# Thin diagonal lines from the centre toward each pocket (Carrom Pool
-	# motif) — muted, never heavy; they stop short of the pocket rim.
+	# Thin diagonal lines from the centre toward each pocket (classic
+	# carrom motif) — muted, never heavy; they stop short of the pocket rim.
 	var pockets := CarromPhysics.pocket_centers()
 	for pi in range(pockets.size()):
 		var pp: Vector2 = pockets[pi]
@@ -417,15 +462,17 @@ func _draw_static() -> void:
 		draw_line(c + pdir * 78.0, pp - pdir * 36.0, Color(line_c, 0.8), 2.5, true)
 
 	# Pockets: large, glossy, near-black with a small white highlight at
-	# the top and a thin red rim (Carrom Pool look).
+	# the top and a thin rim in the equipped colour (v10-equipment:
+	# classic red by default).
+	var rim_c: Color = EquipmentData.pocket_by_id(pocket_id)["rim"]
 	for i in range(pockets.size()):
 		var p: Vector2 = pockets[i]
 		draw_circle(p, CarromPhysics.POCKET_R + 4.0, Color(0, 0, 0, 0.45), true, -1.0, true)
 		draw_circle(p, CarromPhysics.POCKET_R, Color(0.02, 0.02, 0.02), true, -1.0, true)
 		draw_circle(p, CarromPhysics.POCKET_R - 6.0, Color(0, 0, 0, 0.65), true, -1.0, true)
-		# Crisp dark edge where the pocket meets the wood, then the red rim.
+		# Crisp dark edge where the pocket meets the wood, then the rim.
 		draw_arc(p, CarromPhysics.POCKET_R + 3.5, 0, TAU, 28, Color(0, 0, 0, 0.5), 1.5, true)
-		draw_arc(p, CarromPhysics.POCKET_R + 2.0, 0, TAU, 28, Color(0.85, 0.16, 0.14, 0.95), 2.5, true)
+		draw_arc(p, CarromPhysics.POCKET_R + 2.0, 0, TAU, 28, Color(rim_c, 0.95), 2.5, true)
 		draw_arc(p, CarromPhysics.POCKET_R - 2.0, 0, TAU, 24, Color(0.5, 0.4, 0.2, 0.6), 2.0, true)
 		draw_arc(p, CarromPhysics.POCKET_R - 1.0, PI * 1.2, PI * 1.8, 16, Color(1, 1, 1, 0.8), 3.0, true)
 		draw_circle(p + Vector2(-6, -7), 3.5, Color(1, 1, 1, 0.9), true, -1.0, true)
@@ -448,7 +495,7 @@ func _draw_side_markings(c: Vector2, half: float, line_c: Color, accent: Color, 
 	var p2a: Vector2 = xform * Vector2(-len2, o2)
 	var p2b: Vector2 = xform * Vector2(len2, o2)
 	# Base lines: a soft warm underlay then the thin muted line on top —
-	# thin, muted dark-red/brown, NEVER heavy black (Carrom Pool look).
+	# thin, muted dark-red/brown, NEVER heavy black (classic carrom look).
 	# ICF: 47 cm long, outer line 10.15 cm from the frame, lines 3.18 cm
 	# apart — the striker touches both.
 	draw_line(p1a, p1b, Color(0.35, 0.18, 0.10, 0.22), 6.0, true)
@@ -618,13 +665,21 @@ func _draw_piece(p: Dictionary) -> void:
 		gloss_a = 0.35
 		gloss_r = r * 0.22
 		dot_a = 0.5
+	# v10-equipment: the equipped puck finish scales the SHINE only,
+	# on coins (never the striker) — the face colour above never
+	# changes, so the one-colour rule still holds.
+	if kind != "striker":
+		var fin: Dictionary = EquipmentData.puck_by_id(puck_id)
+		gloss_a = clampf(gloss_a * float(fin["gloss_mult"]), 0.0, 1.0)
+		gloss_r *= clampf(float(fin["gloss_rad_mult"]), 0.4, 1.5)
+		dot_a = clampf(dot_a * float(fin["spec_mult"]), 0.0, 1.0)
 	draw_circle(pos + Vector2(-r * 0.22, -r * 0.25), gloss_r, Color(gloss, gloss_a), true, -1.0, true)
 	draw_circle(pos + Vector2(-r * 0.30, -r * 0.34), r * 0.14, Color(spec, dot_a), true, -1.0, true)
 	# Bottom inner shadow for depth, hugging the face edge — same
 	# colour family as the face.
 	draw_arc(pos, r - 3.0, PI * 0.15, PI * 0.85, 16, Color(shade, 0.45), 2.0, true)
 	if kind == "striker":
-		# Sun emblem: red-orange face + rays (Carrom Pool gold striker).
+		# Sun emblem: red-orange face + rays (our gold striker).
 		var rim2: Color = pal["rim"]
 		var sun := Color(0.9, 0.35, 0.12)
 		draw_circle(pos, r * 0.3, sun, true, -1.0, true)
@@ -644,7 +699,7 @@ func _draw_aim_guide() -> void:
 	var hit_pos: Vector2 = pred["hit_pos"]
 	var hit_coin = pred["hit_coin"]
 	var wall_t: float = pred["wall_t"]
-	# Dotted guide line (Carrom Pool look: dots, not dashes). Each dot
+	# Dotted guide line (our look: dots, not dashes). Each dot
 	# gets a dark halo + bright core so it reads on pale beech wood
 	# AND on dark boards, over a faint dark underlay line.
 	_draw_dotted(from, hit_pos, Color(1, 1, 1, 1.0))
@@ -716,7 +771,7 @@ func _draw_dotted(from: Vector2, to: Vector2, color: Color) -> void:
 		return
 	var dir := (to - from).normalized()
 	# Faint dark underlay line beneath the dots (keeps the dotted
-	# Carrom Pool feel while giving the dots something to sit on).
+	# classic carrom feel while giving the dots something to sit on).
 	draw_line(from, to, Color(0, 0, 0, 0.30), 7.0, true)
 	var d := 0.0
 	while d < total:

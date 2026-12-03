@@ -4,8 +4,15 @@ extends Control
 ## Aim-Assist, matchmaking. Also routes AdMob rewarded-ad rewards and
 ## handles the --shot=... screenshot mode used for verification.
 
+## v10 launch: our brand helper + the animated intro, loaded via
+## preload (no class_name — a new global class would need a godot
+## --import refresh + the clobbered-file restore dance).
+const BmsBrand := preload("res://scripts/bms_brand.gd")
+const LaunchIntroScript := preload("res://scripts/launch_intro.gd")
+
 var _home: HomeScreen = null
 var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
+var _equipment: EquipmentScreen = null # v10: the equipment screen — null when not showing
 var _mode: PlayMenuScreen = null
 var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
@@ -22,6 +29,12 @@ var _searching: Control = null
 var _search_table := 0 # matchmaking band for the current search (Stakes.band_for_stake)
 var _search_stake := 0 # chosen stake for the current search
 var _search_players := 2 # 2 or 4 — how many players this search is for
+## v10 Disc Pool: the game mode of the current search ("classic" |
+## "discpool"). The queue itself still pairs on "2p"/"4p" only (the
+## live DB CHECKs the queue mode to those two values) — this flag is
+## the LOCAL intent, carried into the VS screen + the match, so two
+## Disc Pool searches that find each other both play Disc Pool.
+var _search_game_mode := "classic"
 var _search_elapsed := 0.0
 var _searching_active := false
 var _search_widened := false
@@ -63,6 +76,14 @@ var _online_lobby_stake := 0 # stake chosen before the lobby opened; invites fro
 var _invite_banner: Control = null # §11 instant invite banner (top) — null when hidden
 var _invite_banner_invite := {} # the invite the banner is showing
 var _last_tour_stake := 0 # the stake of the last World Tour match (rematch reuses it)
+# v10-tourpass: the stage of the last World Tour match (rematch
+# reuses it; "" = the old direct tour flow with no stage) and the
+# token guarding the staged tour's VS screen (BACK bumps the token
+# so the delayed board cut never fires after a cancel).
+var _last_tour_stage := ""
+var _tour_vs_token := 0
+var _tour_stage_screen: TourStageSelectScreen = null
+var _bms_pass_screen: BmsPassScreen = null
 var _coin_loop_return := "" # v11 coin loop: "online" while a broke-panel
 # ad is in flight — when it pays and the balance covers MIN_STAKE, the
 # player is offered the return to matchmaking. "" otherwise.
@@ -72,6 +93,12 @@ var _coin_loop_return := "" # v11 coin loop: "online" while a broke-panel
 # refs are nulled in their closed handlers.
 var _coin_rewards: CoinRewardsPopup = null
 var _chest_popup: Chests = null
+# v10-lucky: the Lucky Shot wheel popup and the "Not enough Coins?"
+# offer popup. Null otherwise; freed by their closed handlers (the
+# offer popup is also freed by its ad/daily handlers, which null it
+# themselves — same pattern as _coin_rewards above).
+var _lucky_shot: LuckyShot = null
+var _not_enough: NotEnoughCoinsPopup = null
 var _chest_just_awarded := false # this win put a chest in a slot
 var _search_bot_button: Button = null
 var _search_status: Label = null
@@ -93,6 +120,7 @@ func _ready() -> void:
 	Ads.rewarded_failed.connect(_on_rewarded_failed)
 	Net.matched.connect(_on_matched)
 	Net.match_found.connect(_on_match_found) # VS pairing screen (random matches only)
+	Net.mode_mismatch.connect(_on_mode_mismatch) # v10 Disc Pool mode guard — see _on_mode_mismatch
 	Net.lobby_ready_received.connect(_on_lobby_ready_received) # v11 lobby
 	Net.opponent_left.connect(_on_lobby_opponent_left) # v11 lobby only — guarded on _lobby_active; mid-match drops stay with MatchScreen
 	Net.queue_failed.connect(_on_queue_failed)
@@ -126,6 +154,12 @@ func _ready() -> void:
 	if _shot_mode != "":
 		_run_shot_mode()
 		return
+	# v10 launch: the animated intro FIRST (2.5 s, skippable) — our
+	# logo coming alive — then the loading screen, then the entry
+	# screen when a fresh install needs one. Never the other way
+	# round: from the very first frame the player sees OUR logo +
+	# loading only, never a third-party splash.
+	await _show_intro()
 	# v9 entry: the loading screen runs on EVERY launch (fresh
 	# install included) — crown logo, live mini board, real 0–100
 	# gold bar — with sign-in as a step, then home. On a FRESH
@@ -282,11 +316,12 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------- screens
 
 func _clear() -> void:
-	Ads.hide_home_banner()
+	# v10 ads: no banner ads anywhere (policy) — nothing to hide here.
 	for c in get_children():
 		c.queue_free()
 	_home = null
 	_profile = null # v9-home: freed with the children above, like _home
+	_equipment = null # v10: freed with the children above, like _profile
 	_mode = null
 	_loading = null
 	_nearby = null
@@ -303,6 +338,9 @@ func _clear() -> void:
 	_vs = null
 	_vs_active = false
 	_vs_pot = 0
+	# v10-tourpass screens are children too — same rule.
+	_tour_stage_screen = null
+	_bms_pass_screen = null
 	# v11: the lobby popup is a child too — never leave a dangling ref
 	# to a freed panel (the lobby functions null these themselves, but
 	# _clear can also run from paths that never touched the lobby).
@@ -707,6 +745,58 @@ func _show_coin_rewards(pot: int) -> void:
 
 func _on_coin_rewards_closed() -> void:
 	_coin_rewards = null
+
+## v10-lucky: the free daily spin. Opens the Lucky Shot wheel over
+## whatever screen is up; closing refreshes home (the spin may have
+## granted coins) and syncs the balance to the cloud.
+func _show_lucky_shot() -> void:
+	if _lucky_shot != null and is_instance_valid(_lucky_shot):
+		return
+	_lucky_shot = LuckyShot.new()
+	add_child(_lucky_shot)
+	_lucky_shot.setup()
+	_lucky_shot.closed.connect(_on_lucky_shot_closed)
+
+func _on_lucky_shot_closed() -> void:
+	_lucky_shot = null
+	if _home:
+		_home.refresh()
+		Accounts.sync_to_cloud()
+
+## v10-lucky: the "Not enough Coins?" offer for a stake / entry fee
+## the player cannot afford. Only ever shown when short (the popup
+## re-checks); the two buttons are the only ways back — a rewarded
+## ad (normal ladder grant) or the daily bonus (its existing ad
+## flow). No cash, no prices, nothing to buy.
+func _show_not_enough_coins(fee: int) -> void:
+	if _not_enough != null and is_instance_valid(_not_enough):
+		return
+	if not NotEnoughCoinsPopup.should_show(Save.coins, fee):
+		return
+	_not_enough = NotEnoughCoinsPopup.new()
+	add_child(_not_enough)
+	_not_enough.setup(fee)
+	_not_enough.watch_ad_chosen.connect(_on_not_enough_watch_ad)
+	_not_enough.daily_bonus_chosen.connect(_on_not_enough_daily_bonus)
+	_not_enough.closed.connect(_on_not_enough_closed)
+
+func _on_not_enough_closed() -> void:
+	_not_enough = null
+
+func _on_not_enough_watch_ad() -> void:
+	if is_instance_valid(_not_enough):
+		_not_enough.queue_free()
+		_not_enough = null
+	Ads.show_rewarded("not_enough_coins")
+
+func _on_not_enough_daily_bonus() -> void:
+	if is_instance_valid(_not_enough):
+		_not_enough.queue_free()
+		_not_enough = null
+	if Save.can_claim_daily():
+		Ads.show_rewarded("daily_bonus")
+	else:
+		_toast("Daily bonus already claimed today.")
 	_show_chest_popup_or_home()
 
 func _show_chest_popup_or_home() -> void:
@@ -731,16 +821,19 @@ func _show_home() -> void:
 	# v12 home redesign: the five big mode buttons go straight into
 	# their flows — no Play step. Same handlers the play menu uses.
 	_home.carrom_chosen.connect(_on_play_two_players)
+	_home.discpool_chosen.connect(_on_discpool_chosen)
 	_home.freestyle_chosen.connect(_start_solo_direct)
 	_home.friends_chosen.connect(_open_friends_invite)
 	_home.doubles_chosen.connect(_on_play_four_players)
 	_home.arena_chosen.connect(_on_tour_chosen)
+	# v10-tourpass: the BMS Pass banner opens the pass screen.
+	_home.pass_requested.connect(_show_bms_pass)
 	_home.same_level_chosen.connect(_on_play_same_two_players)
 	_home.nearby_chosen.connect(_open_nearby)
 	# Bottom nav: Friends opens the invite box; Leaderboard opens
 	# the Play Games leaderboard (toast when Play Games is
 	# unavailable — never a dead button); Home refreshes; Equipment
-	# and Store open the shop at its two tabs.
+	# opens the equipment screen; Store opens the shop.
 	_home.nav_friends.connect(_open_friends_invite)
 	# v9-home: tapping the avatar opens the profile screen.
 	_home.profile_requested.connect(_show_profile)
@@ -750,7 +843,7 @@ func _show_home() -> void:
 		else:
 			_toast("Leaderboard needs Google Play Games"))
 	_home.nav_home.connect(func() -> void: _home.refresh())
-	_home.nav_equipment.connect(func() -> void: _open_shop_at("boards"))
+	_home.nav_equipment.connect(_open_equipment)
 	_home.nav_store.connect(func() -> void: _open_shop_at("strikers"))
 	_home.achievements_chosen.connect(func() -> void:
 		if PlayGames.is_available():
@@ -762,6 +855,8 @@ func _show_home() -> void:
 	_home.open_aim_assist.connect(_open_aim_assist)
 	_home.watch_ad_coins.connect(_on_watch_ad_coins)
 	_home.watch_ad_daily.connect(_on_watch_ad_daily)
+	# v10-lucky: the Lucky Shot tile opens the free daily spin.
+	_home.lucky_shot_chosen.connect(_show_lucky_shot)
 	# v11 re-sign-in entry: sign out (saved session cleared) and show
 	# the auth screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
@@ -782,7 +877,8 @@ func _show_home() -> void:
 	# after login, never before registration. Idempotent no-op if the
 	# loading path already ran it.
 	Ads.initialize_sdk()
-	Ads.show_home_banner()
+	# v10 ads: no banner ads anywhere (policy) — the home screen shows
+	# no banner; rewarded + interstitial only, as wired in ads.gd.
 	# §11 presence: back on home = "online" (heartbeat goes out now).
 	Friends.set_presence_status("online")
 	# v9: ads warm up only now (after login, on the home screen) — never
@@ -983,7 +1079,7 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 		_toast("That invite has no group — ask your friend to send it again.")
 		return
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_invite_group_id = group_id
 	_invite_is_inviter = is_inviter
@@ -1103,6 +1199,11 @@ class LoadingScreen:
 		logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(logo)
+		# v10 launch: the maker's name under the crown logo — the game
+		# is BMS CARROM by BMS buddhika, on every launch screen.
+		var brand := BmsBrand.brand_label(26)
+		brand.name = "BrandLabel"
+		vb.add_child(brand)
 		# Mini board (middle): the real board, classic, pieces set up —
 		# the same embedding home.gd uses (BoardView at (-20,-250)*s,
 		# scale s, no backdrop, no labels). _ready() resizes it to the
@@ -1165,7 +1266,10 @@ class LoadingScreen:
 		var vp := get_viewport_rect().size
 		if vp.x <= 0.0 or vp.y <= 0.0:
 			return
-		var chrome := 48.0 + 380.0 + 10.0 * 4.0 + 40.0 + 26.0 + 28.0
+		# v10 launch: chrome now counts the brand line under the logo
+		# (34 px) + its separation, so the board shrinks instead of
+		# the tip line sliding off the bottom.
+		var chrome := 48.0 + 380.0 + 34.0 + 10.0 * 6.0 + 40.0 + 26.0 + 28.0 + 28.0
 		var board_px := clampf(minf(vp.x - 40.0, vp.y - chrome), 280.0, 680.0)
 		_board_holder.custom_minimum_size = Vector2(board_px, board_px)
 		_fit_board(board_px)
@@ -1219,6 +1323,27 @@ class LoadingScreen:
 			if _tip_label != null:
 				_tip_label.text = UiKit.loading_tip(_tip_index)
 
+## v10 launch: show the animated intro and wait for it — it ends
+## itself at 2.5 s or on tap. Capped at 4 s so a stuck intro can
+## never block launch. The intro is freed here; the loading screen
+## (_show_loading, with its _clear) takes over from a clean slate.
+func _show_intro() -> void:
+	var intro = LaunchIntroScript.new()
+	add_child(intro)
+	var deadline := Time.get_ticks_msec() + 4000
+	while is_instance_valid(intro) and not intro.is_finished() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if is_instance_valid(intro):
+		intro.queue_free()
+
+## v10 launch (screenshot mode only): show the intro frozen at `t`
+## seconds into its 2.5 s animation — never used by the game itself.
+func _show_intro_frozen(t: float) -> void:
+	var intro = LaunchIntroScript.new()
+	add_child(intro)
+	intro.frozen = true
+	intro.snap_to(t)
+
 ## Show the loading screen (no timer — the caller drives what happens
 ## next). The screenshot mode uses this to capture the screen itself.
 func _show_loading(title_text: String, sub_text: String) -> void:
@@ -1238,16 +1363,24 @@ func _show_loading_then(title_text: String, sub_text: String, then: Callable) ->
 	_loading = null
 	then.call()
 
-func _start_solo(difficulty: int) -> void:
+func _start_solo(difficulty: int, game_mode: String = "classic") -> void:
 	_clear()
 	# F2 layer 1: configure BEFORE add_child — _ready() reads
 	# player_count/mode/_breaker_override, so setup() must run first.
 	_match = MatchScreen.new()
 	var names := ["Easy Bot", "Medium Bot", "Hard Bot"]
-	_match.setup("solo", difficulty, 0, names[difficulty], difficulty + 1, null)
+	_match.setup("solo", difficulty, 0, names[difficulty], difficulty + 1, null, -1, 0, 0, false, false, game_mode)
 	add_child(_match)
 	_match.exit_to_home.connect(_on_match_exit_to_home)
-	_match.rematch_requested.connect(_start_solo_direct)
+	# v10 Disc Pool: rematch keeps the game mode it started in.
+	var gm := game_mode
+	_match.rematch_requested.connect(func() -> void: _start_solo(randi_range(0, 2), gm))
+
+## v10 direct Disc Pool solo: a random bot (Easy / Medium / Hard),
+## free, no coins — the Disc Pool rules against a bot, playable alone.
+func _start_solo_discpool_direct() -> void:
+	_show_loading_then("GETTING READY", "Disc Pool — free practice vs a random bot. Pot all your pucks to win.", func() -> void:
+		_start_solo(randi_range(0, 2), "discpool"))
 
 ## v10 direct Solo: no difficulty choice — a random bot (Easy / Medium /
 ## Hard), free, no coins, as before. Tap -> loading -> board.
@@ -1278,13 +1411,37 @@ func _open_mode_choice() -> void:
 	_mode.nearby_chosen.connect(_open_nearby)
 	_mode.go_back.connect(_show_home)
 
-## World Tour: stake picker first, then a random advanced bot near
-## the player's level (stake mirrored — winner takes the pot).
-## Shared by the play menu's tour button and the home Arena button.
+## World Tour: the stage-select screen first (v10-tourpass). The
+## stage's entry fee becomes the stake — no separate stake picker
+## any more on this path (the fee IS the stake, and the bot mirrors
+## it, so the pot is 2x the fee). Shared by the play menu's tour
+## button and the home WORLD TOUR tile.
 func _on_tour_chosen() -> void:
-	_show_stake_picker(func(stake: int) -> void: _start_tour_random(stake),
-		"World Tour — a random advanced computer champion (BOT), near your level. Your stake is mirrored by the bot — winner takes the pot (both stakes).",
-		"WORLD TOUR — CHOOSE YOUR STAKE")
+	_show_tour_stage_select()
+
+## v10-tourpass: mount the stage-select screen. A chosen stage is
+## entry-checked (locked / broke refuses with a toast, on the
+## screen), then starts the tour match with the fee as the stake.
+func _show_tour_stage_select() -> void:
+	_clear()
+	_tour_stage_screen = TourStageSelectScreen.new()
+	add_child(_tour_stage_screen)
+	_tour_stage_screen.stage_chosen.connect(_on_tour_stage_chosen)
+	_tour_stage_screen.go_back.connect(_show_home)
+
+func _on_tour_stage_chosen(stage: Dictionary) -> void:
+	var check: Dictionary = TourStages.entry_check(stage, Save.level(), Save.tour_wins, Save.coins)
+	if not bool(check.get("ok", false)):
+		_toast(String(check.get("reason", "That stage is locked.")))
+		return
+	_start_tour_random(int(check.get("fee", 0)), String(stage.get("id", "")))
+
+## v10-tourpass: mount the BMS Pass screen (FREE track only).
+func _show_bms_pass() -> void:
+	_clear()
+	_bms_pass_screen = BmsPassScreen.new()
+	add_child(_bms_pass_screen)
+	_bms_pass_screen.go_back.connect(_show_home)
 
 ## 2026-11-28 Play-screen redesign (user): 2 PLAYERS / 4 PLAYERS
 ## auto-connect — tap and the player is queued into random
@@ -1302,6 +1459,41 @@ func _on_play_two_players() -> void:
 
 func _on_play_four_players() -> void:
 	_start_auto_match(4)
+
+## v10 Disc Pool (home tile): two ways in — PLAY ONLINE (stake
+## picker -> VS search with the Disc Pool label) or PRACTICE VS BOT
+## (free, no coins, same rules, playable alone).
+func _on_discpool_chosen() -> void:
+	var pop: Dictionary = UiKit.popup_window("DISC POOL", Vector2(560, 460))
+	add_child(pop["dim"])
+	var box: VBoxContainer = pop["box"]
+	box.add_child(UiKit.body_label("Pot all your pucks to win — no queen. 4 pucks a side in 1 vs 1.", 20))
+	var online := UiKit.gold_button("PLAY ONLINE", 24)
+	online.pressed.connect(func() -> void:
+		pop["dim"].queue_free()
+		_start_discpool_online())
+	box.add_child(online)
+	box.add_child(UiKit.muted_label("Staked match — winner takes the pot.", 16))
+	var bot := UiKit.dark_button("PRACTICE VS BOT — FREE", 22)
+	bot.pressed.connect(func() -> void:
+		pop["dim"].queue_free()
+		_start_solo_discpool_direct())
+	box.add_child(bot)
+	box.add_child(UiKit.muted_label("Free practice vs a random bot — no coins needed.", 16))
+	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
+
+## v10 Disc Pool online: same gate + stake picker as the Classic
+## 1 vs 1 search, then the same matchmaking — only the game-mode
+## flag differs (see _start_matchmaking).
+func _start_discpool_online() -> void:
+	if CoinLoop.is_broke(Save.coins):
+		_show_broke_panel("online")
+		return
+	_ensure_online_identity_and_name(2, func() -> void:
+		_show_stake_picker(func(stake: int) -> void:
+			_start_matchmaking(stake, "", 2, false, false, "discpool"),
+			"Disc Pool — 2 players, 1 vs 1. Pot all your pucks to win — no queen. Winner takes the pot (both stakes).",
+			"DISC POOL — CHOOSE YOUR STAKE"))
 
 func _start_auto_match(players: int, widen: bool = false, strict: bool = false) -> void:
 	if CoinLoop.is_broke(Save.coins):
@@ -1337,30 +1529,81 @@ func _open_friends_invite() -> void:
 			_home.open_invite_box())
 
 ## v10 direct World Tour: no bot list — a random advanced bot, weighted
-## near the player's level. Stake picker first (unchanged), then
-## loading, then the board. The bot is named in the match HUD (BOT).
-func _start_tour_random(stake: int) -> void:
+## near the player's level. The stake is the stage's entry fee when a
+## stage was picked (stage_id != ""), or a free choice from the old
+## direct path (stage_id == ""); then loading, then the board. The
+## bot is named in the match HUD (BOT).
+func _start_tour_random(stake: int, stage_id: String = "") -> void:
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_last_tour_stake = stake
+	_last_tour_stage = stage_id
 	_show_loading_then("FINDING A CHAMPION", "World Tour — a random computer champion, near your level.", func() -> void:
-		_start_tour_match(WorldTour.random_bot_near_level(Save.level()), stake))
+		_start_tour_match(WorldTour.random_bot_near_level(Save.level()), stake, stage_id))
 
-func _start_tour_match(bot: Dictionary, stake: int) -> void:
+## v10-tourpass: a staged tour match opens on the VS screen with the
+## STAGE badge (not the table name) + the bot found, runs the coin
+## drop, then cuts to the board. The BACK button cancels cleanly
+## (token guard: the delayed cut never fires after a cancel, and
+## cancelling costs nothing — the stake is only locked when the
+## board opens). A stage-less tour match (old direct path, rematch
+## without a stage, debug flows) skips the VS screen as before.
+func _start_tour_match(bot: Dictionary, stake: int, stage_id: String = "") -> void:
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_last_tour_stake = stake
+	_last_tour_stage = stage_id
+	if stage_id == "":
+		_start_tour_board(bot, stake, stage_id)
+		return
+	_clear()
+	_vs = VsPairingScreen.new()
+	_vs.setup_search(Save.player_name, Save.level(), 2, Stakes.band_for_stake(stake))
+	_vs.set_stage_name(String(TourStages.stage_by_id(stage_id).get("name", "World Tour")))
+	_vs.set_subtitle("WORLD TOUR")
+	_vs.back_pressed.connect(_on_tour_vs_cancelled)
+	add_child(_vs)
+	_vs_active = true
+	_vs_pot = Stakes.pot(stake, WorldTour.mirror_stake(stake))
+	var bot_name := String(bot.get("name", "?"))
+	_vs.show_found({"mode": "2p", "you_break": true, "players": [
+		{"id": "me", "name": Save.player_name, "level": Save.level(), "stake": stake, "seat": 0},
+		{"id": "bot", "name": bot_name, "level": int(bot.get("level", 1)), "stake": WorldTour.mirror_stake(stake), "seat": 1}]})
+	var token := _tour_vs_token + 1
+	_tour_vs_token = token
+	# FOUND 0.3 s + BURST 1.4 s + RAIN 1.0 s + PILE 0.4 s = 3.1 s;
+	# 3.4 s lands just after the pile settles.
+	await get_tree().create_timer(3.4).timeout
+	if token != _tour_vs_token or _vs == null or not is_instance_valid(_vs):
+		return # cancelled from the VS BACK button
+	_close_vs()
+	_start_tour_board(bot, stake, stage_id)
+
+## v10-tourpass: BACK from the staged tour's VS screen — bump the
+## token (the delayed board cut dies), close the VS screen, home.
+## No Net cancel here: a tour match has no search, no queue row.
+func _on_tour_vs_cancelled() -> void:
+	_tour_vs_token += 1
+	_close_vs()
+	_show_home()
+
+## The board half of a tour match: stake locked at match start by
+## MatchScreen._lock_entry_stake (the fee the stage charged is the
+## stake; the bot mirrors it, so the pot is 2x the fee).
+func _start_tour_board(bot: Dictionary, stake: int, stage_id: String = "") -> void:
 	_clear()
 	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_match = MatchScreen.new()
 	var opp_stake := WorldTour.mirror_stake(stake)
 	_match.setup("tour", int(bot.get("skill", 3)), 0, "%s (BOT)" % String(bot.get("name", "?")), int(bot.get("level", 1)), null, -1, stake, opp_stake, false)
+	if stage_id != "":
+		_match.set_tour_stage(stage_id)
 	add_child(_match)
 	_match.exit_to_home.connect(_on_match_exit_to_home)
-	# Rematch: same stake, a NEW random bot — no roster, no picker.
-	_match.rematch_requested.connect(func() -> void: _start_tour_random(_last_tour_stake))
+	# Rematch: same stake, same stage, a NEW random bot — no roster, no picker.
+	_match.rematch_requested.connect(func() -> void: _start_tour_random(_last_tour_stake, _last_tour_stage))
 
 ## Stake picker (v5): before an online match the player chooses ANY
 ## stake up to their balance — no fixed tables any more. Then (v6) they
@@ -1530,7 +1773,7 @@ func _open_nearby() -> void:
 
 func _start_lan_host(stake: int) -> void:
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_search_stake = stake
 	_search_table = Stakes.band_for_stake(stake)
@@ -1565,7 +1808,7 @@ func _start_lan_host(stake: int) -> void:
 
 func _start_lan_join(stake: int) -> void:
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_search_stake = stake
 	_search_table = Stakes.band_for_stake(stake)
@@ -1645,6 +1888,13 @@ func _open_shop_at(tab: String) -> void:
 	add_child(shop)
 	shop.closed.connect(_show_home)
 
+## v10: the Equipment screen (Strikers / Pucks / Trails / Pockets).
+func _open_equipment() -> void:
+	_clear()
+	_equipment = EquipmentScreen.new()
+	add_child(_equipment)
+	_equipment.closed.connect(_show_home)
+
 func _open_shop() -> void:
 	_open_shop_at("boards")
 
@@ -1694,26 +1944,37 @@ func _open_aim_assist() -> void:
 ## and the search starts the moment the name is claimed. A LAN join
 ## (host_ip != "") is NOT gated — it is a local game, no identity
 ## needed. Bot play never passes through here at all.
-func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false) -> void:
+func _start_matchmaking(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false, game_mode: String = "classic") -> void:
 	if host_ip != "":
-		_start_matchmaking_inner(stake, host_ip, players, widen, strict)
+		_start_matchmaking_inner(stake, host_ip, players, widen, strict, game_mode)
 		return
 	# The stake was validated in the picker; re-check defensively
 	# (the balance can only have changed via a shop purchase
 	# meanwhile) — BEFORE the gate, so a broke player never sees
 	# the name sheet for a search they cannot afford.
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_ensure_online_identity_and_name(players, func() -> void:
-		_start_matchmaking_inner(stake, host_ip, players, widen, strict))
+		_start_matchmaking_inner(stake, host_ip, players, widen, strict, game_mode))
 
-func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false) -> void:
+func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2, widen: bool = false, strict: bool = false, game_mode: String = "classic") -> void:
 	_vs_cancelled_match_id = "" # a fresh search supersedes an old VS cancel
+	# v10 Disc Pool: remember the search's game mode — the VS screen
+	# and the match read it from here. The QUEUE mode below stays
+	# "2p"/"4p": the live DB CHECKs it to those two values, so a
+	# distinct queue mode would be rejected server-side.
+	_search_game_mode = "discpool" if game_mode == "discpool" else "classic"
+	# v10 Disc Pool mode guard: the join-confirm exchange refuses a
+	# peer whose game mode differs from this search — Net needs to
+	# know what I searched for. Every other flow leaves Net's
+	# default "classic" (invite / LAN matches never carry a Disc
+	# Pool intent today).
+	Net.expected_game_mode = _search_game_mode
 	# The stake was validated in the picker; re-check defensively (the
 	# balance can only have changed via a shop purchase meanwhile).
 	if not Stakes.valid_stake(stake, Save.coins):
-		_toast("Not enough coins for that stake — watch an ad to earn more.")
+		_show_not_enough_coins(stake)
 		return
 	_search_stake = stake
 	_search_players = players
@@ -1893,6 +2154,30 @@ func _refuse_mismatched_random_match(data: Dictionary, from_vs: bool) -> void:
 	if mid != "":
 		_vs_cancelled_match_id = mid
 
+## v10 Disc Pool mode guard: a random search paired with a player who
+## chose the other game mode (Classic vs Disc Pool — the server queue
+## cannot tell them apart, so the join-confirm exchange catches it).
+## Refuse it exactly like an unequal stake: plain toast, kill the
+## search, never a board, never a lobby. Gated like the stake guard
+## (VS screen, or an internet search in flight) so a stray late join
+## after a cancel is ignored. A match that never opened the board
+## took nothing — stakes lock at board open, so there is no refund.
+func _on_mode_mismatch(peer_mode: String, match_id: String) -> void:
+	if not (_vs_active or (_searching_active and _search_mode == "internet")):
+		return
+	var mine := "Disc Pool" if _search_game_mode == "discpool" else "Classic"
+	var theirs := "Disc Pool" if peer_mode == "discpool" else "Classic"
+	_toast("Different mode — that player chose %s, not your %s, so the match was not started." % [theirs, mine])
+	print("[MATCH] MODE_MISMATCH_REFUSED match=%s mine=%s theirs=%s" % [match_id, mine, theirs])
+	if _vs_active:
+		_cancel_vs_search()
+	else:
+		_close_search_popup()
+		Net.cancel_p2p_search(true)
+		Net.disconnect_client()
+	if match_id != "":
+		_vs_cancelled_match_id = match_id
+
 ## VS pairing screen (2026-11-28) — the random-match flow.
 ## `match_found` fires the moment a validated match is joined; the VS
 ## screen shows the pairing + coin-drop while the mesh connects.
@@ -1914,7 +2199,7 @@ func _show_vs_search() -> void:
 	_vs_cancelled_match_id = ""
 	_close_vs()
 	_vs = VsPairingScreen.new()
-	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table)
+	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table, _search_game_mode)
 	_vs.back_pressed.connect(_cancel_vs_search)
 	# v9 theme: a 2v2 Invite button on the VS screen opens the friend
 	# search/invite box (never a dead button).
@@ -1979,6 +2264,11 @@ func _start_match_from_vs(data: Dictionary) -> void:
 	if not _vs_active:
 		return
 	var pot := _vs_pot
+	# v10 Disc Pool: stamp the search's game mode onto the matched
+	# payload before the board is built, so _build_match_screen (and
+	# the lobby, for non-VS paths) reads it from one place.
+	if _search_game_mode == "discpool":
+		data["game_mode"] = "discpool"
 	_close_vs()
 	_clear()
 	_build_match_screen(data, pot)
@@ -2137,6 +2427,13 @@ func _maybe_start_from_lobby() -> void:
 	if _lobby != null and _lobby.all_ready() and _lobby.begin_start():
 		_start_match_from_lobby()
 
+## v10 Disc Pool: which game mode a matched payload plays. The
+## payload may name it ("game_mode" — stamped by _start_match_from_vs
+## for VS searches); anything without it is Classic (invites,
+## discovery, LAN, and every pre-v10 payload).
+func _match_game_mode(data: Dictionary) -> String:
+	return "discpool" if String(data.get("game_mode", "classic")) == "discpool" else "classic"
+
 ## Build the MatchScreen from a `matched` payload — the exact body
 ## the old _on_matched ran. In particular the F2 layer 1 + F3
 ## contract is preserved: setup()/setup_4p() BEFORE add_child, so
@@ -2155,7 +2452,7 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 		var roster: Array = data["players"]
 		var your_seat := int(data.get("your_seat", 0))
 		var breaker_seat := int(data.get("breaker_seat", 0))
-		_match.setup_4p(roster, your_seat, breaker_seat, Net, bool(data.get("both_joined", false)))
+		_match.setup_4p(roster, your_seat, breaker_seat, Net, bool(data.get("both_joined", false)), _match_game_mode(data))
 		_match.stakes_verified = bool(data.get("verified_stakes", false))
 	else:
 		var opp_name := String(data.get("opponent", "Player"))
@@ -2169,7 +2466,7 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 		var stakes := Settlement.apply_verified_stakes(_search_stake, opp_stake,
 			int(data.get("your_stake", _search_stake)), opp_stake,
 			bool(data.get("verified_stakes", false)))
-		_match.setup("online", 0, _search_table, opp_name, opp_level, Net, 0 if you_break else 1, int(stakes["your_stake"]), int(stakes["opp_stake"]), false, bool(data.get("both_joined", false)))
+		_match.setup("online", 0, _search_table, opp_name, opp_level, Net, 0 if you_break else 1, int(stakes["your_stake"]), int(stakes["opp_stake"]), false, bool(data.get("both_joined", false)), _match_game_mode(data))
 		_match.stakes_verified = bool(stakes["verified"])
 	# VS pairing pot pill: the pooled pot carries into the board top
 	# bar (set before add_child so _ready()'s HUD build sees it).
@@ -2248,10 +2545,13 @@ func _on_play_bot_from_search() -> void:
 	_clear()
 	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_match = MatchScreen.new()
-	_match.setup("solo", 1, 0, "BOT (Practice)", 1, null, -1, 0, 0, true)
+	# v10 Disc Pool: a bot fallback from a Disc Pool search plays
+	# Disc Pool; from a Classic search it plays Classic.
+	var bot_gm := _search_game_mode
+	_match.setup("solo", 1, 0, "BOT (Practice)", 1, null, -1, 0, 0, true, false, bot_gm)
 	add_child(_match)
 	_match.exit_to_home.connect(_on_match_exit_to_home)
-	_match.rematch_requested.connect(_start_solo_direct)
+	_match.rematch_requested.connect(func() -> void: _start_solo(randi_range(0, 2), bot_gm))
 	_toast("Practice vs BOT — clearly labelled, no coins at stake.")
 
 func _cancel_search() -> void:
@@ -2504,6 +2804,10 @@ func _on_rewarded_earned(reason: String, simulated: bool) -> void:
 		# v11 coin loop: the broke-panel ad pays the normal ladder, like
 		# "coins" — the return to matchmaking is handled below.
 		_toast("+%d coins from the ad ladder!%s" % [ladder, sim] if ladder > 0 else "Daily ad limit reached — no more ad coins today.%s" % sim)
+	elif reason == "not_enough_coins":
+		# v10-lucky: the offer popup's ad pays the normal ladder, like
+		# "coins" — the player retries the entry with the new balance.
+		_toast("+%d coins from the ad! Try the entry again.%s" % [ladder, sim] if ladder > 0 else "Daily ad limit reached — no more ad coins today.%s" % sim)
 	elif reason == "aim_assist":
 		Save.aim_assist_ads_progress += 1
 		if Save.aim_assist_ads_progress >= AdsConfig.AIM_ASSIST_ADS_NEEDED:
@@ -2724,6 +3028,17 @@ func _run_shot_mode() -> void:
 			# v10: the roster is gone — the loading screen instead.
 			_show_loading("FINDING A CHAMPION", "World Tour — a random computer champion, near your level.")
 			_capture_after(1.0)
+		"intro":
+			# v10 launch: the animated intro, frozen just into the
+			# clip (0.35 s — the logo scaling/fading in, the first
+			# frame a player sees after the boot splash hands over).
+			_show_intro_frozen(0.35)
+			_capture_after(0.5)
+		"introshine":
+			# v10 launch: the intro mid-shine (logo full size, gold
+			# shine sweeping across) — the middle of the 2.5 s clip.
+			_show_intro_frozen(1.4)
+			_capture_after(0.5)
 		"loading":
 			# v10: the solo loading screen (tap SOLO -> this -> board).
 			_show_loading("GETTING READY", "Solo — free practice vs a random bot.")
@@ -2795,6 +3110,11 @@ func _demo_win_and_capture() -> void:
 		_match.mode = "online"
 		_match.your_stake = 100
 		_match.opp_stake = 100
+		# v10 launch: the demo forces a win without playing a shot,
+		# so say a real shot was played — otherwise the v8
+		# phantom-win gate turns the forced win into the
+		# "Opponent didn't join" cancel and no winner screen shows.
+		_match._any_real_shot = true
 		_match.rules_state["over"] = true
 		_match.rules_state["winner"] = 0
 		_match._show_result()

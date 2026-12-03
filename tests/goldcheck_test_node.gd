@@ -1,7 +1,7 @@
 extends Node
 
 ## Gold-check round 3 tests (2026-12-01): the three new files from the
-## third Carrom Gold client pass — turn banner (F2), point legend (F1),
+## third client pass — turn banner (F2), point legend (F1),
 ## coin-drop audio arc (D4). All measurements come from the 10 fps
 ## frame analysis in goldcheck-frames/analysis.txt + analysis2.txt.
 ## Run: godot --headless --path . res://tests/goldcheck_test.tscn

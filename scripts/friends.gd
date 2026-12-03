@@ -35,6 +35,9 @@ signal invite_received(invite: Dictionary)
 signal invite_accepted(invite: Dictionary)
 signal group_ready(group_id: String, invites: Array)
 signal group_failed(group_id: String, reason: String)
+## v10-social: friends list / friend requests changed (send / accept /
+## decline / refresh). Home's Friends tab rebuilds on this.
+signal friends_changed
 
 const INVITE_EXPIRY_SECONDS := 24 * 3600
 const GROUP_POLL_SECONDS := 10.0
@@ -206,6 +209,227 @@ func pending_count() -> int:
 		if not is_expired(inv):
 			n += 1
 	return n
+
+# ------------------------------------------------------------ v10-social
+# Friend requests + friends list (the `friends` table + the
+# send_friend_request / respond_friend_request RPCs — see
+# supabase/migrations/2026-12-03-friends.sql). Deliberately separate
+# from invites: create_match_from_invites reads EVERY row of an
+# invite group and makes a match once all are accepted, so a friend
+# request stored as an invite would become a match.
+#
+# Until the migration is applied live, every friends call fails with
+# the table/RPC missing (404 / PGRST205 / PGRST202) — detected with
+# SupabaseClient.is_friends_server_missing — and the client says so
+# plainly (FRIENDS_NOT_SWITCHED_ON) instead of crashing or claiming
+# a success that never happened. friends_available flips false on
+# the first such failure and true again on the first success.
+
+const FRIENDS_NOT_SWITCHED_ON := "Friends are not switched on yet — the friends update still needs to be applied on the server."
+
+var friends_list: Array = [] # accepted friends [{id, name}] (the other party)
+var friend_requests_incoming: Array = [] # pending requests addressed to me (full rows)
+var friend_requests_outgoing: Array = [] # pending requests I sent (full rows)
+var friends_available := true # false once the server says the table/RPC is missing
+var friends_error := "" # last plain-language friends failure ("" = none)
+
+## Test seam (mirrors Net._sb_override): a second Friends node in one
+## tree needs its OWN Supabase client. Tests set this to their
+## per-instance fake; null in the shipped game, where _sb() resolves
+## the autoload. Only the NEW friends methods use _sb(); the invite
+## paths keep naming Supabase directly, untouched.
+var _sb_override: Node = null
+
+## The Supabase autoload, resolved dynamically (NOT by identifier) —
+## see Net._sb(): headless tests load this script without autoloads
+## registered. Null only in tests.
+func _sb() -> Node:
+	if _sb_override != null:
+		return _sb_override
+	if not is_inside_tree():
+		return null
+	var root := get_tree().root
+	if root == null:
+		return null
+	return root.get_node_or_null("Supabase")
+
+func _sb_configured() -> bool:
+	var sb := _sb()
+	return sb != null and bool(sb.get("configured"))
+
+## The other party of a friends row (the player who is NOT me):
+## {id, name}. Pure — unit-tested. A row with no other party is {}.
+static func friend_other_party(row: Dictionary, my_id: String) -> Dictionary:
+	var other_id := ""
+	var other_name := ""
+	if String(row.get("requester_id", "")) == my_id:
+		other_id = String(row.get("addressee_id", ""))
+		other_name = String(row.get("addressee_name", ""))
+	else:
+		other_id = String(row.get("requester_id", ""))
+		other_name = String(row.get("requester_name", ""))
+	if other_id == "":
+		return {}
+	return {"id": other_id, "name": other_name if other_name != "" else "Player"}
+
+## Accepted friends rows -> [{id, name}] for the Friends tab + the
+## Save cache. Pure — unit-tested.
+static func friends_from_rows(rows: Array, my_id: String) -> Array:
+	var out: Array = []
+	for row in rows:
+		var other := friend_other_party(row, my_id)
+		if not other.is_empty():
+			out.append(other)
+	return out
+
+## True when this player is already in my accepted friends list
+## (live list first, then the Save cache — the tab shows the cache
+## while offline). Pure apart from the lists.
+func is_friend(player_id: String) -> bool:
+	for f in friends_list:
+		if String(f.get("id", "")) == player_id:
+			return true
+	for f in Save.friends_cache:
+		if String(f.get("id", "")) == player_id:
+			return true
+	return false
+
+## True when a pending friend request is already open with this
+## player, in either direction.
+func friend_request_pending_with(player_id: String) -> bool:
+	for req in friend_requests_incoming:
+		if String(req.get("requester_id", "")) == player_id:
+			return true
+	for req in friend_requests_outgoing:
+		if String(req.get("addressee_id", "")) == player_id:
+			return true
+	return false
+
+## Pending friend requests addressed to me (the Friends tab badge).
+func pending_friend_request_count() -> int:
+	return friend_requests_incoming.size()
+
+## Pending invites + pending friend requests (the Friends tab badge).
+func pending_total_count() -> int:
+	return pending_count() + pending_friend_request_count()
+
+## Mark the friends server-side as not applied yet (shared by every
+## friends call below): plain message, no fake success, tab updates.
+func _friends_server_missing() -> Dictionary:
+	friends_available = false
+	friends_error = FRIENDS_NOT_SWITCHED_ON
+	friends_changed.emit()
+	return {"ok": false, "error": FRIENDS_NOT_SWITCHED_ON}
+
+## Send a friend request. Returns {ok, error}. The server RPC also
+## rejects duplicates / already-friends / reverse-pending (defence
+## in depth — the client pre-checks the same cases first so the
+## common ones never leave the phone).
+func send_friend_request(to_id: String, to_name: String) -> Dictionary:
+	if to_id == Save.account_id:
+		return {"ok": false, "error": "You cannot add yourself as a friend."}
+	if is_friend(to_id):
+		return {"ok": false, "error": "You are already friends with %s." % to_name}
+	if friend_request_pending_with(to_id):
+		return {"ok": false, "error": "You already sent %s a friend request." % to_name}
+	if not _sb_configured():
+		return {"ok": false, "error": "Friends are not connected yet."}
+	var res: Dictionary = await _sb().send_friend_request(to_id)
+	if SupabaseClient.is_friends_server_missing(res):
+		return _friends_server_missing()
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "error": String(res.get("error", "Could not send the friend request."))}
+	var data: Dictionary = res.get("data", {})
+	friend_requests_outgoing.append({"id": String(data.get("request_id", "")),
+		"requester_id": Save.account_id, "addressee_id": to_id,
+		"requester_name": Save.player_name, "addressee_name": to_name, "status": "pending"})
+	friends_changed.emit()
+	return {"ok": true, "error": ""}
+
+## Accept an incoming friend request. Returns {ok, error}.
+func accept_friend_request(req: Dictionary) -> Dictionary:
+	if not _sb_configured():
+		return {"ok": false, "error": "Friends are not connected yet."}
+	var res: Dictionary = await _sb().respond_friend_request(String(req.get("id", "")), true)
+	if SupabaseClient.is_friends_server_missing(res):
+		return _friends_server_missing()
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "error": String(res.get("error", "Could not accept the friend request."))}
+	_remove_friend_request(String(req.get("id", "")))
+	var data: Dictionary = res.get("data", {})
+	var fid := String(data.get("friend_id", String(req.get("requester_id", ""))))
+	var fname := String(data.get("friend_name", String(req.get("requester_name", "Player"))))
+	if fid != "":
+		friends_list.append({"id": fid, "name": fname})
+		Save.friends_cache = friends_list.duplicate(true)
+		Save.save()
+	friends_changed.emit()
+	return {"ok": true, "error": ""}
+
+## Decline an incoming friend request. Returns {ok, error}.
+func decline_friend_request(req: Dictionary) -> Dictionary:
+	if not _sb_configured():
+		return {"ok": false, "error": "Friends are not connected yet."}
+	var res: Dictionary = await _sb().respond_friend_request(String(req.get("id", "")), false)
+	if SupabaseClient.is_friends_server_missing(res):
+		return _friends_server_missing()
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "error": String(res.get("error", "Could not decline the friend request."))}
+	_remove_friend_request(String(req.get("id", "")))
+	friends_changed.emit()
+	return {"ok": true, "error": ""}
+
+## Cancel a friend request I sent. Returns {ok, error}.
+func cancel_friend_request(req: Dictionary) -> Dictionary:
+	if not _sb_configured():
+		return {"ok": false, "error": "Friends are not connected yet."}
+	var res: Dictionary = await _sb().cancel_friend_request(String(req.get("id", "")))
+	if SupabaseClient.is_friends_server_missing(res):
+		return _friends_server_missing()
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "error": String(res.get("error", "Could not cancel the friend request."))}
+	_remove_friend_request(String(req.get("id", "")))
+	friends_changed.emit()
+	return {"ok": true, "error": ""}
+
+func _remove_friend_request(request_id: String) -> void:
+	for i in range(friend_requests_incoming.size() - 1, -1, -1):
+		if String(friend_requests_incoming[i].get("id", "")) == request_id:
+			friend_requests_incoming.remove_at(i)
+	for i in range(friend_requests_outgoing.size() - 1, -1, -1):
+		if String(friend_requests_outgoing[i].get("id", "")) == request_id:
+			friend_requests_outgoing.remove_at(i)
+
+## Reload pending friend requests + accepted friends from the server.
+## Returns {ok, error}. A missing server side is NOT an error to
+## hide: friends_available flips false and the error says so
+## plainly. The accepted list also refreshes Save.friends_cache, so
+## the tab shows the last-known friends while offline.
+func refresh_friends() -> Dictionary:
+	if not _sb_configured():
+		return {"ok": false, "error": "Friends are not connected yet."}
+	var req: Dictionary = await _sb().list_friend_requests(Save.account_id)
+	if SupabaseClient.is_friends_server_missing(req):
+		return _friends_server_missing()
+	if not bool(req.get("ok", false)):
+		return {"ok": false, "error": String(req.get("error", "Could not load friend requests."))}
+	friends_available = true
+	friends_error = ""
+	var rows: Array = req.get("data", [])
+	friend_requests_incoming.clear()
+	friend_requests_outgoing.clear()
+	for row in rows:
+		if String(row.get("requester_id", "")) == Save.account_id:
+			friend_requests_outgoing.append(row)
+		else:
+			friend_requests_incoming.append(row)
+	var fr: Dictionary = await _sb().list_friends(Save.account_id)
+	if bool(fr.get("ok", false)):
+		friends_list = friends_from_rows(fr.get("data", []), Save.account_id)
+		Save.friends_cache = friends_list.duplicate(true)
+		Save.save()
+	friends_changed.emit()
+	return {"ok": true, "error": ""}
 
 # ------------------------------------------------------------ §11 presence
 # Live-player list for the online lobby: display name + level + status
@@ -487,6 +711,10 @@ func refresh() -> Dictionary:
 					continue
 			for row in grows:
 				_track_outgoing(row, String(row.get("mode", "2p")))
+	# v10-social: the same login refresh also reloads friends — a
+	# friends failure never fails the invites refresh (refresh_friends
+	# reports it on its own return + friends_error).
+	await refresh_friends()
 	invites_changed.emit()
 	return {"ok": true, "error": ""}
 

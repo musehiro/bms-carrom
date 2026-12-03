@@ -5,7 +5,7 @@ extends Control
 ## request — the 'BMS CARROM' name sat in empty space). The board sits
 ## BEHIND the PlayLogo (home.gd adds this first, the logo second), so
 ## the crown + BMS + ribbon read on top of it. Our own art, drawn here
-## in code — nothing copied from the Carrom Gold APK or any other game.
+## in code — nothing copied from any other game's APK.
 ## Same style and proportions as the match board (BoardView._draw_static):
 ## rosewood frame, honey-beech surface, centre circles, ICF base lanes
 ## with 8 base circles, diagonal lines, 4 pockets with red rims. It

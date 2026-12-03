@@ -1,7 +1,7 @@
 class_name GoldCheckCoinArc
 extends RefCounted
 
-## Coin-drop audio ARC (Carrom Gold look-study, rounds 2 + 3).
+## Coin-drop audio ARC (earlier look-study, rounds 2 + 3).
 ##
 ## Their recording's per-second levels (look-study-round2.md §1.5):
 ##   opening sting at 1 s (max -2.1 dB), quiet bed while searching,

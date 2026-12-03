@@ -310,7 +310,7 @@ func _test_sub_labels() -> void:
 	var cases := {
 		"Carrom": "1 vs 1 — online", "Freestyle": "Play with a bot",
 		"Friends": "Invite & play", "2v2": "Doubles — online",
-		"Arena": "World Tour", "SAME 2 PLAYER": "Same level only",
+		"WORLD TOUR": "Pick a stage to play", "SAME 2 PLAYER": "Same level only",
 		"NEARBY": "Play nearby",
 	}
 	for main_text in cases.keys():
@@ -460,7 +460,12 @@ func _test_no_fakes() -> void:
 	var labels: Array = []
 	_collect_texts(home, buttons, labels)
 	var alljoined := " | ".join(buttons) + " || " + " | ".join(labels)
-	_check("fakes: no Carrom Pass anywhere", not alljoined.contains("CARROM PASS") and not alljoined.contains("Carrom Pass"), alljoined)
+	# v10 shipped the REAL BMS Pass (banner below the tile row, opens
+	# BmsPassScreen — reality proved in v10_tourpass: the banner emits
+	# pass_requested). So the v9 "nowhere" check is stale: assert the
+	# banner is present instead of absent.
+	_check("fakes: BMS Pass banner is present (real v10 feature)",
+		alljoined.contains("BMS PASS"), alljoined)
 	_check("fakes: no level-gated mode anywhere",
 		not alljoined.contains("Locked: Lvl") and not alljoined.contains("Reach level"), alljoined)
 	_check("fakes: no gems anywhere", not alljoined.contains("GEM"), alljoined)
@@ -472,8 +477,8 @@ func _test_no_fakes() -> void:
 	var labels2: Array = []
 	_collect_texts(prof, buttons2, labels2)
 	var pjoined := " | ".join(buttons2) + " || " + " | ".join(labels2)
-	_check("fakes: profile has no Carrom Pass either",
-		not pjoined.contains("CARROM PASS") and not pjoined.contains("Carrom Pass"), pjoined)
+	_check("fakes: profile has no BMS Pass either",
+		not pjoined.contains("BMS PASS") and not pjoined.contains("BMS Pass"), pjoined)
 	_drop(prof)
 	_drop(home)
 	await _frames(2)

@@ -1,7 +1,7 @@
 class_name GoldCheckTurnBanner
 extends Control
 
-## "Your Turn" full-width intro banner (Carrom Gold look-study, round 3).
+## "Your Turn" full-width intro banner (earlier look-study, round 3).
 ##
 ## Their board cut lands with a dark translucent band across the middle
 ## of the board — "Your Turn" in large white letters, a thin divider,

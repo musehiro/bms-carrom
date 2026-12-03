@@ -30,6 +30,7 @@ const STATE_STARTING := "starting"
 const STATE_CANCELLED := "cancelled"
 
 var mode := "2p" # "2p" | "4p"
+var game_mode := "classic" # v10 Disc Pool: "classic" | "discpool" — carried from the matched payload; the lobby never changes it, it only hands it to the match.
 var expected := 2 # players needed to start (2 or 4)
 var your_seat := 0
 var breaker_seat := 0
@@ -44,6 +45,12 @@ var state := STATE_WAITING
 ## else 1 (same seat rule Main passes into MatchScreen.setup).
 static func from_matched(data: Dictionary, local_name: String, local_level: int, local_stake: int) -> OnlineLobby:
 	var lobby := OnlineLobby.new()
+	# v10 Disc Pool: the matched payload may name the game mode
+	# ("discpool" — both phones searched it); anything else is Classic.
+	# The queue itself still pairs on "2p"/"4p" only (the live DB
+	# CHECKs the queue mode to those two values), so a Disc Pool
+	# match is two Disc Pool searches that found each other.
+	lobby.game_mode = "discpool" if String(data.get("game_mode", "classic")) == "discpool" else "classic"
 	if String(data.get("mode", "2p")) == "4p" and data.has("players"):
 		lobby.mode = "4p"
 		lobby.expected = 4

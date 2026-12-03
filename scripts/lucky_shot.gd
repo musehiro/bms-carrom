@@ -1,0 +1,301 @@
+class_name LuckyShot
+extends Control
+
+## Lucky Shot (v10-lucky). One FREE spin of our own prize wheel every
+## day — real coins, no ad, no other currency, no real money. Our own reward
+## table (50 / 100 / 150 / 250 / 400 coins), our own code-drawn wheel
+## (coloured wedges + coin values, no copied art), one free shot per
+## 24 hours with a real cooldown and a visible countdown.
+##
+## Rules (static, unit-tested): is_ready() is true when 24 h have
+## passed since the last spin (or never spun); claim() grants the
+## landed reward through Save.add_coins exactly once per period and
+## returns 0 when the shot is not ready — a second claim inside the
+## cooldown pays nothing. State lives in Save.last_lucky_spin_at /
+## Save.lucky_spins_claimed (the `# v10-lucky` block in save_data.gd).
+##
+## The popup: SPIN starts a real tweened spin that lands on the drawn
+## target wedge; the grant happens on landing, once (state guard).
+## While cooling down the wheel still opens — SPIN disabled, countdown
+## ticking once a second — so the state is always honest.
+
+signal closed
+
+# Our own reward table (coins per wedge). Never the reference's numbers.
+const REWARDS := [50, 100, 150, 250, 400]
+const COOLDOWN_SECONDS := 86400 # one free shot per 24 h
+const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge
+
+## Our own code-drawn prize wheel: five coloured wedges with coin
+## values, a gold rim and a hub. No copied art, no textures.
+class WheelView:
+	extends Control
+	const WEDGE_COLORS := [
+		Color(1.0, 0.75, 0.13), # gold
+		Color(0.20, 0.70, 0.30), # green
+		Color(0.10, 0.45, 0.95), # blue
+		Color(0.55, 0.36, 0.96), # purple
+		Color(0.95, 0.45, 0.10), # orange
+	]
+	const STEP := TAU / 5.0
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 4.0
+		for i in range(LuckyShot.REWARDS.size()):
+			var a0 := -PI / 2.0 + i * STEP + 0.02
+			var a1 := -PI / 2.0 + (i + 1) * STEP - 0.02
+			var pts := PackedVector2Array([c])
+			for k in range(17):
+				var a := lerpf(a0, a1, float(k) / 16.0)
+				pts.append(c + Vector2(cos(a), sin(a)) * r)
+			draw_colored_polygon(pts, WEDGE_COLORS[i])
+			draw_arc(c, r, a0, a1, 16, Color(0.95, 0.80, 0.30), 3.0)
+			var am := (a0 + a1) * 0.5
+			var tp := c + Vector2(cos(am), sin(am)) * r * 0.62
+			draw_set_transform(tp, am + PI / 2.0, Vector2.ONE)
+			var txt := "◉ %d" % LuckyShot.REWARDS[i]
+			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24).x
+			draw_string(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, Color.WHITE)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Hub: dark disc, gold ring, gold coin.
+		draw_circle(c, r * 0.30, Color(0.45, 0.28, 0.05))
+		draw_arc(c, r * 0.30, 0, TAU, 32, Color(0.95, 0.80, 0.30), 4.0)
+		draw_circle(c, r * 0.17, Color(0.72, 0.52, 0.14))
+		draw_circle(c, r * 0.14, Color(0.95, 0.76, 0.28))
+
+# ------------------------------------------------------------ pure rules
+
+## True when a free shot is available right now (never spun, or the
+## 24 h cooldown has passed). Pure over (last_spin_at, now).
+static func is_ready_at(last_spin_at: int, now: int) -> bool:
+	if last_spin_at <= 0:
+		return true
+	return now - last_spin_at >= COOLDOWN_SECONDS
+
+static func is_ready() -> bool:
+	return is_ready_at(Save.last_lucky_spin_at, int(Time.get_unix_time_from_system()))
+
+## Seconds until the next free shot (0 when ready). Pure.
+static func seconds_left_at(last_spin_at: int, now: int) -> int:
+	if last_spin_at <= 0:
+		return 0
+	return maxi(0, last_spin_at + COOLDOWN_SECONDS - now)
+
+static func seconds_left() -> int:
+	return seconds_left_at(Save.last_lucky_spin_at, int(Time.get_unix_time_from_system()))
+
+## Coins for a wedge index (clamped — a bad index still pays a real
+## table value, never 0 and never outside the table).
+static func reward_for_index(index: int) -> int:
+	return REWARDS[clampi(index, 0, REWARDS.size() - 1)]
+
+## HH:MM:SS for a countdown (same shape as the home tile countdown).
+static func format_countdown(total_sec: int) -> String:
+	var t := maxi(0, total_sec)
+	return "%02d:%02d:%02d" % [t / 3600, (t % 3600) / 60, t % 60]
+
+## Claim the landed wedge: records the spin (last time + count) and
+## grants the reward through the existing coin path. Returns the coins
+## granted (0 when the shot is not ready — a second claim inside the
+## cooldown pays nothing). The record and the grant happen together,
+## so a claim can never pay twice.
+static func claim(index: int) -> int:
+	if not is_ready():
+		return 0
+	var reward := reward_for_index(index)
+	Save.last_lucky_spin_at = int(Time.get_unix_time_from_system())
+	Save.lucky_spins_claimed += 1
+	Save.add_coins(reward)
+	return reward
+
+# ------------------------------------------------------------ popup state
+
+var state := "idle" # idle | spinning | cooling | granted
+var landed_index := -1
+var granted_coins := 0
+
+var wheel: WheelView = null
+var spin_button: Button = null
+var back_button: Button = null
+var status_label: Label = null
+var result_label: Label = null
+var balance_label: Label = null
+
+var _spin_tween: Tween = null
+var _spin_target := -1
+var _tick_timer: Timer = null
+
+func setup() -> void:
+	UiKit.full_rect(self)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	UiKit.full_rect(dim)
+	add_child(dim)
+	var center := CenterContainer.new()
+	UiKit.full_rect(center)
+	add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(640, 0)
+	panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.13, 0.10, 0.08), Color(0.85, 0.68, 0.30), 18, 3))
+	center.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+	var title := UiKit.title_label("Lucky Shot", 34)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	box.add_child(title)
+	var sub := UiKit.body_label("One free spin every day — real coins, no ad needed.", 20)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(sub)
+	# Gold pointer above the wheel (the wedge under it wins).
+	var pointer := UiKit.title_label("▼", 34)
+	pointer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pointer.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	box.add_child(pointer)
+	var wheel_wrap := CenterContainer.new()
+	box.add_child(wheel_wrap)
+	wheel = WheelView.new()
+	wheel.custom_minimum_size = Vector2(300, 300)
+	wheel_wrap.add_child(wheel)
+	status_label = UiKit.body_label("", 22)
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(status_label)
+	result_label = UiKit.title_label("", 30)
+	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	result_label.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
+	box.add_child(result_label)
+	var spin_row := CenterContainer.new()
+	box.add_child(spin_row)
+	spin_button = UiKit.gold_button("SPIN — FREE", 28)
+	spin_button.custom_minimum_size = Vector2(320, 68)
+	spin_button.pressed.connect(_on_spin_pressed)
+	spin_row.add_child(spin_button)
+	balance_label = UiKit.body_label("Balance: ◉ %d" % Save.coins, 20)
+	balance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(balance_label)
+	var bottom := HBoxContainer.new()
+	bottom.alignment = BoxContainer.ALIGNMENT_BEGIN
+	box.add_child(bottom)
+	back_button = UiKit.dark_button("←", 28)
+	back_button.custom_minimum_size = Vector2(72, 56)
+	back_button.pressed.connect(_on_back_pressed)
+	bottom.add_child(back_button)
+	_refresh_state()
+	if not is_ready():
+		# Cooling down: tick the countdown once a second.
+		_tick_timer = Timer.new()
+		_tick_timer.wait_time = 1.0
+		_tick_timer.autostart = true
+		_tick_timer.timeout.connect(_on_tick)
+		add_child(_tick_timer)
+
+func _refresh_state() -> void:
+	if is_ready():
+		state = "idle"
+		status_label.text = "Your free shot is ready — spin the wheel!"
+		spin_button.disabled = false
+		spin_button.text = "SPIN — FREE"
+	else:
+		state = "cooling"
+		status_label.text = "Next free shot in %s" % format_countdown(seconds_left())
+		spin_button.disabled = true
+		spin_button.text = "COME BACK LATER"
+
+func _on_tick() -> void:
+	if state != "cooling":
+		return
+	if is_ready():
+		_refresh_state()
+		if _tick_timer:
+			_tick_timer.stop()
+			_tick_timer.queue_free()
+			_tick_timer = null
+		return
+	status_label.text = "Next free shot in %s" % format_countdown(seconds_left())
+
+## Wheel rotation (radians) that puts wedge `index` under the top
+## pointer. Wedge i is centred at -90° + (i + 0.5) * 72°.
+static func rotation_for_index(index: int) -> float:
+	var target := -float(index + 0.5) * TAU / float(REWARDS.size())
+	return fposmod(target, TAU)
+
+func _on_spin_pressed() -> void:
+	if state != "idle" or not is_ready():
+		return
+	state = "spinning"
+	spin_button.disabled = true
+	spin_button.text = "SPINNING..."
+	back_button.disabled = true
+	status_label.text = "Good luck!"
+	result_label.text = ""
+	_spin_target = randi_range(0, REWARDS.size() - 1)
+	# Rotation pivots on pivot_offset, which defaults to the top-left
+	# corner — centre it first, or the spin swings the whole wheel
+	# off-screen instead of turning it in place.
+	_set_wheel_pivot()
+	var base: float = floorf(wheel.rotation / TAU) * TAU
+	var final_rotation: float = base + TAU * float(SPIN_TURNS) + rotation_for_index(_spin_target)
+	_spin_tween = create_tween()
+	_spin_tween.tween_property(wheel, "rotation", final_rotation, 2.4).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	_spin_tween.tween_callback(_on_spin_finished)
+
+func _on_spin_finished() -> void:
+	_spin_tween = null
+	_land_on(_spin_target)
+
+## Land on a wedge and claim it. show path only — tests call land_on().
+func _land_on(index: int) -> void:
+	if state == "granted":
+		return # already paid — a second landing never pays twice
+	landed_index = index
+	_set_wheel_pivot()
+	wheel.rotation = rotation_for_index(index)
+	granted_coins = claim(index)
+	if granted_coins <= 0:
+		# The shot was used up between spin and landing (e.g. the day
+		# rolled over mid-spin in a test) — say so, pay nothing.
+		state = "cooling"
+		status_label.text = "That free shot is already used — next one in %s" % format_countdown(seconds_left())
+		spin_button.disabled = true
+		spin_button.text = "COME BACK LATER"
+		back_button.disabled = false
+		return
+	state = "granted"
+	result_label.text = "+◉ %d coins!" % granted_coins
+	status_label.text = "You won ◉ %d coins!" % granted_coins
+	balance_label.text = "Balance: ◉ %d" % Save.coins
+	spin_button.disabled = true
+	spin_button.text = "SPIN TOMORROW"
+	back_button.disabled = false
+
+## Centre the wheel's rotation pivot (Control rotation pivots on
+## pivot_offset, top-left by default — without this the wheel swings
+## off-screen instead of turning in place).
+func _set_wheel_pivot() -> void:
+	if wheel.size.x > 0.0 and wheel.size.y > 0.0:
+		wheel.pivot_offset = wheel.size * 0.5
+	else:
+		wheel.pivot_offset = Vector2(150, 150)
+
+## Test / render hook: land on a wedge at once, no tween.
+func land_on(index: int) -> void:
+	if state == "granted":
+		return # already paid — a second landing never pays twice
+	if _spin_tween:
+		_spin_tween.kill()
+		_spin_tween = null
+	state = "idle" if is_ready() else "cooling"
+	_spin_target = index
+	_land_on(index)
+
+func _on_back_pressed() -> void:
+	if state == "spinning":
+		return
+	closed.emit()
+	queue_free()

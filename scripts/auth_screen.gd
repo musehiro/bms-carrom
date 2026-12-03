@@ -390,7 +390,7 @@ func _ready() -> void:
 	# ("1.0" — the APK's real version), never a hardcoded string.
 	# v8.1: no "Account required" — guest play is a first-class path,
 	# never a demand or a wall.
-	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play", 16)
+	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play • by BMS buddhika", 16)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(foot)
 	# Resend cooldown timer.

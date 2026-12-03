@@ -71,9 +71,12 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	# the other side can never be the state at the AI's turn start (the
 	# shooter keeps the turn after pocketing her), but it is treated as
 	# uncovered here anyway — the safe default.
+	# Disc Pool has no queen, so there is no forfeit and no guard:
+	# potting the last puck simply wins. The guard below is Classic-only.
+	var is_discpool := String(rules_state.get("game_mode", "classic")) == "discpool"
 	var queen_state := String(rules_state.get("queen", "board"))
-	var queen_pending_me := queen_state == "pending" and int(rules_state.get("queen_owner", -1)) == ai_seat
-	var last_coin_guard := my_pocketed == 8 and queen_state != "covered" and not queen_pending_me
+	var queen_pending_me := not is_discpool and queen_state == "pending" and int(rules_state.get("queen_owner", -1)) == ai_seat
+	var last_coin_guard := not is_discpool and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and queen_state != "covered" and not queen_pending_me
 	# Queen pending for the AI: she MUST be covered on this shot or she
 	# goes back to the centre — covering her outranks everything.
 

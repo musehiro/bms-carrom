@@ -181,7 +181,7 @@ func _ready() -> void:
 	free.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	free.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	bcols.add_child(free)
-	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play", 16)
+	var foot := UiKit.muted_label("BMS Carrom " + HomeScreen.APP_VERSION + " • Free to play • by BMS buddhika", 16)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(foot)
 	Accounts.google_finished.connect(_on_google_finished)

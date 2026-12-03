@@ -1,7 +1,7 @@
 class_name GoldCheckPointLegend
 extends Control
 
-## Point legend row for the board screen (Carrom Gold look-study, round 3).
+## Point legend row for the board screen (earlier look-study, round 3).
 ##
 ## Their board shows a legend row above the board before the first shot —
 ## red coin 50 / white coin 20 / black coin 10 (mini piece icons Ø ~40,

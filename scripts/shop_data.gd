@@ -26,19 +26,19 @@ const BOARDS := [
 ]
 
 const STRIKERS := [
-	{"id": "classic", "name": "Golden Sun", "desc": "Gold with a sun emblem, the Carrom Pool look.", "price": 0, "level": 1,
+	{"id": "classic", "name": "Golden Sun", "desc": "Gold with a sun emblem.", "price": 0, "level": 1, "rarity": "Classic",
 		"force": 100, "aim": 100, "time": 20, "color": Color(0.95, 0.78, 0.28), "ring": Color(0.85, 0.55, 0.15)},
-	{"id": "ivory", "name": "Ivory Pearl", "desc": "Smooth pearl finish.", "price": 800, "level": 1,
+	{"id": "ivory", "name": "Ivory Pearl", "desc": "Smooth pearl finish.", "price": 800, "level": 1, "rarity": "Classic",
 		"force": 102, "aim": 105, "time": 20, "color": Color(0.98, 0.96, 0.92), "ring": Color(0.75, 0.75, 0.78)},
-	{"id": "crimson", "name": "Crimson King", "desc": "Deep red, hits harder.", "price": 2000, "level": 3,
+	{"id": "crimson", "name": "Crimson King", "desc": "Deep red, hits harder.", "price": 2000, "level": 3, "rarity": "Rare",
 		"force": 108, "aim": 100, "time": 20, "color": Color(0.62, 0.10, 0.14), "ring": Color(0.95, 0.85, 0.55)},
-	{"id": "golden", "name": "Golden Striker", "desc": "Gold sheen, longer aim line.", "price": 5000, "level": 5,
+	{"id": "golden", "name": "Golden Striker", "desc": "Gold sheen, longer aim line.", "price": 5000, "level": 5, "rarity": "Rare",
 		"force": 105, "aim": 110, "time": 22, "color": Color(0.85, 0.68, 0.25), "ring": Color(0.98, 0.90, 0.55)},
-	{"id": "shadow", "name": "Shadow Black", "desc": "Dark, heavy, fast.", "price": 8000, "level": 8,
+	{"id": "shadow", "name": "Shadow Black", "desc": "Dark, heavy, fast.", "price": 8000, "level": 8, "rarity": "Rare",
 		"force": 110, "aim": 105, "time": 20, "color": Color(0.12, 0.12, 0.14), "ring": Color(0.85, 0.68, 0.25)},
-	{"id": "bms_gold", "name": "BMS Gold", "desc": "Gold striker, BMS engraved.", "price": 20000, "level": 12,
+	{"id": "bms_gold", "name": "BMS Gold", "desc": "Gold striker, BMS engraved.", "price": 20000, "level": 12, "rarity": "Elite",
 		"force": 112, "aim": 112, "time": 24, "color": Color(0.95, 0.78, 0.30), "ring": Color(0.55, 0.42, 0.10)},
-	{"id": "diamond", "name": "Diamond Elite", "desc": "The best. Small edge, big shine.", "price": 50000, "level": 15,
+	{"id": "diamond", "name": "Diamond Elite", "desc": "The best. Small edge, big shine.", "price": 50000, "level": 15, "rarity": "Elite",
 		"force": 115, "aim": 115, "time": 25, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
 ]
 

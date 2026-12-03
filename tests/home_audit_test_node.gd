@@ -440,7 +440,7 @@ func _test_mode_and_nav_signals() -> void:
 	home.same_level_chosen.connect(func() -> void: seen["same2p"] = true)
 	home.nearby_chosen.connect(func() -> void: seen["nearby"] = true)
 	var press_map := {"Carrom": "carrom", "Freestyle": "freestyle",
-		"Friends": "friends", "2v2": "doubles", "Arena": "arena",
+		"Friends": "friends", "2v2": "doubles", "WORLD TOUR": "arena",
 		"SAME 2 PLAYER": "same2p", "NEARBY": "nearby"}
 	for needle in press_map.keys():
 		var btn := _find_button(home, needle)

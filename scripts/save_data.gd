@@ -12,6 +12,9 @@ const SAVE_PATH := "user://bms_carrom_save.cfg"
 # No free grants anywhere: no comeback coins, no level-up coins, and the
 # daily bonus is only claimable by watching an ad. At zero coins the only
 # way back is watching ads (the ladder).
+# v10-lucky: the ONE exception — a free Lucky Shot spin once a day
+# (own reward table 50/100/150/250/400, capped by a 24 h cooldown).
+# It grants through the same Save.add_coins path as everything else.
 const STARTING_COINS := 1000
 const XP_PER_MATCH := 100
 const XP_PER_WIN := 50
@@ -52,6 +55,9 @@ var total_match_winnings: int = 0
 var tutorial_seen: bool = false # v9-match: first-match tutorial dismissed for good
 var match_points: int = 0 # v11: lifetime ONLINE match points (win +3, draw +1, loss +0)
 var online_draws: int = 0 # v11: online draws (each pays +1 match point)
+# v10-social
+var friends_cache: Array = [] # [{id, name}] accepted friends, last known — the Friends tab shows this while offline / before the first server refresh
+# end v10-social
 # F9 (match.gd): a win pot held on the win screen, persisted so killing
 # the app there does not lose it; cleared once credited/collected.
 var pending_pot: int = 0
@@ -67,6 +73,14 @@ var owned_boards: Array = ["classic"]
 var owned_strikers: Array = ["classic"]
 var equipped_board: String = "classic"
 var equipped_striker: String = "classic"
+# v10-equipment
+var owned_pucks: Array = ["classic"]
+var equipped_puck: String = "classic"
+var owned_trails: Array = ["none"]
+var equipped_trail: String = "none"
+var owned_pockets: Array = ["classic"]
+var equipped_pocket: String = "classic"
+# end v10-equipment
 var aim_guide: String = "full" # full | basic | off
 var aim_line_on: bool = true # aim-line switch (2026-11-30): the player
 ## can hide the aim guide line from the play screen. ON = the guide
@@ -135,7 +149,48 @@ var account_synced_at: int = 0 # unix time of the last successful cloud sync
 # shown the login-choice screen on every launch — this flag is what
 # remembers the choice. Fresh installs start false; sign-out clears it.
 var entry_choice_made: bool = false
+# v10-lucky
+var last_lucky_spin_at: int = 0 # unix time of the last free Lucky Shot spin (0 = never spun)
+var lucky_spins_claimed: int = 0 # total free Lucky Shot spins claimed
+# end v10-lucky
 
+# v10-tourpass
+var tour_wins_by_stage: Dictionary = {} # stage id -> World Tour wins on that stage
+var bms_pass_season: String = "" # "YYYY-MM" the claimed BMS Pass milestones belong to
+var bms_pass_claimed: Array = [] # milestone indices claimed this season
+
+## Load the v10 block (section "tourpass"). Malformed rows are
+## dropped, never wedging the save — unknown stage ids, non-int
+## win counts, out-of-range milestone indices.
+func _load_tourpass() -> void:
+	tour_wins_by_stage = _normalize_tour_wins(_cfg.get_value("tourpass", "wins_by_stage", {}))
+	bms_pass_season = String(_cfg.get_value("tourpass", "season", ""))
+	bms_pass_claimed = _normalize_pass_claimed(_cfg.get_value("tourpass", "claimed", []))
+
+func _save_tourpass() -> void:
+	_cfg.set_value("tourpass", "wins_by_stage", tour_wins_by_stage)
+	_cfg.set_value("tourpass", "season", bms_pass_season)
+	_cfg.set_value("tourpass", "claimed", bms_pass_claimed)
+
+static func _normalize_tour_wins(raw) -> Dictionary:
+	var out := {}
+	if not (raw is Dictionary):
+		return out
+	for k in raw.keys():
+		var v = raw[k]
+		if k is String and (v is int or v is float) and int(v) >= 0:
+			out[String(k)] = int(v)
+	return out
+
+static func _normalize_pass_claimed(raw) -> Array:
+	var out: Array = []
+	if not (raw is Array):
+		return out
+	for v in raw:
+		if (v is int or v is float) and int(v) >= 0 and int(v) < 6 and not out.has(int(v)):
+			out.append(int(v))
+	return out
+# end v10-tourpass
 var _cfg := ConfigFile.new()
 
 func _ready() -> void:
@@ -181,6 +236,14 @@ func load_save() -> void:
 	owned_strikers = _cfg.get_value("shop", "owned_strikers", ["classic"])
 	equipped_board = String(_cfg.get_value("shop", "equipped_board", "classic"))
 	equipped_striker = String(_cfg.get_value("shop", "equipped_striker", "classic"))
+	# v10-equipment
+	owned_pucks = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pucks", ["classic"]), EquipmentData.PUCKS, "classic")
+	equipped_puck = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_puck", "classic")), owned_pucks, "classic")
+	owned_trails = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_trails", ["none"]), EquipmentData.TRAILS, "none")
+	equipped_trail = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_trail", "none")), owned_trails, "none")
+	owned_pockets = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pockets", ["classic"]), EquipmentData.POCKETS, "classic")
+	equipped_pocket = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_pocket", "classic")), owned_pockets, "classic")
+	# end v10-equipment
 	aim_guide = String(_cfg.get_value("settings", "aim_guide", "full"))
 	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))
 	sound_on = bool(_cfg.get_value("settings", "sound_on", true))
@@ -208,6 +271,11 @@ func load_save() -> void:
 	account_created_at = String(_cfg.get_value("account", "created_at", ""))
 	account_synced_at = int(_cfg.get_value("account", "synced_at", 0))
 	entry_choice_made = bool(_cfg.get_value("account", "entry_choice_made", false))
+	# v10-social
+	friends_cache = _cfg.get_value("social", "friends_cache", [])
+	# end v10-social
+	last_lucky_spin_at = int(_cfg.get_value("lucky", "last_spin_at", 0)) # v10-lucky
+	lucky_spins_claimed = int(_cfg.get_value("lucky", "spins_claimed", 0)) # v10-lucky
 	google_pkce_verifier = String(_cfg.get_value("account", "google_pkce_verifier", ""))
 	google_pkce_deadline = int(_cfg.get_value("account", "google_pkce_deadline", 0))
 	pending_return_verifier = String(_cfg.get_value("account", "pending_return_verifier", ""))
@@ -216,6 +284,7 @@ func load_save() -> void:
 	session_access_token = String(_cfg.get_value("account", "session_access_token", ""))
 	session_refresh_token = String(_cfg.get_value("account", "session_refresh_token", ""))
 	session_saved_at = int(_cfg.get_value("account", "session_saved_at", 0))
+	_load_tourpass() # v10-tourpass block above
 
 func save() -> void:
 	_cfg.set_value("player", "coins", coins)
@@ -239,6 +308,14 @@ func save() -> void:
 	_cfg.set_value("shop", "owned_strikers", owned_strikers)
 	_cfg.set_value("shop", "equipped_board", equipped_board)
 	_cfg.set_value("shop", "equipped_striker", equipped_striker)
+	# v10-equipment
+	_cfg.set_value("equipment", "owned_pucks", _normalize_equipment_ids(owned_pucks, EquipmentData.PUCKS, "classic"))
+	_cfg.set_value("equipment", "equipped_puck", equipped_puck)
+	_cfg.set_value("equipment", "owned_trails", _normalize_equipment_ids(owned_trails, EquipmentData.TRAILS, "none"))
+	_cfg.set_value("equipment", "equipped_trail", equipped_trail)
+	_cfg.set_value("equipment", "owned_pockets", _normalize_equipment_ids(owned_pockets, EquipmentData.POCKETS, "classic"))
+	_cfg.set_value("equipment", "equipped_pocket", equipped_pocket)
+	# end v10-equipment
 	_cfg.set_value("settings", "aim_guide", aim_guide)
 	_cfg.set_value("settings", "aim_line_on", aim_line_on)
 	_cfg.set_value("settings", "sound_on", sound_on)
@@ -263,6 +340,11 @@ func save() -> void:
 	_cfg.set_value("account", "created_at", account_created_at)
 	_cfg.set_value("account", "synced_at", account_synced_at)
 	_cfg.set_value("account", "entry_choice_made", entry_choice_made)
+	# v10-social
+	_cfg.set_value("social", "friends_cache", friends_cache)
+	# end v10-social
+	_cfg.set_value("lucky", "last_spin_at", last_lucky_spin_at) # v10-lucky
+	_cfg.set_value("lucky", "spins_claimed", lucky_spins_claimed) # v10-lucky
 	_cfg.set_value("account", "google_pkce_verifier", google_pkce_verifier)
 	_cfg.set_value("account", "google_pkce_deadline", google_pkce_deadline)
 	_cfg.set_value("account", "pending_return_verifier", pending_return_verifier)
@@ -271,6 +353,7 @@ func save() -> void:
 	_cfg.set_value("account", "session_access_token", session_access_token)
 	_cfg.set_value("account", "session_refresh_token", session_refresh_token)
 	_cfg.set_value("account", "session_saved_at", session_saved_at)
+	_save_tourpass() # v10-tourpass block above
 	_cfg.save(SAVE_PATH)
 
 ## --- Victory chests (v9 rewards) ---------------------------------------
@@ -293,6 +376,31 @@ static func _normalize_chest_slots(raw) -> Array:
 		if out.size() >= 4:
 			break
 	return out
+
+# v10-equipment
+## Owned equipment ids: keep only ids that exist in the catalogue,
+## drop duplicates, and always keep the default id (a player can
+## never end up owning nothing). Malformed rows are dropped, never
+## trusted — same rule as the chest slots above.
+static func _normalize_equipment_ids(raw, catalogue: Array, default_id: String) -> Array:
+	var valid: Array = []
+	for item in catalogue:
+		valid.append(String(item["id"]))
+	var out: Array = []
+	if raw is Array:
+		for entry in raw:
+			var id := String(entry)
+			if valid.has(id) and not out.has(id):
+				out.append(id)
+	if not out.has(default_id):
+		out.push_front(default_id)
+	return out
+
+## An equipped id is only valid when it is owned; anything else
+## (unknown id, unowned id) falls back to the default.
+static func _normalize_equipped_id(equipped_id: String, owned: Array, default_id: String) -> String:
+	return equipped_id if owned.has(equipped_id) else default_id
+# end v10-equipment
 
 func level() -> int:
 	return xp / XP_PER_LEVEL + 1

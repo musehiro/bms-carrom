@@ -7,7 +7,7 @@ extends Node
 ## arrow + dotted trajectory guide) visible on the far side while
 ## they aim, so I watch exactly how they shoot. Same for the bot:
 ## its striker + aim arrow show on the top side while it aims.
-## (Reference: Carrom Pool photos — behaviour/feel only, never their
+## (Reference: the reference game's photos — behaviour/feel only, never their
 ## art, assets, colours or layout; our game stays 720x1280 portrait,
 ## so their left/right sides map to our bottom/top.)
 ## Fault 2 is covered here too: the striker slider below the board

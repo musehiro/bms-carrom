@@ -8,7 +8,14 @@ extends RefCounted
 const APP_ID := "ca-app-pub-3940256099942544~3347511713"
 const REWARDED_UNIT_ID := "ca-app-pub-3940256099942544/5224354917"
 const INTERSTITIAL_UNIT_ID := "ca-app-pub-3940256099942544/1033173712"
-const BANNER_UNIT_ID := "ca-app-pub-3940256099942544/6300978111"
+# v10 ads: NO banner unit ID — there are no banner ads anywhere in the
+# game (policy, from the reference study §4: rewarded behind a clear
+# value + interstitials only after a match, never a banner). The old
+# home banner was removed with the v10 real-ads wiring.
+# Ad volume (0.0–1.0, passed to MobileAds.set_app_volume): the game's
+# own sound effects play at 0 dB (full volume), so ads at 1.0 play at
+# game volume — never louder than the game. Never raise above 1.0.
+const AD_VOLUME := 1.0
 
 # Policy (design doc section 6.8): interstitial ONLY on the match-result
 # screen, only after every 3rd match, skippable after 5s, never mid-game.

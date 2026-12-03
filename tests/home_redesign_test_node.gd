@@ -1,7 +1,7 @@
 extends Node
 
 ## Home redesign test (2026-11-30, user request): the home screen
-## matches the Carrom Gold home look — wooden background, top bar
+## matches the earlier home look — wooden background, top bar
 ## (avatar + level, coins + shop, settings gear), five big chunky
 ## mode buttons right on the home (no separate Play step), bottom
 ## nav (Friends / Leaderboard / Home / Equipment / Store). Our own
@@ -187,7 +187,7 @@ func _run() -> void:
 	_check("t1: settings gear icon exists", _has_icon_kind(home, "gear"))
 	_check("t1: premium crown logo on the home", _has_logo(home))
 	# ---- T2: five big mode buttons, no Play step ----
-	for mode_id in ["Carrom", "Freestyle", "Friends", "2v2", "Arena"]:
+	for mode_id in ["Carrom", "Freestyle", "Friends", "2v2", "WORLD TOUR"]:
 		_check("t2: mode button %s exists" % mode_id, bjoined.contains(mode_id), bjoined)
 	_check("t2: SAME 2 PLAYER reachable from home", bjoined.contains("SAME 2 PLAYER"), bjoined)
 	_check("t2: NEARBY reachable from home", bjoined.contains("NEARBY"), bjoined)
@@ -235,7 +235,7 @@ func _run() -> void:
 		home.arena_chosen.connect(func() -> void: seen["arena"] = true)
 		home.same_level_chosen.connect(func() -> void: seen["same2p"] = true)
 		home.nearby_chosen.connect(func() -> void: seen["nearby"] = true)
-		var press_map := {"Carrom": "carrom", "Freestyle": "freestyle", "Friends": "friends", "2v2": "doubles", "Arena": "arena", "SAME 2 PLAYER": "same2p", "NEARBY": "nearby"}
+		var press_map := {"Carrom": "carrom", "Freestyle": "freestyle", "Friends": "friends", "2v2": "doubles", "WORLD TOUR": "arena", "SAME 2 PLAYER": "same2p", "NEARBY": "nearby"}
 		for needle in press_map.keys():
 			var btn := _find_button(home, needle)
 			if btn != null:
@@ -255,7 +255,7 @@ func _run() -> void:
 	var palette := {
 		"Carrom": UiKit.TILE_GREEN, "Freestyle": UiKit.TILE_GOLD,
 		"Friends": UiKit.TILE_BLUE, "2v2": UiKit.TILE_TEAL,
-		"Arena": UiKit.TILE_ORANGE,
+		"WORLD TOUR": UiKit.TILE_ORANGE,
 		"SAME 2 PLAYER": UiKit.TILE_WOOD, "NEARBY": UiKit.TILE_WOOD,
 	}
 	var cream_top: Color = UiKit.TILE_CREAM["top"]

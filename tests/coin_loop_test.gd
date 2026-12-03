@@ -7,9 +7,10 @@ extends SceneTree
 ##   * Full loop through the real Save autoload (snapshot/restore so the
 ##     test never changes the developer's save): broke -> ad grant ->
 ##     can stake -> lock a stake -> win the pot -> can queue again.
-##   * Boot splash REMOVAL (2026-11-28): the static image is gone and
-##     project.godot sets no boot splash image or minimum display time,
-##     so the game opens directly into the loading screen.
+##   * Boot splash (v10 launch): the boot image is OUR OWN logo
+##     (art/logo_carrom_loading.png) with 0 s minimum display time,
+##     so the very first frame is already our brand; the old static
+##     image file is still gone.
 ## Run: godot --headless --path . -s tests/coin_loop_test.gd
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -140,16 +141,16 @@ func _test_full_loop_via_save() -> void:
 	save.save()
 
 # ------------------------------------------------------------ boot splash
-# Splash REMOVAL (2026-11-28, Buddhika): the game must open DIRECTLY
-# into the loading screen (0->100 bar). The old static bms_splash.png
-# showed first with nothing loading behind it, so the image, its
-# minimum display time and the file itself are all gone — these checks
-# pin the REMOVAL, so a re-added splash fails loudly.
+# Boot splash (v10 launch): the engine boot image is OUR OWN logo
+# (art/logo_carrom_loading.png) with 0 s minimum display time, so the
+# very first frame is already our brand and the intro takes over at
+# once. The old static image file is still gone — these checks pin the
+# v10 state, so an engine-logo splash fails loudly.
 func _test_splash_asset() -> void:
 	var path := "res://art/bms_splash.png"
 	_check("splash: static image file is gone", not FileAccess.file_exists(path))
 	_check("splash: .import file is gone", not FileAccess.file_exists(path + ".import"))
 	var proj := FileAccess.get_file_as_string("res://project.godot")
-	_check("splash: project.godot sets no boot splash image", not proj.contains("boot_splash/image="))
-	_check("splash: project.godot sets no minimum display time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("splash: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	_check("splash: boot splash minimum display time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
 	_check("splash: first-frame colour is still the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))

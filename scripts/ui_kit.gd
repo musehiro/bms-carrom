@@ -112,15 +112,15 @@ const TILE_BLUE := {"top": Color(0.07, 0.40, 0.93), "bottom": Color(0.03, 0.22, 
 const TILE_GOLD := {"top": Color(1.0, 0.75, 0.13), "bottom": Color(0.85, 0.53, 0.03), "lip": Color(0.55, 0.33, 0.01)} # rich gold #FFBF21 -> #D98708
 ## Premium-redesign tiles (reference home / welcome screens).
 ## v4 (2026-11-30, user: the home buttons look too light/white):
-## every home tile is deepened and saturated to the Carrom Gold
-## reference — deep green, rich gold, deep blue, deep teal,
+## every home tile is deepened and saturated to the reference
+## palette — deep green, rich gold, deep blue, deep teal,
 ## orange-red — so no button reads pale or washed out. The BLUE lip
 ## stays Nana's exact #1558AC (pinned by test_runner).
 const TILE_RED := {"top": Color(0.91, 0.27, 0.18), "bottom": Color(0.72, 0.12, 0.07), "lip": Color(0.49, 0.07, 0.04)} # #E8452E -> #B81E12
 const TILE_GREEN := {"top": Color(0.09, 0.58, 0.20), "bottom": Color(0.04, 0.38, 0.12), "lip": Color(0.02, 0.25, 0.07)} # deep green #179433 -> #0A611F
 const TILE_CREAM := {"top": Color(1.0, 0.96, 0.86), "bottom": Color(0.94, 0.85, 0.63), "lip": Color(0.79, 0.66, 0.42)} # #FFF5DB -> #F0D9A1
 const TILE_PURPLE := {"top": Color(0.55, 0.36, 0.96), "bottom": Color(0.43, 0.16, 0.85), "lip": Color(0.29, 0.09, 0.60)} # #8C5CF5 -> #6E29D9
-## Home-redesign tiles (2026-11-30, Carrom Gold home look — five big
+## Home-redesign tiles (2026-11-30, earlier home look — five big
 ## mode buttons need five distinct colours): teal for 2v2 doubles,
 ## orange for the Arena / World Tour. v4 deepens all of them, and the
 ## second row (SAME 2 PLAYER + NEARBY) moves off cream onto deep

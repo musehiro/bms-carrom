@@ -47,6 +47,8 @@ extends Node
 ##   S->C {"type":"shot", ...same...}            (relayed to the opponent)
 ##   C->S {"type":"aim","sx":float,"sy":float,"dx":float,"dy":float,"power":float,"aiming":bool}
 ##   S->C {"type":"aim", ...same...}             (live aim, v8.5 — best-effort)
+##   C->S {"type":"chat","text":str}             (quick-chat line, v10-social — one of QuickChat.LINES/EMOJIS only, rate-limited by the sender; display-only, never game state)
+##   S->C {"type":"chat", ...same...}            (relayed to the opponent)
 ##   C->S {"type":"state", ...}                  (snapshot after settling)
 ##   S->C {"type":"state", ...}                  (relayed)
 ##   C->S {"type":"forfeit"}  /  S->C {"type":"opponent_left"}
@@ -80,6 +82,14 @@ extends Node
 ## matched message. Missing stake fields default to 0 (friendly match).
 
 signal matched(opponent: Dictionary)
+## v10 Disc Pool mode guard: a peer whose game mode differs from mine
+## (Classic vs Disc Pool) — the server queue cannot tell them apart,
+## so the join-confirm exchange is where the mismatch is caught.
+## Fires once per match with the peer's mode + the match id; Main
+## refuses the match like an unequal stake (plain toast, search
+## killed, never a board). A join with NO game_mode means an older
+## build (v9 or earlier), which only ever plays Classic.
+signal mode_mismatch(peer_mode: String, match_id: String)
 ## Match found (2026-11-28 match-start fix / VS pairing screen): fires
 ## the moment a validated match is joined and the P2P mesh begin
 ## starts (join_match -> _begin_p2p_match), with the same matched
@@ -122,6 +132,13 @@ signal resync_requested(data: Dictionary)
 ## instead of only seeing the shot after it fires. Best-effort like
 ## shot/state (throttled by the sender; a stale one is harmless).
 signal aim_received(data: Dictionary)
+## v10-social: a quick-chat line from the opponent
+## {type:"chat", text:str} — one of QuickChat.LINES / EMOJIS only
+## (anything else is dropped in _handle_remote_message before this
+## fires). Display-only: MatchScreen renders it as a speech bubble
+## and nothing else reads it — it can never change game state, the
+## turn, or the turn authority.
+signal chat_received(data: Dictionary)
 ## Non-fatal matchmaking notice (2026-11-28): a join/validation problem
 ## worth showing the player WITHOUT killing the search — Main toasts it
 ## and the search keeps polling. queue_failed is fatal (it closes the
@@ -324,6 +341,15 @@ var _discovery_active := false # invite-match discovery poll (B3)
 var _discovery_group_id := "" # the invite group being waited on ("" = any)
 var _discovery_mode := "2p" # the mode the discovery prefers
 var _p2p_match_id := ""
+## v10 Disc Pool mode guard: the game mode this phone searched for
+## ("classic" | "discpool"). Main sets it when a random search
+## starts; every other flow leaves the default "classic" (invite /
+## LAN matches never carry a Disc Pool intent today). The game-level
+## "join" carries each phone's mode, and a join whose mode differs
+## from mine is refused, never counted — see _join_message() and the
+## "join" arm of _handle_remote_message.
+var expected_game_mode := "classic"
+var _mode_mismatch_emitted := false
 ## v8 dedupe (2026-12-01 duplicate-match incident): match ids *I*
 ## expired, as a set, for the whole session. A matches row is never
 ## expired by the server when a match ends, so the client must — and
@@ -569,7 +595,7 @@ func _process(delta: float) -> void:
 			_relay_join_accum += delta
 			if _relay_join_accum >= P2P_OFFER_RETRY_INTERVAL:
 				_relay_join_accum = 0.0
-				_send({"type": "join"})
+				_send(_join_message())
 		_p2p_check_both_joined()
 	# Match-level watchdog (2026-11-30): the per-connection timer in
 	# _p2p_poll_connections only runs while the mesh exists, and the
@@ -762,6 +788,10 @@ func _handle_host_message(sender: int, data: Dictionary) -> void:
 			state_received.emit(data)
 		"aim":
 			aim_received.emit(data)
+		"chat":
+			# v10-social: display-only, same as the P2P path below.
+			if QuickChat.is_allowed_chat(String(data.get("text", ""))):
+				chat_received.emit(data)
 		"lobby_ready":
 			lobby_ready_received.emit(data)
 		"lobby_leave":
@@ -1557,6 +1587,7 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	_p2p_invite_searching = false
 	_discovery_active = false
 	_p2p_match_id = match_id
+	_mode_mismatch_emitted = false
 	# The match begins under the current epoch: a mesh connect that
 	# arrives after a cancel / newer search bumped the epoch is stale
 	# and must not open the board (_p2p_maybe_connected checks this).
@@ -1915,7 +1946,7 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 			# peer that subscribed late converges within one retry.)
 			if _relay_mode:
 				_relay_helloed[peer_id] = true
-				_send({"type": "join"})
+				_send(_join_message())
 				_p2p_check_both_joined()
 		"game":
 			# v7 relay: one gameplay message wrapped for Broadcast.
@@ -1979,7 +2010,7 @@ func _p2p_maybe_connected() -> void:
 		# join-confirm (once — the mesh RPC is reliable) and let
 		# the shared gate decide.
 		if _p2p_join_sent.is_empty():
-			_send({"type": "join"})
+			_send(_join_message())
 			for pid in expected:
 				_p2p_join_sent[pid] = true
 		_p2p_check_both_joined()
@@ -1995,6 +2026,17 @@ func _send_relay_hello() -> bool:
 
 ## v8 both-joined gate: the board opens ONLY when every expected peer
 ## has BOTH proven transport presence (relay hello / mesh CONNECTED)
+## v10 Disc Pool mode guard: the game-level "join" carries the
+## sender's game mode, so a Classic searcher paired with a Disc Pool
+## searcher (same stake, same 2p/4p queue — the server cannot tell
+## them apart) never opens a board where the two sides disagree
+## (queen vs no queen). A join with a different mode is refused in
+## _handle_remote_message, never counted toward the both-joined
+## gate. Missing game_mode = an older build (v9 or earlier), which
+## only ever plays Classic, so it defaults to "classic".
+func _join_message() -> Dictionary:
+	return {"type": "join", "game_mode": expected_game_mode}
+
 ## AND confirmed it joined (game-level "join" — a peer sends it only
 ## after hearing MY hello, so receiving it proves the peer heard me
 ## too). One-sided `matched` is impossible: a peer that never hears
@@ -2234,6 +2276,7 @@ func _clear_p2p() -> void:
 	# _fail_p2p, cancel_p2p_search, stop_all_net (and join_match
 	# clears a dead migration's flag on its failure returns).
 	_p2p_match_id = ""
+	_mode_mismatch_emitted = false
 	_p2p_match_epoch = -1
 	_p2p_players = []
 	var sb12 := _sb()
@@ -2330,6 +2373,29 @@ func send_state(data: Dictionary) -> void:
 func send_aim(data: Dictionary) -> void:
 	data["type"] = "aim"
 	_send(data)
+
+## v10-social: send one quick-chat line to the opponent(s).
+## Display-only — the receiver renders a speech bubble and nothing
+## else. Only an allowed line/symbol is ever transmitted (anything
+## else sends nothing); the caller (MatchScreen) rate-limits sends
+## to one per QuickChat.CHAT_SEND_INTERVAL_MS.
+func send_chat(text: String) -> void:
+	if not QuickChat.is_allowed_chat(text):
+		return
+	_send({"type": "chat", "text": text})
+
+## v10-social: the opponent's Supabase account id in a 2-player P2P
+## match (the other seat in _p2p_players), or "" when there is none
+## (no match, 4-player doubles, LAN, bot — the Winner screen's
+## add-friend badge needs a single identifiable online opponent).
+func opponent_account_id() -> String:
+	if _p2p_players.size() != 2 or _p2p_my_id == "":
+		return ""
+	for p in _p2p_players:
+		var pid := String(p.get("id", ""))
+		if pid != "" and pid != _p2p_my_id:
+			return pid
+	return ""
 
 func send_forfeit() -> void:
 	_send({"type": "forfeit"})
@@ -2445,6 +2511,17 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 		"matched":
 			matched.emit(data)
 		"join":
+			# v10 Disc Pool mode guard: a peer whose game mode
+			# differs from mine never counts as joined — no board,
+			# no matched. The mismatch fires once (join is re-sent
+			# every 2 s); Main refuses the match like an unequal
+			# stake. Missing game_mode = an older build, Classic.
+			var peer_mode := String(data.get("game_mode", "classic"))
+			if peer_mode != expected_game_mode:
+				if not _mode_mismatch_emitted:
+					_mode_mismatch_emitted = true
+					mode_mismatch.emit(peer_mode, _p2p_match_id)
+				return
 			# v8 both-joined gate: the peer heard my hello and
 			# confirms it joined this match (mesh RPC or relay
 			# "game" wrap — both land here). The board opens only
@@ -2463,6 +2540,13 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 			state_received.emit(data)
 		"aim":
 			aim_received.emit(data)
+		"chat":
+			# v10-social: display-only. Only an allowed line/symbol
+			# is ever rendered — free text from a peer is dropped
+			# here, before any signal fires, so it can never reach
+			# the board or any game-state code.
+			if QuickChat.is_allowed_chat(String(data.get("text", ""))):
+				chat_received.emit(data)
 		"forfeit":
 			last_opponent_left_seat = sender_seat
 			opponent_left.emit()

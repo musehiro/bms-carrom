@@ -960,6 +960,82 @@ func update_invite(invite_id: String, status: String) -> Dictionary:
 	return {"ok": true, "status": int(res["status"]),
 		"data": rows[0] if not rows.is_empty() else {}, "error": ""}
 
+# ---------------------------------------------------------------- friends
+# v10-social: friend requests live in the `friends` table + the
+# send_friend_request / respond_friend_request RPCs (supabase/
+# migrations/2026-12-03-friends.sql). Until that migration is applied
+# live, PostgREST answers 404 / PGRST205 ("table not found") and the
+# RPCs answer 404 / PGRST202 — callers detect that with
+# is_friends_server_missing() and say so plainly instead of failing
+# silently or claiming success. Never throws.
+
+## Send a friend request. Returns the RPC's {ok, request_id, to_name}
+## or {ok:false, error} (already friends / already sent / reverse
+## pending / not signed in).
+func send_friend_request(to_id: String) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/send_friend_request",
+		{"p_to_id": to_id}, true)
+	if not bool(res.get("ok", false)):
+		return res
+	var data: Dictionary = res.get("data", {}) if res.get("data") is Dictionary else {}
+	return {"ok": bool(data.get("ok", false)), "status": int(res.get("status", 0)),
+		"data": data, "error": String(data.get("error", ""))}
+
+## Answer a friend request (accept = true). Returns the RPC's
+## {ok, status, friend_id, friend_name} or {ok:false, error}.
+func respond_friend_request(request_id: String, accept: bool) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/respond_friend_request",
+		{"p_request_id": request_id, "p_accept": accept}, true)
+	if not bool(res.get("ok", false)):
+		return res
+	var data: Dictionary = res.get("data", {}) if res.get("data") is Dictionary else {}
+	return {"ok": bool(data.get("ok", false)), "status": int(res.get("status", 0)),
+		"data": data, "error": String(data.get("error", ""))}
+
+## Pending friend requests involving me (either direction), newest
+## first. RLS "friends read for parties" permits both sides.
+func list_friend_requests(my_id: String) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_GET,
+		"/rest/v1/friends?select=*&or=(requester_id.eq.%s,addressee_id.eq.%s)&status=eq.pending&order=created_at.desc" % [my_id.uri_encode(), my_id.uri_encode()],
+		{}, true)
+	if not bool(res.get("ok", false)):
+		return res
+	return {"ok": true, "status": int(res.get("status", 0)),
+		"data": res.get("data", []) if res.get("data") is Array else [], "error": ""}
+
+## Accepted friendships involving me, newest first.
+func list_friends(my_id: String) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_GET,
+		"/rest/v1/friends?select=*&or=(requester_id.eq.%s,addressee_id.eq.%s)&status=eq.accepted&order=created_at.desc" % [my_id.uri_encode(), my_id.uri_encode()],
+		{}, true)
+	if not bool(res.get("ok", false)):
+		return res
+	return {"ok": true, "status": int(res.get("status", 0)),
+		"data": res.get("data", []) if res.get("data") is Array else [], "error": ""}
+
+## Cancel a friend request I sent (DELETE — the RLS delete policy
+## allows only the requester). Returns {ok, error}.
+func cancel_friend_request(request_id: String) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_DELETE,
+		"/rest/v1/friends?id=eq.%s" % request_id.uri_encode(), {}, true)
+	if not bool(res.get("ok", false)):
+		return res
+	return {"ok": true, "status": int(res.get("status", 0)), "data": {}, "error": ""}
+
+## True when a friends-call result means "the friends migration is
+## not applied on the server yet" — the table is missing (PGRST205 /
+## "Could not find the table") or the RPC is missing (404 / PGRST202 /
+## "function does not exist"). Pure — unit-tested. Any other failure
+## is a real error, not a missing migration.
+static func is_friends_server_missing(res: Dictionary) -> bool:
+	if int(res.get("status", 0)) == 404:
+		return true
+	var msg := String(res.get("error", "")).to_lower()
+	return msg.contains("pgrst205") or msg.contains("pgrst202") \
+		or msg.contains("could not find the table") \
+		or msg.contains("does not exist") \
+		or msg.contains("could not find the function")
+
 # ------------------------------------------------- v11 P2P matchmaking (plan §1.3)
 # Queue + matches rows + the find_match / create_match_from_invites
 # RPCs (supabase/schema-p2p.sql — run in the dashboard first; until

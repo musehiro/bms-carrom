@@ -4,7 +4,7 @@ extends Control
 ## VS pairing screen (2026-11-28) — the random-match flow, replacing the
 ## FINDING OPPONENT popup + its 15 s bot fallback entirely.
 ##
-## Flow (from the Carrom Gold frame-by-frame study — recreated with OUR
+## Flow (from the earlier frame-by-frame study — recreated with OUR
 ## OWN original art/code in our premium wooden/gold style; nothing of
 ## theirs is copied: no green felt, no SYDNEY banner, no faces):
 ##   SEARCHING — own card left, gold VS centre, opponent slot right
@@ -43,6 +43,10 @@ signal back_pressed
 ## button is never dead. `seat` is the empty seat (my team's partner).
 signal invite_slot_chosen(seat: int)
 
+## v10 launch: our brand helper (preload, no class_name — no
+## --import refresh needed).
+const BmsBrand := preload("res://scripts/bms_brand.gd")
+
 enum State { SEARCHING, FOUND, BURST, RAIN, PILE }
 
 const SLOT_SCROLL_S := 0.7 # one slot face scrolls past every ~0.7 s (measured, round 3)
@@ -65,10 +69,24 @@ var debug_frozen := false # screenshot mode only: freeze the state machine
 var placeholder_index := 0 # which grey placeholder is showing
 var pot_total := 0 # pooled stakes (sum of all players' stakes)
 var player_count := 2
+var game_mode := "classic" # v10 Disc Pool: "classic" | "discpool" — shown in the mode label + tip line
 var my_name := "Player"
 var my_level := 1
 var my_seat := 0
 var table_name := TABLE_NAMES[1]
+# v10-tourpass: a World Tour stage name for the badge ("" = the table
+# name, as before). Set by Main before the board opens for a staged
+# tour match; set_stage_name updates the badge live if built.
+var stage_name := ""
+var _stage_badge: StageBadge = null
+
+## v10-tourpass: show a stage name on the VS badge instead of the
+## table name. Safe before or after _ready() — the badge is updated
+## when it exists, and _build() reads stage_name when it builds.
+func set_stage_name(p_stage_name: String) -> void:
+	stage_name = p_stage_name
+	if _stage_badge != null:
+		_stage_badge.set_stage_name(p_stage_name)
 
 var _slot_phase := 0.0 # 0..1 scroll phase of the opponent slot (round 3)
 var _built := false
@@ -85,6 +103,18 @@ var _sparkle_label: Label = null
 var _coin_layer: CoinLayer = null
 var _row: HBoxContainer = null
 var _tip_label: Label = null # v9 theme: tip line at the bottom
+var _sub_label: Label = null # v10-tourpass: "RANDOM MATCH" line under the badge
+# v10-tourpass: the line under the badge ("RANDOM MATCH" for random
+# matchmaking; a staged tour match says "WORLD TOUR").
+var vs_subtitle := "RANDOM MATCH"
+
+## v10-tourpass: change the line under the badge. Safe before or
+## after _ready() — the label is updated when it exists, and _build()
+## reads vs_subtitle when it builds.
+func set_subtitle(text: String) -> void:
+	vs_subtitle = text
+	if _sub_label != null:
+		_sub_label.text = text
 var _mode_label: Label = null # v9 theme: "1 VS 1" / "2 VS 2 — DOUBLES"
 var invite_slots := false # v9 theme: 2v2 Invite buttons on empty partner slots
 
@@ -94,6 +124,29 @@ const VS_TIPS := [
 	"Tip: Cover the queen on the very next shot",
 	"Tip: Drag the striker along the baseline to aim",
 ]
+
+## v10 Disc Pool: the tip for a Disc Pool search — the whole rule in
+## one line, own wording, no queen mention (there is no queen).
+const DISCPOOL_TIP := "Tip: Pot all your pucks to win the match"
+
+## v10 Disc Pool: set the game mode and refresh the labels. Safe to
+## call before or after add_child; the labels refresh when built.
+func set_game_mode(p_game_mode: String) -> void:
+	game_mode = "discpool" if p_game_mode == "discpool" else "classic"
+	_refresh_mode_labels()
+
+## v10 Disc Pool: mode label + tip line for the current game mode.
+## Classic keeps the v9 text ("1 VS 1" / "2 VS 2 — DOUBLES"); Disc
+## Pool names the mode ("DISC POOL — 1 VS 1" / "DISC POOL — 2 VS 2")
+## and teaches its rule instead of the queen tip.
+func _refresh_mode_labels() -> void:
+	if _mode_label != null:
+		if game_mode == "discpool":
+			_mode_label.text = "DISC POOL — 2 VS 2" if player_count == 4 else "DISC POOL — 1 VS 1"
+		else:
+			_mode_label.text = "2 VS 2 — DOUBLES" if player_count == 4 else "1 VS 1"
+	if _tip_label != null and game_mode == "discpool":
+		_tip_label.text = DISCPOOL_TIP
 
 ## v9 theme — our OWN generic stage badge: a code-drawn shield (gold
 ## border, deep-red fill) with the stage name as plain text. No
@@ -283,15 +336,19 @@ func _build() -> void:
 	add_child(dim)
 	# Stage badge (v9 theme): our own shield + the table name as plain
 	# text — the arena banner, without any landmark art.
-	var badge := StageBadge.new(table_name)
+	# v10-tourpass: a stage name overrides the table name here.
+	var badge := StageBadge.new(stage_name if stage_name != "" else table_name)
 	badge.name = "ArenaBanner"
+	_stage_badge = badge
 	badge.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	badge.offset_left = -210
 	badge.offset_right = 210
 	badge.offset_top = 56
 	badge.offset_bottom = 148
 	add_child(badge)
-	var sub := UiKit.muted_label("RANDOM MATCH", 20)
+	var sub := UiKit.muted_label(vs_subtitle, 20)
+	sub.name = "VsSubtitle"
+	_sub_label = sub
 	sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	sub.offset_left = -360
 	sub.offset_right = 360
@@ -308,6 +365,7 @@ func _build() -> void:
 	_mode_label.offset_top = 184
 	_mode_label.offset_bottom = 214
 	add_child(_mode_label)
+	_refresh_mode_labels()
 	# VS row: left team | VS | right team, vertically centred.
 	_row = HBoxContainer.new()
 	_row.add_theme_constant_override("separation", 28)
@@ -354,6 +412,17 @@ func _build() -> void:
 	_tip_label.offset_top = -262
 	_tip_label.offset_bottom = -214
 	add_child(_tip_label)
+	# v10 launch: our name on the VS screen — small, bottom-right,
+	# clear of the BACK button (bottom-left) and the pot label.
+	var brand := BmsBrand.brand_label(18)
+	brand.name = "BrandLabel"
+	brand.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	brand.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	brand.offset_left = -264
+	brand.offset_right = -24
+	brand.offset_top = -64
+	brand.offset_bottom = -24
+	add_child(brand)
 	# Pooled-total label, bottom centre — invisible until the burst
 	# fades it in (study: "5,000" fades in during the burst).
 	_pot_label = Label.new()
@@ -410,6 +479,10 @@ func _build() -> void:
 	add_child(_coin_layer)
 	_layout()
 	_refresh_cards()
+	# v10 Disc Pool: refresh AFTER every label exists — the tip label
+	# is built above, so an earlier refresh (at the mode label) would
+	# have found _tip_label still null and left the Classic tip.
+	_refresh_mode_labels()
 
 ## One card column entry: avatar frame + name label underneath, plus
 ## (v9 theme, 2v2 only) a hidden "+ INVITE" button for an empty partner
@@ -470,10 +543,13 @@ func _notification(what: int) -> void:
 
 ## Search setup. `table` is the Stakes band (0/1/2). Call before or
 ## after add_child — _ready() builds from the stored fields.
-func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_table: int) -> void:
+## v10 Disc Pool: `p_game_mode` ("classic" | "discpool") sets the
+## mode label + tip line for this search.
+func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_table: int, p_game_mode: String = "classic") -> void:
 	my_name = p_my_name if p_my_name != "" else "Player"
 	my_level = maxi(1, p_my_level)
 	player_count = 4 if p_player_count == 4 else 2
+	game_mode = "discpool" if p_game_mode == "discpool" else "classic"
 	my_seat = 0
 	table_name = TABLE_NAMES[clampf(p_table, 0, 2)]
 	# Seats: my team = my seat + the opposite seat (4p); theirs = rest.
@@ -493,6 +569,7 @@ func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_tab
 		sfx0.vs_opening_sting()
 	if _built:
 		_refresh_cards()
+		_refresh_mode_labels()
 		_layout()
 
 ## (Re)render the cards for the current state: my card is always real;
@@ -563,6 +640,12 @@ func _sync_invite_buttons() -> void:
 ## players} / 4p {players, your_seat, ...}; players is seat-ordered
 ## [{id, name, level, stake, seat}]. The pot is the sum of all stakes.
 func show_found(payload: Dictionary) -> void:
+	# v10 Disc Pool: a matched payload may name the game mode — the
+	# label + tip follow it. (Main also sets it from the search
+	# itself; the payload wins when present.)
+	if payload.has("game_mode"):
+		game_mode = "discpool" if String(payload.get("game_mode", "classic")) == "discpool" else "classic"
+		_refresh_mode_labels()
 	if payload.has("your_seat"):
 		my_seat = int(payload.get("your_seat", 0))
 	if String(payload.get("mode", "2p")) == "4p":

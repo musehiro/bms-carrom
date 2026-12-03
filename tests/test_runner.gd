@@ -61,6 +61,10 @@ func _initialize() -> void:
 	_test_v11_invites_ui()
 	_test_v11_coin_loop()
 	_test_v9_rewards()
+	_test_v10_tourpass()
+	_test_v10_lucky()
+	_test_v10_ads()
+	_test_v10_mode_guard()
 	_test_v11_p2p()
 	_test_v11_session_persist()
 	_test_match_fix()
@@ -79,7 +83,11 @@ func _initialize() -> void:
 	_test_v9_home()
 	_test_v9_entry()
 	_test_v9_match()
+	_test_v10_social()
 	_test_v9_motion()
+	_test_v10_launch()
+	_test_v10_discpool()
+	_test_v10_equipment()
 	_test_scale_v7_patch_gated()
 	_test_striker_slider()
 	_test_v9_theme()
@@ -1201,6 +1209,24 @@ func _test_v11_coin_loop() -> void:
 func _test_v9_rewards() -> void:
 	_run_scene_suite("v9 rewards", "res://tests/v9_rewards_test.tscn")
 
+func _test_v10_tourpass() -> void:
+	_run_scene_suite("v10 tourpass", "res://tests/v10_tourpass_test.tscn")
+
+func _test_v10_equipment() -> void:
+	_run_scene_suite("v10 equipment", "res://tests/v10_equipment_test.tscn")
+
+func _test_v10_lucky() -> void:
+	_run_scene_suite("v10 lucky", "res://tests/v10_lucky_test.tscn")
+
+func _test_v10_ads() -> void:
+	_run_scene_suite("v10 ads", "res://tests/v10_ads_test.tscn")
+
+## v10 Disc Pool mode guard (merge fix): a Classic searcher paired
+## with a Disc Pool searcher must never open a board — the join
+## carries the mode and a mismatch is refused, never counted.
+func _test_v10_mode_guard() -> void:
+	_run_scene_suite("v10 mode guard", "res://tests/v10_mode_guard_test.tscn")
+
 ## Scene-test suites (.tscn, real frames + autoloads — the -s runner
 ## cannot resolve autoload vars in the scripts under test). Same
 ## pass contract as _run_suite: exit 0 and "0 failed ===".
@@ -1534,12 +1560,13 @@ func _test_google_signin_deep_link() -> void:
 	var main_src := _read_text_file("res://scripts/main.gd")
 	_check("googlesignin: startup loading starts at 0", main_src.contains("set_progress(0.0)"))
 	_check("googlesignin: startup loading reaches 1.0 before home", main_src.contains("set_progress(1.0)"))
-	# Boot splash REMOVED (2026-11-28, Buddhika): no static image before
-	# the loading screen — the game opens directly into the 0->100 bar.
+	# Boot splash (v10 launch): the engine boot image is OUR OWN logo
+	# (art/logo_carrom_loading.png), 0 s minimum display time — the
+	# very first frame is our brand, and the intro takes over at once.
 	# The dark first-frame colour stays.
 	var proj := _read_text_file("res://project.godot")
-	_check("googlesignin: no boot splash image set", not proj.contains("boot_splash/image="))
-	_check("googlesignin: no boot splash minimum display time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("googlesignin: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	_check("googlesignin: boot splash minimum display time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
 	_check("googlesignin: static splash file is gone", not FileAccess.file_exists("res://art/bms_splash.png"))
 	_check("googlesignin: boot splash bg is the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))
 	# System splash theme: dark background, transparent icon, drawable exists.
@@ -1749,10 +1776,10 @@ func _image_size(path: String) -> Vector2i:
 	return Vector2i(img.get_width(), img.get_height())
 
 func _test_perf_fixes() -> void:
-	# Splash removal (pins the user instruction).
+	# Boot splash (v10 launch): our own logo, 0 s minimum time.
 	var proj := _read_text_file("res://project.godot")
-	_check("perf: no boot splash image", not proj.contains("boot_splash/image="))
-	_check("perf: no boot splash minimum time", not proj.contains("boot_splash/minimum_display_time="))
+	_check("perf: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	_check("perf: boot splash minimum time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
 	_check("perf: splash png gone", not FileAccess.file_exists("res://art/bms_splash.png"))
 	# F1: release export.
 	var preset := _read_text_file("res://export_presets.cfg")
@@ -1971,8 +1998,21 @@ func _test_v9_entry() -> void:
 func _test_v9_match() -> void:
 	_run_scene_suite("v9 match", "res://tests/v9_match_test.tscn")
 
+func _test_v10_social() -> void:
+	_run_scene_suite("v10 social", "res://tests/v10_social_test.tscn")
+
 func _test_v9_motion() -> void:
 	_run_scene_suite("v9 motion", "res://tests/v9_motion_test.tscn")
+
+func _test_v10_launch() -> void:
+	_run_scene_suite("v10 launch", "res://tests/v10_launch_test.tscn")
+
+## v10 Disc Pool: mode flag (classic vs discpool) through rules /
+## match / lobby / VS / home, no-queen setup + piece counts, pot-all
+## win, bot support, VS + winner labels, unchanged stake/pot flow.
+## Same _run_scene_suite contract: exit 0 + "0 failed ===".
+func _test_v10_discpool() -> void:
+	_run_scene_suite("v10 discpool", "res://tests/v10_discpool_test.tscn")
 
 # ------------------------------------------------------- v9: deep-red + gold theme
 ## Pure helper checks (no tree needed): the gradient colours, the gold
@@ -2029,10 +2069,15 @@ func _test_v9_theme() -> void:
 		BoardView.LIGHT_WOOD_BOTTOM.get_luminance() > 0.55
 		and BoardView.LIGHT_WOOD_BOTTOM.get_luminance() < BoardView.LIGHT_WOOD_TOP.get_luminance())
 	# No copied names in the new code (file-level: these files are
-	# clean; board_view.gd still carries pre-existing "Carrom Pool
-	# look" comments from earlier work, not new code — see report).
+	# clean — v10 launch removed the last reference-game comments
+	# from board_view.gd / match.gd / shop_data.gd, so the shipped
+	# tree holds none; the v10 launch suite greps the whole tree).
+	# The forbidden strings are built by concatenation so this file
+	# itself contains no literal of them.
+	var _no_mini := "mini" + "clip"
+	var _no_pool := "carrom" + " pool"
 	for f in ["res://scripts/ui_kit.gd", "res://scripts/vs_pairing.gd",
 			"res://scripts/three_d_button.gd", "res://scripts/main.gd"]:
 		var text := FileAccess.get_file_as_string(f).to_lower()
-		_check("v9 theme: no Miniclip / Carrom Pool strings in " + f,
-			not text.contains("miniclip") and not text.contains("carrom pool"))
+		_check("v9 theme: no reference-game strings in " + f,
+			not text.contains(_no_mini) and not text.contains(_no_pool))

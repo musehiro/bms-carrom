@@ -110,3 +110,139 @@ create policy "invites update by parties" on public.invites
 -- ----------------------------------------------------------------- Realtime
 -- Invite delivery: clients subscribe to postgres_changes on invites.
 alter publication supabase_realtime add table public.invites;
+
+-- ---------------------------------------------------------------- friends
+-- v10-social: friend requests live in their own table — they must NOT
+-- ride `invites` (create_match_from_invites reads every row of a
+-- group and makes a match once all are 'accepted', with no mode
+-- filter, so a friend request stored as an invite would become a
+-- match). Full delta + verification: supabase/migrations/
+-- 2026-12-03-friends.sql (apply that file to the live project; this
+-- section keeps a fresh database consistent with it).
+create table if not exists public.friends (
+  id uuid primary key default gen_random_uuid(),
+  requester_id uuid not null references public.profiles (id) on delete cascade,
+  addressee_id uuid not null references public.profiles (id) on delete cascade,
+  requester_name text not null,
+  addressee_name text not null default '',
+  status text not null default 'pending'
+    check (status in ('pending', 'accepted', 'declined')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists friends_one_pending_per_pair
+  on public.friends (least(requester_id, addressee_id), greatest(requester_id, addressee_id))
+  where status = 'pending';
+create unique index if not exists friends_one_accepted_per_pair
+  on public.friends (least(requester_id, addressee_id), greatest(requester_id, addressee_id))
+  where status = 'accepted';
+create index if not exists friends_party_idx
+  on public.friends (requester_id, status, created_at desc);
+create index if not exists friends_addressee_idx
+  on public.friends (addressee_id, status, created_at desc);
+drop trigger if exists friends_touch on public.friends;
+create trigger friends_touch before update on public.friends
+  for each row execute function public.touch_updated_at();
+
+create or replace function public.send_friend_request(p_to_id uuid)
+returns jsonb
+language plpgsql security definer as $$
+declare
+  me uuid := auth.uid();
+  my_name text;
+  target public.profiles%rowtype;
+  existing public.friends%rowtype;
+  req_id uuid;
+begin
+  if me is null then
+    return jsonb_build_object('ok', false, 'error', 'Not signed in.');
+  end if;
+  if p_to_id = me then
+    return jsonb_build_object('ok', false, 'error', 'You cannot add yourself as a friend.');
+  end if;
+  select * into target from public.profiles where id = p_to_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'That player could not be found.');
+  end if;
+  select display_name into my_name from public.profiles where id = me;
+  select * into existing from public.friends
+    where ((requester_id = me and addressee_id = p_to_id)
+        or (requester_id = p_to_id and addressee_id = me))
+      and status = 'accepted' limit 1;
+  if found then
+    return jsonb_build_object('ok', false, 'error', 'You are already friends with ' || target.display_name || '.');
+  end if;
+  select * into existing from public.friends
+    where requester_id = me and addressee_id = p_to_id
+      and status = 'pending' limit 1;
+  if found then
+    return jsonb_build_object('ok', false, 'error', 'You already sent ' || target.display_name || ' a friend request.');
+  end if;
+  select * into existing from public.friends
+    where requester_id = p_to_id and addressee_id = me
+      and status = 'pending' limit 1;
+  if found then
+    return jsonb_build_object('ok', false, 'error', target.display_name || ' already sent you a friend request — accept it from your Friends tab.');
+  end if;
+  insert into public.friends (requester_id, addressee_id, requester_name, addressee_name)
+  values (me, p_to_id, coalesce(my_name, 'Player'), target.display_name)
+  returning id into req_id;
+  return jsonb_build_object('ok', true, 'request_id', req_id, 'to_name', target.display_name);
+end;
+$$;
+
+create or replace function public.respond_friend_request(p_request_id uuid, p_accept boolean)
+returns jsonb
+language plpgsql security definer as $$
+declare
+  me uuid := auth.uid();
+  req public.friends%rowtype;
+  friend_id uuid;
+  friend_name text;
+begin
+  if me is null then
+    return jsonb_build_object('ok', false, 'error', 'Not signed in.');
+  end if;
+  select * into req from public.friends where id = p_request_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'That friend request is gone.');
+  end if;
+  if req.addressee_id <> me then
+    return jsonb_build_object('ok', false, 'error', 'Only the player who received the request can answer it.');
+  end if;
+  if req.status <> 'pending' then
+    return jsonb_build_object('ok', false, 'error', 'That request was already answered.');
+  end if;
+  if p_accept then
+    if exists (select 1 from public.friends
+      where ((requester_id = req.requester_id and addressee_id = req.addressee_id)
+          or (requester_id = req.addressee_id and addressee_id = req.requester_id))
+        and status = 'accepted' and id <> req.id) then
+      update public.friends set status = 'declined' where id = req.id;
+      return jsonb_build_object('ok', false, 'error', 'You are already friends with ' || req.requester_name || '.');
+    end if;
+    update public.friends set status = 'accepted' where id = req.id;
+    friend_id := req.requester_id;
+    friend_name := req.requester_name;
+    return jsonb_build_object('ok', true, 'status', 'accepted', 'friend_id', friend_id, 'friend_name', friend_name);
+  else
+    update public.friends set status = 'declined' where id = req.id;
+    return jsonb_build_object('ok', true, 'status', 'declined', 'friend_id', req.requester_id, 'friend_name', req.requester_name);
+  end if;
+end;
+$$;
+
+alter table public.friends enable row level security;
+drop policy if exists "friends read for parties" on public.friends;
+create policy "friends read for parties" on public.friends
+  for select to authenticated using (auth.uid() = requester_id or auth.uid() = addressee_id);
+drop policy if exists "friends insert by requester" on public.friends;
+create policy "friends insert by requester" on public.friends
+  for insert to authenticated with check (auth.uid() = requester_id);
+drop policy if exists "friends update by parties" on public.friends;
+create policy "friends update by parties" on public.friends
+  for update to authenticated using (auth.uid() = requester_id or auth.uid() = addressee_id);
+drop policy if exists "friends delete by requester" on public.friends;
+create policy "friends delete by requester" on public.friends
+  for delete to authenticated using (auth.uid() = requester_id);
+alter publication supabase_realtime add table public.friends;

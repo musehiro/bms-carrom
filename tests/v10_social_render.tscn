@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarrom v10socialrender"]
+
+[ext_resource type="Script" path="res://tests/v10_social_render_node.gd" id="1"]
+
+[node name="V10SocialRender" type="Node"]
+script = ExtResource("1")

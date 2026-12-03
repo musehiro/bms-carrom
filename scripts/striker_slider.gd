@@ -3,7 +3,7 @@ extends Control
 
 ## Striker-position slider (user 2026-11-30): a long horizontal wooden
 ## track directly under the board with a circular handle on it — the
-## look of Carrom Gold's 4P screen, recreated with our own art (never
+## look of a 4-player screen, recreated with our own art (never
 ## their assets). Drag the handle, or tap anywhere on the track, and
 ## the striker slides left/right along the baseline. Board-drag
 ## positioning keeps working too — this is an additional control, not
