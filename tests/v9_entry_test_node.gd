@@ -244,7 +244,9 @@ func _test_guest_reaches_home() -> void:
 	_new_main()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("v9 entry B: fresh install shows the entry screen", entry_ok)
-	_check("v9 entry B: entry screen shows before home", _main._home == null)
+	# v10.3 HOME-FIRST: home is already up behind the entry
+	# overlay — the entry screen is the gate, not a pre-home wall.
+	_check("v9 entry B: entry screen overlays home (home-first)", _main._home != null)
 	_check("v9 entry B: entry screen is not the auth screen", _main._auth == null)
 	if not entry_ok:
 		return
@@ -252,8 +254,13 @@ func _test_guest_reaches_home() -> void:
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("v9 entry B: Guest reaches home", home_ok)
 	_check("v9 entry B: the Guest choice is remembered", Save.entry_choice_made)
-	_check("v9 entry B: Guest gets the anonymous session", Accounts.is_anonymous())
-	_check("v9 entry B: anon session persisted across restarts", Save.session_refresh_token != "" and Save.account_id == Supabase.user_id)
+	# v10.3: the anonymous sign-in settles while the entry overlay
+	# is still up (modal) — wait for it instead of checking the
+	# instant home appears.
+	var anon_ok := await _wait_for_condition(func() -> bool: return Accounts.is_anonymous(), 10.0)
+	_check("v9 entry B: Guest gets the anonymous session", anon_ok)
+	var persisted_ok := await _wait_for_condition(func() -> bool: return Save.session_refresh_token != "" and Save.account_id == Supabase.user_id, 10.0)
+	_check("v9 entry B: anon session persisted across restarts", persisted_ok)
 
 # --- C: taken name refused, suggestion offered, suggestion claims ---
 func _test_taken_name() -> void:
@@ -267,16 +274,23 @@ func _test_taken_name() -> void:
 	if not entry_ok:
 		return
 	(_main._entry._google_button as Button).pressed.emit()
-	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("v9 entry C: owner reaches home after Google sign-in", home_ok)
-	_check("v9 entry C: owner claimed their provider name", Save.player_name == "TakenName", Save.player_name)
+	# v10.3: home is already up behind the entry overlay, so "home
+	# exists" does NOT mean the sign-in finished — wait for the entry
+	# overlay to be dismissed (that only happens when the sign-in
+	# completes) and for the name to land.
+	var signed_in_ok := await _wait_for_condition(func() -> bool: return _main._entry == null, 20.0)
+	_check("v9 entry C: owner reaches home after Google sign-in", signed_in_ok and _main._home != null)
+	var name_ok := await _wait_for_condition(func() -> bool: return Save.player_name == "TakenName", 10.0)
+	_check("v9 entry C: owner claimed their provider name", name_ok, Save.player_name)
 	_check("v9 entry C: owner needed no name-pick screen", _main._name_sheet == null)
 	# C2: a DIFFERENT Gmail whose provider name is already taken.
 	_mock_as("second-player@gmail.com", "TakenName")
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
-	entry_ok = await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	# v10.3: the fresh launch builds a full home before the entry
+	# overlay, so the entry can take longer to appear — give it 20 s.
+	entry_ok = await _wait_for_condition(func() -> bool: return _main._entry != null, 20.0)
 	_check("v9 entry C: second sign-in shows the entry screen", entry_ok)
 	if not entry_ok:
 		return
@@ -298,8 +312,10 @@ func _test_taken_name() -> void:
 	_check("v9 entry C: suggestion re-offered after the refusal", _main._name_sheet != null and _main._name_sheet._field.text == "TakenName 2", _main._name_sheet._field.text if _main._name_sheet != null else "")
 	# The suggested variant claims and reaches home.
 	_find_button(_main._name_sheet, "Save").pressed.emit()
-	home_ok = await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("v9 entry C: suggested variant claims and reaches home", home_ok)
+	# v10.3: home is already up behind the sheet, so "home exists"
+	# does NOT mean the claim finished — wait for the name to land.
+	var variant_ok := await _wait_for_condition(func() -> bool: return Save.player_name == "TakenName 2", 20.0)
+	_check("v9 entry C: suggested variant claims and reaches home", variant_ok and _main._home != null)
 	_check("v9 entry C: claimed name is the suggested variant", Save.player_name == "TakenName 2", Save.player_name)
 
 # --- D: fresh Google sign-in restores the linked name ---
@@ -314,22 +330,28 @@ func _test_restore_linked_name() -> void:
 	if not entry_ok:
 		return
 	(_main._entry._google_button as Button).pressed.emit()
-	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("v9 entry D: seed sign-in reaches home", home_ok)
-	_check("v9 entry D: seed sign-in claimed the name", Save.player_name == "RestoredName", Save.player_name)
+	# v10.3: home is already up behind the entry overlay — wait for
+	# the overlay to be dismissed (sign-in done) and the name to land.
+	var seed_ok := await _wait_for_condition(func() -> bool: return _main._entry == null, 20.0)
+	_check("v9 entry D: seed sign-in reaches home", seed_ok and _main._home != null)
+	var seed_name_ok := await _wait_for_condition(func() -> bool: return Save.player_name == "RestoredName", 10.0)
+	_check("v9 entry D: seed sign-in claimed the name", seed_name_ok, Save.player_name)
 	# D2: a fresh install signs in with the SAME Gmail — the linked
 	# name comes back and the name-pick screen is skipped.
 	_mock_as("restored@gmail.com", "RestoredName")
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
-	entry_ok = await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	# v10.3: the fresh launch builds a full home before the entry
+	# overlay, so the entry can take longer to appear — give it 20 s.
+	entry_ok = await _wait_for_condition(func() -> bool: return _main._entry != null, 20.0)
 	_check("v9 entry D: restore sign-in shows the entry screen", entry_ok)
 	if not entry_ok:
 		return
 	(_main._entry._google_button as Button).pressed.emit()
-	home_ok = await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("v9 entry D: restore sign-in reaches home", home_ok)
+	# v10.3: wait for the overlay to be dismissed (sign-in done).
+	var restore_ok := await _wait_for_condition(func() -> bool: return _main._entry == null, 20.0)
+	_check("v9 entry D: restore sign-in reaches home", restore_ok and _main._home != null)
 	_check("v9 entry D: linked name restored, not re-picked", Save.player_name == "RestoredName", Save.player_name)
 	_check("v9 entry D: name-pick screen skipped on restore", _main._name_sheet == null)
 	_check("v9 entry D: Gmail restored with the name", Save.account_gmail == "restored@gmail.com", Save.account_gmail)

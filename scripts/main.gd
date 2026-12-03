@@ -170,6 +170,11 @@ func _ready() -> void:
 	# fall back (Dec 3: the chooser read "unavailable" on the phone
 	# because the plugin methods were never registered — see the
 	# Java fix — and every tap fell back to the external browser).
+	# v10.3: startup diagnostic log — one line per launch milestone,
+	# appended + flushed to user://startup-log.txt, so a future exit
+	# leaves its last step behind. Logging must never break launch:
+	# any failure here is swallowed silently.
+	_log_launch("launch start")
 	_launch_started_msec = Time.get_ticks_msec()
 	print("[GOOGLE] startup: native chooser available=%s (%s)" % [
 		str(Accounts.native_google_available()),
@@ -180,6 +185,7 @@ func _ready() -> void:
 	# round: from the very first frame the player sees OUR logo +
 	# loading only, never a third-party splash.
 	await _show_intro()
+	_log_launch("intro done")
 	# v10.1: the watchdog may have forced home while the intro was
 	# playing (a stuck intro) — the launch tail must not clear it.
 	if _launch_watchdog_fired:
@@ -217,15 +223,35 @@ func _ready() -> void:
 			_auth.show_notice("Your sign-in expired — sign in again to restore your coins and level.")
 			return
 	elif EntryScreen.needs_entry_screen():
-		# Fresh install, no established identity: the login-choice
-		# screen — Google first, Guest second, never a wall. The
-		# launch continues from the player's choice (Guest ->
-		# _continue_launch; Google -> name-pick when needed, then
-		# home). The loading screen stays mounted underneath; the
-		# entry screen covers it.
+		# v10.3 HOME-FIRST (user rule: change nothing else — only
+		# the startup order): on a fresh install the intro used to
+		# hand off to the loading screen and the entry screen, and
+		# the game exited on the phone right there (loading/entry
+		# never appeared). Now home goes up FIRST, and the entry
+		# screen mounts OVER home — the same screen, same buttons,
+		# same wording, only what sits behind it changed. The
+		# anonymous sign-in runs after the player's choice, never
+		# before home is on screen. Native plugin init (Ads SDK
+		# etc.) already happens inside _show_home, AFTER home is
+		# up — never before it.
+		_log_launch("fresh: home first, then entry overlay")
+		_show_home()
 		_show_entry()
 		return
 	await _continue_launch()
+
+## v10.3: append one launch milestone line to
+## user://startup-log.txt and flush it at once, so the log survives
+## even if the app exits right after. Never throws: a logging
+## failure is swallowed, launch always continues.
+func _log_launch(step: String) -> void:
+	var f := FileAccess.open("user://startup-log.txt", FileAccess.READ_WRITE)
+	if f == null:
+		return
+	f.seek_end()
+	f.store_string("%s %s\n" % [Time.get_datetime_string_from_system(false, true), step])
+	f.flush()
+	f.close()
 
 ## The launch tail after identity is settled (session restored, or
 ## the entry choice made, or no gate at all): anonymous sign-in when
@@ -238,7 +264,11 @@ func _continue_launch() -> void:
 		# NOT fatal: the player still reaches home and plays locally
 		# (bot games need no identity at all); the next online tap
 		# retries the sign-in and says so plainly when offline.
-		_loading.set_status("Signing you in…")
+		# v10.3: guard — the home-first path (and the v10.1 entry
+		# fallback) can reach here with no loading screen at all;
+		# never touch a null _loading.
+		if is_instance_valid(_loading):
+			_loading.set_status("Signing you in…")
 		var anon := await Accounts.ensure_anonymous_session()
 		# v10.1: the launch watchdog may have forced home while this
 		# await was out (slow network) — the loading screen is gone
@@ -469,7 +499,51 @@ func _show_entry() -> void:
 func _on_entry_guest_chosen() -> void:
 	Save.entry_choice_made = true
 	Save.save()
+	# v10.3: home-first fresh launch — home is already up behind
+	# the entry overlay. The overlay stays up while the anonymous
+	# sign-in settles (like the old loading screen did): the player
+	# cannot reach home buttons mid-sign-in, so no other identity
+	# flow can start under it. A 15 s backstop dismisses it no
+	# matter what — the overlay must never strand the player.
+	# The old loading-screen tail below is untouched and still
+	# runs when home is NOT up.
+	if _home != null and is_instance_valid(_home):
+		_dismiss_entry_after_anon_or_timeout()
+		return
 	_continue_launch()
+
+## v10.3: dismiss the entry overlay once the anonymous sign-in
+## settles, and start listening for friends then. Called without
+## await (fire-and-forget at the call site) but awaited inside:
+## the overlay is the modal guard while the sign-in is in flight,
+## so the sign-in can never land after the player moved on to
+## another identity — the fire-and-forget version let a late anon
+## write clobber a later Google sign-in (and the test resets).
+func _dismiss_entry_after_anon_or_timeout() -> void:
+	# Backstop: dismiss after 15 s even if the sign-in hangs.
+	_dismiss_entry_after_timeout()
+	var anon := await Accounts.ensure_anonymous_session()
+	_dismiss_entry_overlay()
+	if not bool(anon.get("ok", false)):
+		push_warning("Anonymous sign-in failed after home (%s) — continuing local-only." % String(anon.get("error", "?")))
+		_log_launch("anon sign-in failed: %s" % String(anon.get("error", "?")))
+		return
+	_log_launch("anon sign-in ok")
+	Friends.start_listening()
+
+## v10.3: the 15 s backstop for the Guest overlay — dismisses it
+## even if the anonymous sign-in never answers. Idempotent with
+## the anon path above: whichever runs first dismisses.
+func _dismiss_entry_after_timeout() -> void:
+	await get_tree().create_timer(15.0).timeout
+	_dismiss_entry_overlay()
+
+## v10.3: dismiss the entry overlay if it is still up. Idempotent
+## — safe to call from both the anon path and the timeout path.
+func _dismiss_entry_overlay() -> void:
+	if _entry != null and is_instance_valid(_entry):
+		_entry.queue_free()
+		_entry = null
 
 ## "Sign in with Gmail + code instead": the full auth screen takes
 ## it from here (SIGN IN tab). A Google return still pending is

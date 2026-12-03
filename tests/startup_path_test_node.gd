@@ -192,17 +192,23 @@ func _run() -> void:
 	await _test_watchdog_forces_home()
 	_finish()
 
-# --- launch: intro -> loading -> entry, Main alive throughout ---
+# --- launch: intro -> home -> entry overlay, Main alive throughout ---
+# v10.3 HOME-FIRST: on a fresh install home goes up right after the
+# intro and the entry screen mounts OVER it (same screen, same
+# buttons) — the old loading screen is not on this path any more,
+# and home IS shown before the player chooses (the entry overlay
+# is the gate, not the loading screen).
 func _test_launch_path() -> void:
 	_reset_save_fresh()
 	_new_main()
-	# The loading screen mounts after the 2.5 s intro — wait for it.
-	var loading_ok := await _wait_for_condition(func() -> bool: return _main != null and _main._loading != null, 10.0)
-	_check("startup: loading screen shows on a fresh install", loading_ok)
-	_check("startup: Main is still alive at the loading screen (no exit)", _main != null and is_instance_valid(_main))
+	# Home mounts after the 2.5 s intro — wait for it.
+	var home_ok := await _wait_for_condition(func() -> bool: return _main != null and _main._home != null, 10.0)
+	_check("startup: home shows on a fresh install (home-first)", home_ok)
+	_check("startup: Main is still alive at home (no exit)", _main != null and is_instance_valid(_main))
+	_check("startup: no loading screen on a fresh install (home-first)", _main == null or _main._loading == null)
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main != null and _main._entry != null, 10.0)
 	_check("startup: entry screen is reached (no exit, no blank screen)", entry_ok)
-	_check("startup: home is NOT shown before the player chooses", _main._home == null)
+	_check("startup: home IS shown before the player chooses (entry overlays it)", _main._home != null)
 	_check("startup: auth screen is NOT shown at launch", _main._auth == null)
 	_check("startup: the launch watchdog did not have to fire", not _main._launch_watchdog_fired)
 	if entry_ok:
@@ -219,7 +225,11 @@ func _test_guest_reaches_home() -> void:
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("startup: Guest reaches home", home_ok)
 	_check("startup: the Guest choice is remembered", Save.entry_choice_made)
-	_check("startup: Guest gets the anonymous session", Accounts.is_anonymous())
+	# v10.3: the anonymous sign-in settles while the entry overlay
+	# is still up (modal, like the old loading screen) — wait for
+	# it instead of checking the instant home appears.
+	var anon_ok := await _wait_for_condition(func() -> bool: return Accounts.is_anonymous(), 10.0)
+	_check("startup: Guest gets the anonymous session", anon_ok)
 	_check("startup: watchdog never fired on the Guest path", not _main._launch_watchdog_fired)
 
 # --- native Google (mocked chooser): entry -> home, no browser ---
@@ -234,11 +244,16 @@ func _test_native_google_reaches_home() -> void:
 	if not entry_ok:
 		return
 	(_main._entry._google_button as Button).pressed.emit()
-	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("startup: native Google sign-in reaches home", home_ok)
+	# v10.3: home is already up behind the entry overlay, so "home
+	# exists" does NOT mean the sign-in finished — wait for the entry
+	# overlay to be dismissed (that only happens when the sign-in
+	# completes).
+	var signed_in_ok := await _wait_for_condition(func() -> bool: return _main._entry == null, 20.0)
+	_check("startup: native Google sign-in reaches home", signed_in_ok and _main._home != null)
 	_check("startup: the native chooser was called exactly once", _mock.calls == 1, "calls=%d" % _mock.calls)
 	_check("startup: no browser return is pending after the native sign-in", not Accounts.is_return_pending())
-	_check("startup: the Google account is linked", Save.account_gmail == "startup-player@gmail.com", Save.account_gmail)
+	var gmail_ok := await _wait_for_condition(func() -> bool: return Save.account_gmail == "startup-player@gmail.com", 10.0)
+	_check("startup: the Google account is linked", gmail_ok, Save.account_gmail)
 
 # --- no external browser: blocked path refuses, failed native shows an error ---
 func _test_no_external_browser() -> void:

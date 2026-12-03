@@ -210,7 +210,12 @@ func _test_intro_unit() -> void:
 	intro4.queue_free()
 	await _frames(2)
 
-# --- B + C: launch order + the real loading bar, via the real Main ---
+# --- B + C: launch order (home-first) + the real loading bar ---
+# v10.3 HOME-FIRST: on a fresh install the order is intro -> home
+# -> entry overlay (no loading screen at launch). The loading
+# screen itself still exists — it is mounted here directly via
+# Main._show_loading (the same call the match flows use) so the
+# bar checks keep their coverage.
 func _test_launch_order_and_bar() -> void:
 	_reset_save_fresh()
 	_new_main()
@@ -221,26 +226,25 @@ func _test_launch_order_and_bar() -> void:
 	_check("v10 launch B: no entry screen before the intro ends",
 		_main._entry == null)
 	_check("v10 launch B: no home before the intro ends", _main._home == null)
-	# Loading vs entry: whichever appears first wins — _ready creates
-	# loading, then entry, in the same breath, so a slow poll can see
-	# both at once. Record the first sighting, not a later snapshot.
-	_first_screen = ""
-	var loading_ok := await _wait_for_condition(func() -> bool:
-		if _main._loading != null:
-			_first_screen = "loading"
-			return true
-		if _main._entry != null:
-			_first_screen = "entry"
-			return true
-		return false, 10.0)
-	_check("v10 launch B: the loading screen follows the intro", loading_ok)
-	_check("v10 launch B: loading appears before the entry screen",
-		loading_ok and _first_screen == "loading", _first_screen)
-	_check("v10 launch B: the intro is gone once loading shows",
+	# Home vs entry: home appears first, entry overlays it — the
+	# entry screen is the gate, not a pre-home wall.
+	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 10.0)
+	_check("v10 launch B: home follows the intro (home-first)", home_ok)
+	_check("v10 launch B: the intro is gone once home shows",
 		not _has_intro_child())
+	_check("v10 launch B: no loading screen on a fresh install (home-first)",
+		_main._loading == null)
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	_check("v10 launch B: the entry screen follows home (overlay)", entry_ok)
+	_check("v10 launch B: home IS up before the entry choice (entry overlays it)",
+		_main._home != null)
+	# --- C: the bar, on a loading screen mounted directly ---
+	# (Main._show_loading clears home/entry — the same call the
+	# match flows use — so the bar is driven exactly as the game
+	# drives it.)
+	_main._show_loading("LOADING GAME", "Starting…")
 	_check("v10 launch B: loading screen carries the maker's name",
 		BmsBrand.has_brand_text(_main._loading))
-	# --- C: the bar, on that same loading screen ---
 	_main._loading.set_progress(0.6)
 	await get_tree().create_timer(1.5).timeout
 	_check("v10 launch C: bar climbs toward a real step target",
@@ -257,13 +261,6 @@ func _test_launch_order_and_bar() -> void:
 	_main._loading.set_progress(-1.0)
 	_check("v10 launch C: progress clamps below at 0.0",
 		_main._loading._target == 0.0, str(_main._loading._target))
-	# --- B (tail): the entry screen comes after loading ---
-	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
-	_check("v10 launch B: the entry screen follows loading", entry_ok)
-	_check("v10 launch B: no home before the entry choice",
-		_main._home == null)
-	_check("v10 launch B: loading stays mounted under the entry screen",
-		_main._loading != null)
 	await _free_main()
 
 # --- D: boot splash config ---
