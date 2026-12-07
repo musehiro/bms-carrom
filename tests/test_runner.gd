@@ -2159,14 +2159,15 @@ func _test_striker_slider() -> void:
 	_check("slider: track clears the power bar (1118 < 1126)", StrikerSlider.STRIP_BOTTOM < 1126.0)
 	# v10.4 (user 2026-12-07: the slider sits too close to the
 	# board on his tall phone — move it much further down): the
-	# strip centres in the free band between the board and the
+	# strip drops into the free band between the board and the
 	# power bar. On a 1280 screen it stays exactly at the design
-	# Y (top 968, track 1043); on his 1640 phone it drops 180 px
-	# (top 1148, track 1223) and still clears the power bar.
+	# Y (top 968, track 1043); on his 1640 phone it drops 270 px
+	# (top 1238, track 1313) and still clears the power bar.
+	# Second ask the same day (still too close): share 0.5 -> 0.75.
 	_check("slider: 1280 screen strip top stays 968", _approx(StrikerSlider.strip_top_for_viewport(1280.0), 968.0, 0.01))
-	_check("slider: 1640 phone strip drops to 1148", _approx(StrikerSlider.strip_top_for_viewport(1640.0), 1148.0, 0.01))
-	_check("slider: 1640 strip bottom (1298) clears power bar top (1486)", StrikerSlider.strip_top_for_viewport(1640.0) + 150.0 < 1640.0 - 154.0)
-	_check("slider: 1640 track (1223) sits well below board shadow (967)", StrikerSlider.strip_top_for_viewport(1640.0) + StrikerSlider.TRACK_Y_LOCAL > 967.0 + 150.0)
+	_check("slider: 1640 phone strip drops to 1238", _approx(StrikerSlider.strip_top_for_viewport(1640.0), 1238.0, 0.01))
+	_check("slider: 1640 strip bottom (1388) clears power bar top (1486)", StrikerSlider.strip_top_for_viewport(1640.0) + 150.0 < 1640.0 - 154.0)
+	_check("slider: 1640 track (1313) sits well below board shadow (967)", StrikerSlider.strip_top_for_viewport(1640.0) + StrikerSlider.TRACK_Y_LOCAL > 967.0 + 150.0)
 	s.free()
 
 ## v9-home / v9-match / v9-motion scene suites (merge wiring — the

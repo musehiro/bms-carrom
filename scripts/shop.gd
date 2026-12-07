@@ -212,8 +212,8 @@ const ITEM_CARD_RECTS := {
 	"boards": [Rect2(14, 274, 209, 309), Rect2(227, 274, 207, 309), Rect2(439, 274, 207, 309),
 		Rect2(14, 583, 209, 317), Rect2(227, 583, 207, 317), Rect2(439, 583, 207, 317),
 		Rect2(227, 900, 207, 320)],
-	"strikers": [Rect2(13, 257, 171, 322), Rect2(188, 257, 169, 322), Rect2(362, 257, 170, 322), Rect2(536, 257, 170, 322),
-		Rect2(59, 594, 198, 346), Rect2(263, 594, 198, 346), Rect2(463, 594, 198, 346)],
+	"strikers": [Rect2(22, 271, 166, 242), Rect2(195, 271, 164, 242), Rect2(368, 271, 166, 242), Rect2(541, 271, 165, 242),
+		Rect2(68, 532, 193, 265), Rect2(270, 532, 189, 265), Rect2(469, 532, 187, 265)],
 	"pucks": [Rect2(10, 264, 318, 269), Rect2(331, 264, 320, 269),
 		Rect2(10, 533, 318, 264), Rect2(331, 533, 320, 264),
 		Rect2(10, 797, 318, 279), Rect2(331, 797, 320, 279)]}
@@ -229,15 +229,18 @@ const ITEM_PAGE_TEXTURES := {
 ## + button + separations + the panel's 20 px vertical margins),
 ## and Godot grows a card past its rect when the content is
 ## taller, so the thumbs are sized to FIT the rect with a few px
-## slack (measured: thumb 150 boards overflows to 299). The
-## strikers rects are TALLER than the content needs (row 1: 320
-## vs ~253 content; row 2: 344 vs ~318) — the VBox centres the
-## content in the extra space, so the thumbs stay 80/145 like the
-## drawn art. Pucks are horizontal cards (thumb = the square art
-## at the left).
+## slack (measured: thumb 150 boards overflows to 299). The old
+## strikers rects were TALLER than the content needs (row 1: 320
+## vs ~253 content; row 2: 344 vs ~318) — the VBox centred the
+## content in the extra space, so the thumbs stayed 80/145 like
+## the drawn art. The bright-arena remake (Dec 7 evening) drew
+## SHORTER strikers frames (row 1: 242, row 2: 265), so the
+## thumbs shrank to fit them (65/88, content ~238/~261, a few
+## px slack) — the art reads a little smaller on that tab.
+## Pucks are horizontal cards (thumb = the square art at the left).
 const ITEM_THUMB_H := {
 	"boards": [120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0],
-	"strikers": [80.0, 80.0, 80.0, 80.0, 145.0, 145.0, 145.0],
+	"strikers": [65.0, 65.0, 65.0, 65.0, 88.0, 88.0, 88.0],
 	"pucks": [170.0, 170.0, 170.0, 170.0, 170.0, 170.0]}
 ## Name font per tab: strikers row-1 cards are only ~170 wide,
 ## so "Golden Striker" needs 15 px to stay on one line (at 17 px
