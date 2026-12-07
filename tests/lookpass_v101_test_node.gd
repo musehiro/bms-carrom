@@ -507,8 +507,8 @@ func _test_4p_pot_pill_clear_of_turn_pill() -> void:
 	var pill := ms4._opp_panel.get_node_or_null("OppBox/PotPill") as Control
 	var turn_r := ms4._turn_pill.get_global_rect()
 	var panel_r := ms4._opp_panel.get_global_rect()
-	_check("lookpass: 4p turn pill rides lower (top 244)",
-		absf(ms4._turn_pill.offset_top - 244.0) < 1.0, str(ms4._turn_pill.offset_top))
+	_check("lookpass: 4p turn pill rides lower (top 274)",
+		absf(ms4._turn_pill.offset_top - 274.0) < 1.0, str(ms4._turn_pill.offset_top))
 	_check("lookpass: 4p top panel ends above the turn pill",
 		panel_r.end.y <= turn_r.position.y + 1.0, "panel end %s turn top %s" % [str(panel_r.end.y), str(turn_r.position.y)])
 	if pill != null:

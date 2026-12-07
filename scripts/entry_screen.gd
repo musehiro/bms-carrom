@@ -89,11 +89,16 @@ func _ready() -> void:
 	UiKit.full_rect(scroll)
 	scroll.offset_left = 24
 	scroll.offset_right = -24
-	scroll.offset_top = 24
+	# v10.5 top drop (Dec 7, boss — same 30 px as match/home/shop):
+	# the phone's top layer hid the top of the entry screen, which
+	# started at y=24. It now starts at y=54. The root minimum below
+	# is reduced by the same 30 px (vp.y-78) so the content still
+	# fits without scrolling.
+	scroll.offset_top = 54
 	scroll.offset_bottom = -24
 	add_child(scroll)
 	var root := VBoxContainer.new()
-	root.custom_minimum_size = Vector2(content_w, vp.y - 48.0)
+	root.custom_minimum_size = Vector2(content_w, vp.y - 78.0)
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Look pass (v10.1): 16, not 18 — the top spacer below adds one
 	# more separation gap to the stack, and the look test pins the

@@ -272,9 +272,18 @@ func _page_scale() -> Vector2:
 	var s: float = minf(size.x / 720.0, size.y / 1280.0)
 	return Vector2(s, s)
 
+## v10.5 top drop (Dec 7, boss — same 30 px as match/home/entry):
+## the phone's top layer (status bar ~40 px) hid the top of the
+## shop page's baked-in header (SHOP logo + tabs), which started at
+## y=0. The whole page (image + every overlay rect — tabs, balance
+## pill, BACK, cards — all derive from this origin) now starts at
+## y=30, so the header clears it and everything stays aligned. The
+## bottom 30 px of the page image (arena floor) is cut, and the
+## arena background shows through the 30 px strip at the top — the
+## same bright arena, so the seam is invisible.
 func _page_origin() -> Vector2:
 	var s := _page_scale().x
-	return Vector2((size.x - 720.0 * s) * 0.5, 0.0)
+	return Vector2((size.x - 720.0 * s) * 0.5, 30.0)
 
 func _scaled_rect(r: Rect2) -> Rect2:
 	var s := _page_scale()

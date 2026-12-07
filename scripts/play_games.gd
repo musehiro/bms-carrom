@@ -93,15 +93,23 @@ func _ready() -> void:
 	add_child(_achievements_client)
 	add_child(_leaderboards_client)
 	_sign_in_client.user_authenticated.connect(_on_authenticated)
-	# v10.4 shopfix (Dec 7): the plugin init used to run HERE, inside
-	# _ready — during the engine boot splash, before the game drew a
-	# single frame. The JNI calls into Play Services can stall the
-	# main thread for seconds on a low-end phone, so the boot splash
-	# froze for ~11 s and the app was killed before the intro ever
-	# played. Init is now deferred to the first idle frame, after the
-	# intro is already on screen; the game plays fine without Play
-	# Games until then (buttons toast when it is not ready yet).
-	call_deferred("_init_plugin")
+	# v10.5 lazy init (Dec 7): NO Play Games init at startup, ever.
+	# The old v10.4 "defer to the first idle frame" still ran
+	# GodotPlayGameServices.initialize() — a synchronous JNI bind
+	# into Play Services — during the intro, so the intro froze
+	# mid-animation and the app was killed before any screen showed
+	# (the Dec 7 crash: intro frozen, app killed, user could not get
+	# in at all). The game plays fine without Play Games, so init
+	# happens ONLY when a Play Games feature is actually tapped
+	# (Leaderboard / Achievements — see ensure_available()): the
+	# bind then runs on a user tap, after the game is fully up, when
+	# Play Services is warm. Never during boot, intro, loading or
+	# home. Buttons toast while it is unavailable, as before.
+
+## Lazy Play Games init (v10.5, see _ready): initialise the plugin
+## the FIRST time a Play Games feature is tapped, and only then.
+## Returns true when Play Games is usable now. Idempotent — a second
+## call is a no-op. Never called during startup.
 
 ## Deferred Play Games plugin init (see _ready): initialise the
 ## plugin, then do the one silent sign-in check (PGS v2: reports
@@ -125,6 +133,16 @@ func _init_plugin() -> void:
 
 func is_available() -> bool:
 	return _plugin_live or _mock_mode
+
+## v10.5 lazy init: start the Play Games plugin the first time a
+## Play Games feature is tapped (Leaderboard / Achievements), and
+## only then — never during startup. Returns true when Play Games
+## is usable now (already live, or the init just succeeded).
+func ensure_available() -> bool:
+	if is_available():
+		return true
+	_init_plugin()
+	return is_available()
 
 func is_signed_in() -> bool:
 	return _signed_in

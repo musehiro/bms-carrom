@@ -1062,7 +1062,11 @@ func _show_home() -> void:
 	# v9-home: tapping the avatar opens the profile screen.
 	_home.profile_requested.connect(_show_profile)
 	_home.nav_leaderboard.connect(func() -> void:
-		if PlayGames.is_available():
+		# v10.5 lazy Play Games init: the plugin starts on this tap
+		# (never at startup — the Dec 7 intro-freeze crash). If the
+		# bind just succeeded, the leaderboard opens at once; if it
+		# is still unavailable, the player gets the toast, as before.
+		if PlayGames.ensure_available():
 			PlayGames.show_leaderboard()
 		else:
 			_toast("Leaderboard needs Google Play Games"))
@@ -1070,7 +1074,8 @@ func _show_home() -> void:
 	_home.nav_equipment.connect(_open_equipment)
 	_home.nav_store.connect(func() -> void: _open_shop_at("strikers"))
 	_home.achievements_chosen.connect(func() -> void:
-		if PlayGames.is_available():
+		# v10.5 lazy Play Games init (same as the leaderboard above).
+		if PlayGames.ensure_available():
 			PlayGames.show_achievements()
 		else:
 			_toast("Achievements need Google Play Games"))
@@ -1099,18 +1104,17 @@ func _show_home() -> void:
 	_home.invite_send_chosen.connect(_on_invite_send_chosen)
 	_home.group_invite_send_chosen.connect(_on_group_invite_send_chosen)
 	_home.refresh()
-	# F9 backstop: if home is reached without the loading path (e.g.
-	# shot mode, or a future flow), initialise the SDK here — still
-	# after login, never before registration. Idempotent no-op if the
-	# loading path already ran it.
-	# v10.4 shopfix (Dec 7): DEFERRED — Ads.call_deferred("warm_up")
-	# runs after home's first frame renders. A direct initialize_sdk()
-	# here would block the main thread on the Play Services bind
-	# BEFORE home ever drew, freezing the launch on a low-end phone
-	# (the Dec 7 crash: intro frozen, app killed). warm_up() itself
-	# calls initialize_sdk() first, then preloads the interstitial,
-	# so this one deferred call covers both.
-	Ads.call_deferred("warm_up")
+	# v10.5 lazy Ads init (Dec 7): NO Ads init on home, ever. The
+	# old deferred warm_up still ran MobileAds.initialize() — a
+	# synchronous Play Services bind — right after home's first
+	# frame, so on a low-RAM phone home could freeze the same way
+	# the intro did (the Dec 7 crash). The SDK now starts only on
+	# the first real ad use (show_rewarded / maybe_show_interstitial
+	# / show_match_banner each call initialize_sdk() first, and it
+	# is idempotent). The interstitial preload that warm_up did is
+	# covered by the F12 load-on-demand path in
+	# maybe_show_interstitial. No ads are shown before registration
+	# either way (the v9 ad gate in ads.gd still applies).
 	# v10 ads: no banner ads anywhere (policy) — the home screen shows
 	# no banner; rewarded + interstitial only, as wired in ads.gd.
 	# §11 presence: back on home = "online" (heartbeat goes out now).

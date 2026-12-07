@@ -244,6 +244,11 @@ func show_rewarded(reason: String) -> void:
 	if not _ads_allowed():
 		rewarded_failed.emit(reason)
 		return
+	# v10.5 lazy Ads init: the SDK starts on this first ad use
+	# (never at startup/home — the same Play Services bind that
+	# froze the Dec 7 launch). Idempotent; the home warm_up call
+	# is gone, so this is the init point for rewarded ads.
+	initialize_sdk()
 	_rewarded_reason = reason
 	if _simulated or not _is_plugin_live():
 		_simulate_rewarded()
@@ -409,6 +414,9 @@ func maybe_show_interstitial() -> bool:
 		return false
 	if Save.interstitial_counter % AdsConfig.INTERSTITIAL_EVERY_N_MATCHES != 0:
 		return false
+	# v10.5 lazy Ads init (same as show_rewarded): the SDK starts
+	# on this first interstitial use, never at startup/home.
+	initialize_sdk()
 	# Loads + shows one interstitial. Returns true if an ad was attempted.
 	if _simulated or not _is_plugin_live():
 		print("[Ads] Simulated interstitial (editor/desktop).")

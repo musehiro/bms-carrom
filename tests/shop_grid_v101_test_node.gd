@@ -250,13 +250,18 @@ func _check_image_page(shop: Control, tab: String) -> void:
 ## Every live card sits at its measured rect (ITEM_CARD_RECTS),
 ## covering the drawn card underneath it; the 7th card (boards /
 ## strikers) is centred, and every card is inside the viewport.
+## v10.5 top drop: the whole page (image + overlays) starts 30 px
+## lower (the phone's top layer), so the expected rect is the
+## measured image rect shifted by the page origin — the cards still
+## cover the drawn frames exactly, just 30 px lower on screen.
 func _check_card_rects(shop: Control, tab: String, items: Array) -> void:
 	var rects: Array = ShopScreen.ITEM_CARD_RECTS[tab]
+	var origin: Vector2 = (shop as ShopScreen)._page_origin()
 	var ok := true
 	var detail := ""
 	for i in items.size():
 		var card := _find_named(shop, "ShopCard_" + String(items[i]["id"])) as Control
-		var want: Rect2 = rects[i]
+		var want: Rect2 = Rect2((rects[i] as Rect2).position + origin, (rects[i] as Rect2).size)
 		if card == null:
 			ok = false
 			detail += "%s: missing; " % String(items[i]["id"])

@@ -275,11 +275,18 @@ func _ready() -> void:
 	UiKit.full_rect(_scroll)
 	_scroll.offset_left = 20
 	_scroll.offset_right = -20
-	_scroll.offset_top = 14
+	# v10.5 top drop (Dec 7, boss — same 30 px as match/entry/shop):
+	# the phone's top layer (status bar ~40 px) hid the top of the
+	# home's top bar (avatar + coins), which started at y=14. The
+	# scroll now starts at y=44, so the top bar clears it. The hero
+	# (EXPAND_FILL) absorbs the 30 px on tall phones; _fit_root_height
+	# below is reduced by the same 30 px so the home still fits
+	# without scrolling.
+	_scroll.offset_top = 44
 	# v101-home: the bottom nav + banner slot are a FIXED footer
 	# (the reference home's fixed bottom nav — built at the end of
 	# _ready, below the scroll), so the scroll ends 202 px above the
-	# viewport bottom (14 margin + 96 banner + 8 gap + 84 nav) and
+	# viewport bottom (44 margin + 96 banner + 8 gap + 84 nav) and
 	# the nav stays visible while the modes scroll.
 	_scroll.offset_bottom = -202
 	add_child(_scroll)
@@ -857,9 +864,9 @@ func _fit_root_height() -> void:
 	var vp := get_viewport()
 	if vp == null:
 		return
-	# v101-home: the scroll viewport is the window minus the 14 px
+	# v101-home: the scroll viewport is the window minus the 44 px
 	# top margin and the 202 px fixed footer (see _ready), so the
-	# root minimum is the viewport minus 216 — the hero still grows
+	# root minimum is the viewport minus 246 — the hero still grows
 	# into the slack on tall screens, and when the banners push the
 	# content taller the ScrollContainer takes over.
 	# NEON fit (2026-12-03): the linked home (no SAVE banner) must fit
@@ -869,7 +876,7 @@ func _fit_root_height() -> void:
 	# modes 100 (not 108), mode rows 90 (not 96), root separation 7
 	# (not 8). If a future change pushes the content past 1384, the
 	# home scrolls — re-check the render, don't just accept it.
-	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 216.0))
+	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 246.0))
 
 func refresh() -> void:
 	# v10-tourpass: a new month resets the pass claims (BmsPass does

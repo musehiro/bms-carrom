@@ -1996,13 +1996,40 @@ func _test_perf_fixes() -> void:
 	_check("perf: ads init is idempotent", ads_src.contains("_sdk_initialized"))
 	_check("perf: MobileAds.initialize runs once, in initialize_sdk", ads_src.count("MobileAds.initialize()") == 1)
 	var main_src := _read_text_file("res://scripts/main.gd")
-	# v10.4 shopfix (Dec 7): the AdMob init moved further out — it used
-	# to run in the loading phase (a sync main-thread call that froze
-	# the screen on the intro's last frame and got the app killed on a
-	# low-end phone). Now _show_home defers it to after home's first
-	# frame via warm_up; the rule stays "never before the player sees
-	# a screen", only the mechanism is later and safer.
-	_check("perf: main warms up ads only after home's first frame", main_src.contains("Ads.call_deferred(\"warm_up\")") and not main_src.contains("\n\tAds.initialize_sdk()\n"))
+	# v10.5 lazy Ads init (Dec 7): the AdMob init moved off home
+	# entirely — the old deferred warm_up still ran
+	# MobileAds.initialize() (a sync Play Services bind) right
+	# after home's first frame, so on a low-RAM phone home could
+	# freeze the same way the intro did (the Dec 7 crash). Now the
+	# SDK starts only on the first real ad use: every ad entry
+	# point (show_rewarded / maybe_show_interstitial /
+	# show_match_banner) calls initialize_sdk() first, and it is
+	# idempotent. The rule stays "never before the player sees a
+	# screen" — only the mechanism is later and safer.
+	_check("perf: main never inits ads at startup/home", not main_src.contains("Ads.call_deferred(\"warm_up\")") and not main_src.contains("\n\tAds.initialize_sdk()\n"))
+	# Lazy init lives in the ad entry points: warm_up (kept for
+	# explicit callers) + show_match_banner + show_rewarded +
+	# maybe_show_interstitial each call initialize_sdk() once.
+	_check("perf: ads entry points lazy-init the SDK", ads_src.count("\n\tinitialize_sdk()") == 4)
+	# v10.5 lazy Play Games init (Dec 7): the plugin must NEVER start
+	# during boot/intro/loading/home — the JNI bind froze the intro
+	# and got the app killed. It starts only on the first Leaderboard
+	# / Achievements tap, via ensure_available().
+	var pg_top_src := _read_text_file("res://scripts/play_games.gd")
+	_check("perf: play games never inits at startup", not pg_top_src.contains("call_deferred(\"_init_plugin\")"))
+	_check("perf: play games lazy-init entry exists", pg_top_src.contains("func ensure_available()"))
+	_check("perf: leaderboard tap lazy-inits play games", main_src.contains("PlayGames.ensure_available()"))
+	# v10.5 top drop (Dec 7, boss): the phone's top layer hid the top
+	# of every page, so the top content on all four main screens drops
+	# 30 px — match HUD, home scroll, entry scroll, shop page origin.
+	var match_top_src := _read_text_file("res://scripts/match.gd")
+	_check("top drop: match HUD drops 30", match_top_src.contains("TOP_HUD_DROP := 30.0") and match_top_src.contains("12 + TOP_HUD_DROP"))
+	var home_top_src := _read_text_file("res://scripts/home.gd")
+	_check("top drop: home scroll drops 30", home_top_src.contains("_scroll.offset_top = 44"))
+	var entry_top_src := _read_text_file("res://scripts/entry_screen.gd")
+	_check("top drop: entry scroll drops 30", entry_top_src.contains("scroll.offset_top = 54"))
+	var shop_top_src := _read_text_file("res://scripts/shop.gd")
+	_check("top drop: shop page drops 30", shop_top_src.contains("return Vector2((size.x - 720.0 * s) * 0.5, 30.0)"))
 	# F12: low-end GPU classifier (pure function — real assertions).
 	# Adapter strings use the real GL_RENDERER form ("Adreno (TM) 710").
 	_check("perf: Adreno 710 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 710"))

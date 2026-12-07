@@ -5,6 +5,17 @@ extends Node2D
 ## --import refresh needed).
 const BmsBrand := preload("res://scripts/bms_brand.gd")
 
+## v10.5 top drop (Dec 7, boss): the phone's top layer (status bar /
+## punch-hole camera, ~40 px on his 720x1640 phone) hid the top of
+## the match HUD — the players pill started at y=12, so its top edge
+## was cut off. The whole top HUD cluster drops 30 px, so the pill
+## starts at y=42, just below the top layer. Same 30 px drop on every
+## page (home, entry, shop) so the top margin balances everywhere.
+## The board top is ~y245 and the 2p assist chip ends at y=250 after
+## the drop (it just touches the board frame); the 4p turn pill
+## already overlaps the board frame by design (see the 2v2 render).
+const TOP_HUD_DROP := 30.0
+
 ## The match scene: board + physics + rules + turns + AI + HUD + result.
 ## Local player is always the bottom seat (seat 0); the opponent is the top
 ## seat (seat 1). Rules player index == seat index; the breaker plays white.
@@ -3156,8 +3167,8 @@ func _build_hud() -> void:
 	_opp_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_opp_panel.offset_left = 16
 	_opp_panel.offset_right = -16
-	_opp_panel.offset_top = 12
-	_opp_panel.offset_bottom = 186 if player_count == 4 else 126
+	_opp_panel.offset_top = 12 + TOP_HUD_DROP
+	_opp_panel.offset_bottom = (186 if player_count == 4 else 126) + TOP_HUD_DROP
 	root.add_child(_opp_panel)
 	var opp_box := VBoxContainer.new()
 	opp_box.name = "OppBox"
@@ -3436,8 +3447,8 @@ func _build_hud() -> void:
 	# ("◉ 400 · Pot ◉ 400 — your team's half ◉ 200" cut in two).
 	# The board top is ~y310, so the band fits at 244–304 with
 	# room to spare; 2p is untouched (panel ends ~y126).
-	_turn_pill.offset_top = 244 if player_count == 4 else 136
-	_turn_pill.offset_bottom = 284 if player_count == 4 else 176
+	_turn_pill.offset_top = (244 if player_count == 4 else 136) + TOP_HUD_DROP
+	_turn_pill.offset_bottom = (284 if player_count == 4 else 176) + TOP_HUD_DROP
 	_turn_pill.offset_left = -200
 	_turn_pill.offset_right = 200
 	root.add_child(_turn_pill)
@@ -3455,10 +3466,10 @@ func _build_hud() -> void:
 	_timer_bar.max_value = 20
 	_timer_bar.show_percentage = false
 	_timer_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_timer_bar.offset_top = 284 if player_count == 4 else 176
+	_timer_bar.offset_top = (284 if player_count == 4 else 176) + TOP_HUD_DROP
 	_timer_bar.offset_left = -140
 	_timer_bar.offset_right = 140
-	_timer_bar.offset_bottom = 298 if player_count == 4 else 190
+	_timer_bar.offset_bottom = (298 if player_count == 4 else 190) + TOP_HUD_DROP
 	_timer_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6, 0))
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = UiKit.GOLD
@@ -3472,7 +3483,7 @@ func _build_hud() -> void:
 	_assist_chip.add_theme_color_override("font_color", Color(0.4, 0.9, 0.5))
 	_assist_chip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_assist_chip.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_assist_chip.offset_top = 304 if player_count == 4 else 196
+	_assist_chip.offset_top = (304 if player_count == 4 else 196) + TOP_HUD_DROP
 	_assist_chip.offset_left = -200
 	_assist_chip.offset_right = 200
 	root.add_child(_assist_chip)
@@ -3483,8 +3494,8 @@ func _build_hud() -> void:
 	if player_count == 2:
 		_point_legend = GoldCheckPointLegend.new()
 		_point_legend.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		_point_legend.offset_top = 196
-		_point_legend.offset_bottom = 244
+		_point_legend.offset_top = 196 + TOP_HUD_DROP
+		_point_legend.offset_bottom = 244 + TOP_HUD_DROP
 		_point_legend.offset_left = -180
 		_point_legend.offset_right = 180
 		_point_legend.visible = false
@@ -4276,15 +4287,15 @@ func _ensure_opp_rows() -> void:
 		row.add_child(sc)
 		opp_box.add_child(row)
 		opp_box.move_child(row, k)
-	_opp_panel.offset_bottom = 186
+	_opp_panel.offset_bottom = 186 + TOP_HUD_DROP
 	# Look pass (v10.1): the 4p band rides 48 px lower — the panel
 	# content runs to ~y237 (3 rows + dots + pot pill), so the old
 	# 196 turn line covered the pot pill. Same numbers as _build_hud.
-	_turn_pill.offset_top = 244
-	_turn_pill.offset_bottom = 284
-	_timer_bar.offset_top = 284
-	_timer_bar.offset_bottom = 298
-	_assist_chip.offset_top = 304
+	_turn_pill.offset_top = 244 + TOP_HUD_DROP
+	_turn_pill.offset_bottom = 284 + TOP_HUD_DROP
+	_timer_bar.offset_top = 284 + TOP_HUD_DROP
+	_timer_bar.offset_bottom = 298 + TOP_HUD_DROP
+	_assist_chip.offset_top = 304 + TOP_HUD_DROP
 
 ## v9-match: the gold POT PILL — a centred gold pill under the
 ## opponent panel with the coin-pile glyph + pot number ("◉ 200",
