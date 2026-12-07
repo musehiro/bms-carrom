@@ -167,21 +167,62 @@ const OV_ITEM_BALANCE_RECT := Rect2(327, 21, 250, 59)
 ## image y 715 -> game 596, bottom ~image 1130 -> game 940.
 ## Boards + pucks are 941x1672/1671 (~9:16), so their single
 ## scale was already right and their rects are unchanged.
+## BOARDS RE-MEASURE (Dec 7, 14:00 — the boss's phone screenshots):
+## the first boards rects were measured off the drawn cards' INNER
+## borders, so the drawn gold rims peeked out top and bottom — the
+## 7th card's whole board-thumb top sat ~15 game px above its rect.
+## Re-measured by overlaying the rects on the source image (red
+## outlines) + a wide-gold-band scan: drawn row 1 is image y
+## 332-692, row 2 ~700-1075, 7th ~1090-1459 (game 254-530,
+## 536-823, 834-1117). New rects cover those bounds with a 3 px
+## margin (row 1 bottom and row 2 top meet at y 533 — the drawn
+## gap between the rows is only ~6 px, so a bigger margin would
+## overlap them). Strikers + pucks overlays verified clean the
+## same way and are untouched.
+## PUCKS + STRIKERS RE-MEASURE (Dec 7, 14:20 — same phone check):
+## the 1640 pucks render showed the drawn gold top borders peeking
+## above the live cards (row 3 worst, ~20 image px). Wide-gold-band
+## scan of the source: drawn puck tops are image y 322 / ~644 /
+## 958, bottoms ~633 / ~948 / ~1290 (game 246 / 493 / 733,
+## 484 / 726 / 987). New rects cover those bounds with a 3 px
+## margin (row gaps are 1 px at the tightest — the drawn gap is
+## only ~9 px). Strikers scan was nearly clean (top borders 1-2
+## image px above the rects), so only +1/+2 px there.
+## BLANK TEMPLATES (Dec 7, 15:18 — the boss sent new page images
+## with EMPTY cards + layout scripts): the cards in the new
+## templates are blank dark panels with gold borders — no drawn
+## names/prices/BUY inside, so the live cards are the ONLY content
+## and the double-image problem is gone at the source. BUT the
+## scripts' CARD_RECTS are the OLD spec rects, and the templates
+## do NOT match them: overlay + wide-gold-band scans prove the
+## STRIKERS template matches the spec exactly, while the BOARDS
+## and PUCKS templates have their cards LOWER and NARROWER
+## (boards drawn x 21-288/300-564/577-841, y 358-761/762-1175/
+## 1176-1593; pucks drawn x 16-426/436-847, y 346-696/696-1040/
+## 1040-1405 — rows share their gold edges, one line, no gap).
+## The rects above are re-measured from THOSE drawn bounds (x
+## grown 2 px, y exact-touch at the shared edges), and the page
+## textures are the new blank PNGs. The scripts themselves are
+## saved as reference in ~/workspace/carrom-prep/v104-layout-
+## scripts/ — shop.gd already implements the same layout with
+## the uniform fit (see _page_scale), so the scripts' non-uniform
+## scale_x/scale_y is NOT used: it would re-stretch the cards
+## the boss just asked to make normal size.
 const ITEM_CARD_RECTS := {
-	"boards": [Rect2(19, 249, 220, 275), Rect2(251, 249, 218, 275), Rect2(482, 249, 218, 275),
-		Rect2(19, 542, 220, 275), Rect2(251, 542, 218, 275), Rect2(482, 542, 218, 275),
-		Rect2(251, 846, 218, 275)],
-	"strikers": [Rect2(13, 258, 171, 320), Rect2(188, 258, 169, 320), Rect2(362, 258, 170, 320), Rect2(536, 258, 170, 320),
-		Rect2(59, 596, 198, 344), Rect2(263, 596, 198, 344), Rect2(463, 596, 198, 344)],
-	"pucks": [Rect2(12, 245, 343, 239), Rect2(362, 245, 343, 239),
-		Rect2(12, 488, 343, 239), Rect2(362, 488, 343, 239),
-		Rect2(12, 750, 343, 239), Rect2(362, 750, 343, 239)]}
+	"boards": [Rect2(14, 274, 209, 309), Rect2(227, 274, 207, 309), Rect2(439, 274, 207, 309),
+		Rect2(14, 583, 209, 317), Rect2(227, 583, 207, 317), Rect2(439, 583, 207, 317),
+		Rect2(227, 900, 207, 320)],
+	"strikers": [Rect2(13, 257, 171, 322), Rect2(188, 257, 169, 322), Rect2(362, 257, 170, 322), Rect2(536, 257, 170, 322),
+		Rect2(59, 594, 198, 346), Rect2(263, 594, 198, 346), Rect2(463, 594, 198, 346)],
+	"pucks": [Rect2(10, 264, 318, 269), Rect2(331, 264, 320, 269),
+		Rect2(10, 533, 318, 264), Rect2(331, 533, 320, 264),
+		Rect2(10, 797, 318, 279), Rect2(331, 797, 320, 279)]}
 ## The page image per item tab (preloaded — a missing texture
 ## would leave the page blank, so the load is compile-time).
 const ITEM_PAGE_TEXTURES := {
-	"boards": preload("res://art/shop_boards_page.jpg"),
-	"strikers": preload("res://art/shop_strikers_page.jpg"),
-	"pucks": preload("res://art/shop_pucks_page.jpg")}
+	"boards": preload("res://art/shop_boards_page.png"),
+	"strikers": preload("res://art/shop_strikers_page.png"),
+	"pucks": preload("res://art/shop_pucks_page.png")}
 ## Live-card thumb heights per card (parallel to ITEM_CARD_RECTS):
 ## the art grows to fill the measured card — but the card's
 ## minimum height is its content (thumb + name + pill/stats/price
@@ -207,6 +248,52 @@ const ITEM_NAME_FONT := {"boards": 22, "strikers": 15, "pucks": 22}
 ## card's fixed overhead is ~193 px, so the wrap alone overflows
 ## the 262 px rect by 18 px); at 13 px it fits on one line.
 const ITEM_STATS_FONT := {"boards": -1, "strikers": 13, "pucks": -1}
+
+## Page fit (Dec 7, boss's phone): the page images are full-rect
+## TextureRects, but every overlay rect above was measured for the
+## 720x1280 base. On a taller phone (boss: 720x1640) the FIRST fix
+## scaled every rect by the displayed size / base size — but that
+## stretches the page 28% taller, and the boss said the cards look
+## stretched ("ඇදිලා වගේ"), make them normal size. So the page is
+## NO LONGER stretched to the viewport: it is fitted UNIFORMLY
+## (one scale for x and y, the smaller of the two fits) and laid
+## out at its natural 720x1280 size, top-anchored, centred
+## horizontally. On the boss's 720x1640 phone the scale is 1 and
+## the page is exactly the 720x1280 look he approved; the arena
+## background (already full-rect behind the pages) fills the
+## 360 px band below it. At 720x1280 the scale is (1, 1), the
+## origin is (0, 0) and nothing moves; the tests pin the base rects.
+func _page_scale() -> Vector2:
+	if size.x <= 0.0 or size.y <= 0.0:
+		return Vector2.ONE
+	var s: float = minf(size.x / 720.0, size.y / 1280.0)
+	return Vector2(s, s)
+
+func _page_origin() -> Vector2:
+	var s := _page_scale().x
+	return Vector2((size.x - 720.0 * s) * 0.5, 0.0)
+
+func _scaled_rect(r: Rect2) -> Rect2:
+	var s := _page_scale()
+	return Rect2(_page_origin() + r.position * s, r.size * s)
+
+## Fit a page image to the same fitted rect as the overlay rects
+## (top-anchored, natural 720x1280 proportions — see _page_scale).
+## The images keep EXPAND_IGNORE_SIZE + STRETCH_SCALE, so they
+## fill the fitted rect exactly as they filled the viewport before.
+func _fit_page_image(img: TextureRect) -> void:
+	if img == null:
+		return
+	var s := _page_scale().x
+	var o := _page_origin()
+	img.anchor_left = 0.0
+	img.anchor_top = 0.0
+	img.anchor_right = 0.0
+	img.anchor_bottom = 0.0
+	img.offset_left = o.x
+	img.offset_top = o.y
+	img.offset_right = o.x + 720.0 * s
+	img.offset_bottom = o.y + 1280.0 * s
 var _tab := "boards"
 const TABS := ["currency", "boards", "strikers", "pucks"]
 # Tab button text: the currency tab shows both sections, so its
@@ -439,6 +526,10 @@ func _ready() -> void:
 	_root.add_child(_status_label)
 	_build_currency_overlay()
 	_build_item_overlay()
+	# A late layout pass (taller phone, rotation) changes our size
+	# after _ready — re-apply the page scale then, deferred so the
+	# layout pass itself is never re-entered.
+	resized.connect(func() -> void: call_deferred("_refresh"))
 	_tab = start_tab
 	_refresh()
 
@@ -703,11 +794,46 @@ func _refresh() -> void:
 	_grid.visible = false
 	_items_box.visible = false
 	_footer.visible = false
+	_layout_overlays()
 	if on_currency:
 		return
 	if on_item:
 		_item_image.texture = ITEM_PAGE_TEXTURES[_tab]
 		_refresh_item_cards()
+
+## Reposition every image-page overlay control from its measured
+## base rect × the displayed page scale (see _page_scale). The
+## builders place them at the base rects; _refresh runs right after
+## _ready, so the scaled positions land before anything is shown,
+## and every tab change re-applies them. The status labels sit at
+## (20, 1226, 680, 28) on both image pages.
+func _layout_overlays() -> void:
+	_fit_page_image(_currency_image)
+	_fit_page_image(_item_image)
+	if _currency_overlay != null:
+		_place(_currency_overlay, "OvBalancePill", OV_BALANCE_RECT)
+		for tab_id in TABS:
+			_place(_currency_overlay, "OvTab_" + tab_id, OV_TAB_RECTS[tab_id], true)
+		for pack_id in OV_BUY_RECTS.keys():
+			_place(_currency_overlay, "OvBuy_" + pack_id, OV_BUY_RECTS[pack_id], true)
+		_place(_currency_overlay, "OvBack", OV_BACK_RECT, true)
+		_place(_currency_overlay, "OvStatusLabel", Rect2(20, 1226, 680, 28))
+	if _item_overlay != null:
+		_place(_item_overlay, "OvItemBalancePill", OV_ITEM_BALANCE_RECT)
+		for tab_id in TABS:
+			_place(_item_overlay, "OvItemTab_" + tab_id, OV_TAB_RECTS[tab_id], true)
+		_place(_item_overlay, "OvItemBack", OV_BACK_RECT, true)
+		_place(_item_overlay, "OvItemStatusLabel", Rect2(20, 1226, 680, 28))
+
+func _place(parent: Control, node_name: String, base: Rect2, grow2 := false) -> void:
+	var n := parent.get_node_or_null(node_name) as Control
+	if n == null:
+		return
+	var r := _scaled_rect(base)
+	if grow2:
+		r = r.grow(2)
+	n.position = r.position
+	n.size = r.size
 
 ## Live cards on the item image page: the same _make_card output
 ## as the old rows (same data, same states, same buy/equip flow),
@@ -726,6 +852,7 @@ func _refresh_item_cards() -> void:
 	var equipped_id: String = Save.equipped_board if _tab == "boards" else (Save.equipped_striker if _tab == "strikers" else Save.equipped_puck)
 	var rects: Array = ITEM_CARD_RECTS[_tab]
 	var thumbs: Array = ITEM_THUMB_H[_tab]
+	var thumb_scale := _page_scale().y
 	for i in items.size():
 		var item: Dictionary = items[i]
 		var owned: bool = owned_arr.has(item["id"])
@@ -733,14 +860,16 @@ func _refresh_item_cards() -> void:
 		var locked := Save.level() < int(item.get("level", 1))
 		var card: PanelContainer
 		if _tab == "pucks":
-			card = _make_puck_image_card(item, owned, equipped, locked, float(thumbs[i]))
+			card = _make_puck_image_card(item, owned, equipped, locked, float(thumbs[i]) * thumb_scale)
 		else:
-			card = _make_card(item, owned, equipped, locked, float(thumbs[i]), int(ITEM_NAME_FONT[_tab]), int(ITEM_STATS_FONT[_tab]))
+			card = _make_card(item, owned, equipped, locked, float(thumbs[i]) * thumb_scale, int(ITEM_NAME_FONT[_tab]), int(ITEM_STATS_FONT[_tab]))
 		# The rows layout forced a 216 px minimum width; the image
 		# cards are narrower or wider, so drop the minimum and take
-		# the measured rect exactly.
+		# the measured rect exactly (scaled to the displayed page —
+		# see _page_scale — so the card follows the drawn card on
+		# any screen height).
 		card.custom_minimum_size = Vector2.ZERO
-		var r: Rect2 = rects[i]
+		var r: Rect2 = _scaled_rect(rects[i])
 		card.position = r.position
 		card.size = r.size
 		_item_cards.add_child(card)

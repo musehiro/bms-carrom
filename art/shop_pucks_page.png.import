@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cxa5g2c6nf7qw"
-path="res://.godot/imported/shop_strikers_page.jpg-80c6d78981344ea43a75c676c8d53e66.ctex"
+uid="uid://dandb6uc3tamv"
+path="res://.godot/imported/shop_pucks_page.png-920a80e4a8d4ffe3dad158dfde9a8be9.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/shop_strikers_page.jpg"
-dest_files=["res://.godot/imported/shop_strikers_page.jpg-80c6d78981344ea43a75c676c8d53e66.ctex"]
+source_file="res://art/shop_pucks_page.png"
+dest_files=["res://.godot/imported/shop_pucks_page.png-920a80e4a8d4ffe3dad158dfde9a8be9.ctex"]
 
 [params]
 
