@@ -17,14 +17,13 @@ var _mode: PlayMenuScreen = null
 var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
 var _match: MatchScreen = null
-var _auth: AuthScreen = null
 var _entry: EntryScreen = null # v9 entry: the login-choice screen — null when not showing
 var _name_sheet_entry_flow := false # the open name sheet belongs to the entry flow (cancel goes home, not back to the entry screen)
 var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
 var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
 var _link_sheet: Control = null # v8.2: the "SAVE YOUR PROGRESS" link sheet — null when not showing
 var _link_sheet_state: Dictionary = {} # v8.2: its live refs (error label, google button, state) while open
-var _link_native_failed_once := false # v9: the last native link attempt failed — the NEXT tap goes to the browser path instead of straight back into the same native chooser that just failed (one-shot; clears on use or on a link success). The auth screen already had this memory (_native_failed_once); the SAVE YOUR PROGRESS sheet did not, so it retried a failing native path forever.
+var _link_native_failed_once := false # v9: the last native link attempt failed — the NEXT tap goes to the browser path instead of straight back into the same native chooser that just failed (one-shot; clears on use or on a link success). The entry screen already had this memory (_native_failed_once); the SAVE YOUR PROGRESS sheet did not, so it retried a failing native path forever.
 var _searching: Control = null
 var _search_table := 0 # matchmaking band for the current search (Stakes.band_for_stake)
 var _search_stake := 0 # chosen stake for the current search
@@ -109,7 +108,7 @@ var _shot_mode := ""
 var _shot_out := ""
 ## v10.1 startup watchdog: tap icon -> home must never strand or
 ## die before a screen is up. _ready stamps the launch start; if
-## 20 s pass with NO screen showing (no home, no entry, no auth —
+## 20 s pass with NO screen showing (no home, no entry —
 ## the player is stuck between intro / loading / a hung sign-in
 ## await), _process forces home (local-only — the online gate
 ## retries the sign-in on the first online tap). The flag stops the
@@ -155,6 +154,8 @@ func _ready() -> void:
 	# completes with no sheet open (e.g. resumed after a cold start)
 	# still gets a toast, never silence.
 	Accounts.google_link_finished.connect(_on_google_link_finished)
+	# v10.4: the Facebook link completes the same way.
+	Accounts.facebook_link_finished.connect(_on_facebook_link_finished)
 	var args := OS.get_cmdline_user_args()
 	for a in args:
 		if a.begins_with("--shot="):
@@ -215,12 +216,11 @@ func _ready() -> void:
 		await Accounts.restore_session()
 		# A FAILED restore is not a silent pass to home. A saved
 		# session existed but its refresh failed (session_needs_sign_in)
-		# — the player must sign in again, so show the auth screen
+		# — the player must sign in again, so show the entry screen
 		# with the reason instead of dropping them into home on a dead
 		# session.
 		if Accounts.session_needs_sign_in():
-			_show_auth()
-			_auth.show_notice("Your sign-in expired — sign in again to restore your coins and level.")
+			_show_entry_with_notice("Your sign-in expired — sign in again to restore your coins and level.")
 			return
 	elif EntryScreen.needs_entry_screen():
 		# v10.3 HOME-FIRST (user rule: change nothing else — only
@@ -299,11 +299,11 @@ func _continue_launch() -> void:
 func _process(delta: float) -> void:
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
-	# showing entry/auth screen is a VALID screen (the player is
+	# showing entry screen is a VALID screen (the player is
 	# choosing), so it never fires there; home local-only is always
 	# better than a dead loading screen.
 	if _launch_started_msec > 0 and not _launch_watchdog_fired \
-			and _home == null and _entry == null and _auth == null \
+			and _home == null and _entry == null \
 			and Time.get_ticks_msec() - _launch_started_msec > LAUNCH_WATCHDOG_MS:
 		_launch_watchdog_fired = true
 		push_warning("[LAUNCH] watchdog fired: no screen after %d ms — forcing home (local-only)" % LAUNCH_WATCHDOG_MS)
@@ -405,10 +405,9 @@ func _clear() -> void:
 	_loading = null
 	_nearby = null
 	_match = null
-	_auth = null
-	_entry = null # freed with the children above, like _auth
+	_entry = null # freed with the children above
 	_name_sheet_entry_flow = false
-	_name_sheet = null # freed with the children above, like _auth
+	_name_sheet = null # freed with the children above
 	_pending_online_then = Callable()
 	_link_sheet = null
 	_link_sheet_state = {}
@@ -445,27 +444,20 @@ func _clear() -> void:
 	_searching_active = false
 	_search_mode = ""
 
-# ------------------------------------------------------- auth (v8.2)
-# v9 entry: the FIRST screen on a fresh install is the login-choice
-# screen (EntryScreen — Google first, Guest second). The auth screen
-# is only ever reached FROM home (SIGN IN / SAVE banner) or from the
-# entry screen's "Gmail + code instead" escape. Its BACK TO HOME
-# button returns home without signing in; its Google / Gmail flows
-# complete into _on_auth_done, which goes home (and opens the name
-# sheet when the sign-in adopted a provider name that was already
-# taken).
+# ------------------------------------------------------- re-sign-in (v10.4 login rework, 2026-12-06)
+# The entry screen is the ONLY login screen now — the auth screen
+# (Gmail + code) is gone, like the reference video: no codes
+# anywhere. Re-sign-in paths (expired session, sign-out, home
+# SIGN IN) all mount the entry overlay on Home, with an optional
+# notice line under the buttons.
 
-func _show_auth() -> void:
-	_clear()
-	_auth = AuthScreen.new()
-	add_child(_auth)
-	_auth.registered.connect(_on_auth_done)
-	_auth.signed_in.connect(_on_auth_done)
-	_auth.back_chosen.connect(_show_home)
-
-func _on_auth_done() -> void:
-	Friends.start_listening()
-	_show_home()
+func _show_entry_with_notice(notice := "") -> void:
+	if _entry != null:
+		_entry.queue_free()
+		_entry = null
+	_show_entry()
+	if notice != "" and _entry != null:
+		_entry.show_notice(notice)
 
 # ------------------------------------------- entry screen (v9 entry)
 # The login choice on a fresh install. Mounted ON TOP of the loading
@@ -491,7 +483,6 @@ func _show_entry() -> void:
 		return
 	_entry.google_signed_in.connect(_on_entry_google_signed_in)
 	_entry.guest_chosen.connect(_on_entry_guest_chosen)
-	_entry.gmail_code_chosen.connect(_on_entry_gmail_code_chosen)
 
 ## Guest: the choice is remembered (a guest who has not named
 ## themselves yet is NOT shown the login wall on every launch),
@@ -521,15 +512,27 @@ func _on_entry_guest_chosen() -> void:
 ## write clobber a later Google sign-in (and the test resets).
 func _dismiss_entry_after_anon_or_timeout() -> void:
 	# Backstop: dismiss after 15 s even if the sign-in hangs.
+	# The timeout remains a backstop. It must never strand the player.
 	_dismiss_entry_after_timeout()
 	var anon := await Accounts.ensure_anonymous_session()
 	_dismiss_entry_overlay()
 	if not bool(anon.get("ok", false)):
-		push_warning("Anonymous sign-in failed after home (%s) — continuing local-only." % String(anon.get("error", "?")))
-		_log_launch("anon sign-in failed: %s" % String(anon.get("error", "?")))
-		return
-	_log_launch("anon sign-in ok")
-	Friends.start_listening()
+		push_warning(
+			"Anonymous sign-in failed after home (%s) — continuing local-only."
+			% String(anon.get("error", "?"))
+		)
+		_log_launch(
+			"anon sign-in failed: %s" % String(anon.get("error", "?"))
+		)
+	else:
+		_log_launch("anon sign-in ok")
+		Friends.start_listening()
+	# v10.4 registration rework: Guest players choose their own
+	# nickname right after the entry overlay dismisses — the name
+	# sheet's cancel path returns to Home. Works local-only too
+	# (claim_display_name saves the name locally when offline).
+	_name_sheet_entry_flow = true
+	_show_name_sheet(_finish_entry_to_home)
 
 ## v10.3: the 15 s backstop for the Guest overlay — dismisses it
 ## even if the anonymous sign-in never answers. Idempotent with
@@ -544,17 +547,6 @@ func _dismiss_entry_overlay() -> void:
 	if _entry != null and is_instance_valid(_entry):
 		_entry.queue_free()
 		_entry = null
-
-## "Sign in with Gmail + code instead": the full auth screen takes
-## it from here (SIGN IN tab). A Google return still pending is
-## cancelled first — one pending return at a time. The choice is
-## remembered: they chose to sign in rather than play as a guest.
-func _on_entry_gmail_code_chosen() -> void:
-	Accounts.cancel_pending_return()
-	Save.entry_choice_made = true
-	Save.save()
-	_show_auth()
-	_auth._set_mode("signin")
 
 ## Google sign-in completed (native chooser or browser — the screen
 ## owns that pair; Accounts already claimed/restored the cloud
@@ -587,17 +579,16 @@ func _finish_entry_to_home() -> void:
 ## saved session AND the local progress (by design — F7: the next
 ## player must not inherit it); the cloud profile is untouched, and
 ## signing back in with the same Gmail restores it via last-write-
-## wins. Then the auth screen shows again.
+## wins. Then the entry screen shows again.
 func _on_sign_out_requested() -> void:
 	Accounts.sign_out()
-	_show_auth()
+	_show_entry_with_notice()
 
-## v8.2: an anonymous player taps SIGN IN on home — mount the auth
-## screen on its SIGN IN tab. A returning Google player must never
-## be steered into registering a second account.
+## v8.2: an anonymous player taps SIGN IN on home — mount the entry
+## screen. A returning Google player must never be steered into
+## registering a second account.
 func _on_sign_in_requested() -> void:
-	_show_auth()
-	_auth._set_mode("signin")
+	_show_entry_with_notice()
 
 # ------------------------------------------- name sheet + link sheet (v8.2)
 # The online gate + the choose-your-name sheet (§4.3) and the "SAVE
@@ -725,7 +716,7 @@ func _on_profile_rename_requested() -> void:
 
 ## v8.2: "SAVE YOUR PROGRESS" — the home banner's sheet. One gold
 ## button (Continue with Google) + Cancel. Native chooser first,
-## browser PKCE fallback — the same pair as the auth screen's Google
+## browser PKCE fallback — the same pair as the entry screen's Google
 ## button. The link attaches Google to the CURRENT anonymous user
 ## (same user id, same profile) — it never signs into another account.
 func _show_link_sheet() -> void:
@@ -735,7 +726,7 @@ func _show_link_sheet() -> void:
 	_link_sheet = pop["dim"]
 	add_child(_link_sheet)
 	var box: VBoxContainer = pop["box"]
-	box.add_child(UiKit.body_label("Link your Google account once — your coins, level and shop items are saved to it.", 20))
+	box.add_child(UiKit.body_label("Link your Google or Facebook account once — your coins, level and shop items are saved to it.", 20))
 	var err := Label.new()
 	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	err.add_theme_font_size_override("font_size", 18)
@@ -745,6 +736,12 @@ func _show_link_sheet() -> void:
 	var google_btn := UiKit.gold_button("Continue with Google", 24)
 	google_btn.pressed.connect(_on_link_google_pressed)
 	box.add_child(google_btn)
+	# v10.4: the Facebook link — same sheet, browser-only (Facebook
+	# has no native chooser). The sheet grows by one button row
+	# (~60 px); label + 3 buttons still fit the 420 px popup.
+	var facebook_btn := UiKit.gold_button("Continue with Facebook", 24)
+	facebook_btn.pressed.connect(_on_link_facebook_pressed)
+	box.add_child(facebook_btn)
 	var signin_btn := UiKit.dark_button("Sign in instead", 22)
 	signin_btn.visible = false
 	signin_btn.pressed.connect(func() -> void:
@@ -755,7 +752,7 @@ func _show_link_sheet() -> void:
 	cancel_btn.pressed.connect(_close_link_sheet)
 	box.add_child(cancel_btn)
 	(pop["close"] as Button).pressed.connect(_close_link_sheet)
-	_link_sheet_state = {"error": err, "google": google_btn, "signin": signin_btn, "cancel": cancel_btn, "pending": false}
+	_link_sheet_state = {"error": err, "google": google_btn, "facebook": facebook_btn, "signin": signin_btn, "cancel": cancel_btn, "pending": false}
 
 func _on_link_google_pressed() -> void:
 	if _link_sheet == null:
@@ -835,6 +832,69 @@ func _on_google_link_finished(ok: bool, message: String) -> void:
 		if bool(state.get("native", false)):
 			_link_native_failed_once = true
 			(state["error"] as Label).text = message + " Tap Continue with Google again to try your browser instead."
+	(state["error"] as Label).visible = true
+
+## v10.4: link the Facebook identity to this guest account (same
+## shape as the Google link, browser-only — Facebook has no native
+## chooser). The return completes via _on_facebook_link_finished.
+func _on_link_facebook_pressed() -> void:
+	if _link_sheet == null:
+		return
+	# A second tap while a link is already in flight is a no-op.
+	if bool(_link_sheet_state.get("pending", false)):
+		return
+	var state: Dictionary = _link_sheet_state
+	(state["error"] as Label).visible = false
+	(state["signin"] as Button).visible = false
+	(state["facebook"] as Button).disabled = true
+	(state["facebook"] as Button).text = "Linking…"
+	_link_sheet_state["pending"] = true
+	var started := await Accounts.begin_facebook_link()
+	if _link_sheet == null:
+		return # the sheet was closed while the browser URL was fetched
+	if not started:
+		# begin() emits facebook_link_finished on every refusal and
+		# the handler below already restored the button + showed the
+		# specific reason — only fall back here if it somehow did
+		# not (never observed).
+		if bool(_link_sheet_state.get("pending", false)):
+			(state["facebook"] as Button).disabled = false
+			(state["facebook"] as Button).text = "Continue with Facebook"
+			_link_sheet_state["pending"] = false
+			(state["error"] as Label).text = "Facebook linking is not available right now — try again later."
+			(state["error"] as Label).visible = true
+		return
+	# The flow is in flight; facebook_link_finished resolves it.
+
+## v10.4: the Facebook link resolved (browser). Connected once in
+## _ready, so a link that completes with no sheet open (e.g. resumed
+## after a cold start) still gets a toast, never silence.
+func _on_facebook_link_finished(ok: bool, message: String) -> void:
+	if _link_sheet == null:
+		if ok:
+			_toast("Progress saved to your Facebook account.")
+		elif message == "already_linked":
+			_toast("That Facebook account is already linked to another player. Sign in with it instead.")
+		elif message != "":
+			_toast(message)
+		return
+	var state: Dictionary = _link_sheet_state
+	if ok:
+		_close_link_sheet()
+		_toast("Progress saved to your Facebook account.")
+		if _home != null:
+			_home.refresh()
+		return
+	# Failure: restore the button; already-linked gets the plain
+	# error + the "Sign in instead" button, never a silent duplicate.
+	(state["facebook"] as Button).disabled = false
+	(state["facebook"] as Button).text = "Continue with Facebook"
+	_link_sheet_state["pending"] = false
+	if message == "already_linked":
+		(state["error"] as Label).text = "That Facebook account is already linked to another player. Sign in with it instead — your progress is on that account."
+		(state["signin"] as Button).visible = true
+	else:
+		(state["error"] as Label).text = message
 	(state["error"] as Label).visible = true
 
 func _close_link_sheet() -> void:
@@ -1016,12 +1076,12 @@ func _show_home() -> void:
 	# victory-chest screen on demand.
 	_home.chests_chosen.connect(_show_chests)
 	# v11 re-sign-in entry: sign out (saved session cleared) and show
-	# the auth screen again, so the player can sign in again — with
+	# the entry screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
 	_home.sign_out_requested.connect(_on_sign_out_requested)
 	# v8.2 entries: the SAVE banner opens the link sheet (Google
 	# attaches to the current anon user); the footer SIGN IN pill
-	# mounts the auth screen for a returning Google player.
+	# mounts the entry screen for a returning Google player.
 	_home.save_progress_requested.connect(_show_link_sheet)
 	_home.sign_in_requested.connect(_on_sign_in_requested)
 	# v11 coin loop: the OUT OF COINS banner's free bot match.
@@ -1304,7 +1364,7 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 		Net.connect_to_server(Save.online_host, NetClient.DEFAULT_PORT)
 
 ## Loading screen (2026-11-27, Buddhika's reference look): the same
-## gold/red/wood artwork family as home and auth — wood photo
+## gold/red/wood artwork family as home and entry — wood photo
 ## background, the golden crown "BMS CARROM" logo block EXACTLY
 ## centred, a mini carrom board ABOVE it, and at the bottom the title
 ## with a gold progress bar that fills with REAL progress. The bar
@@ -1844,7 +1904,7 @@ func _show_broke_panel(return_to: String) -> void:
 	box.add_child(bot)
 	box.add_child(UiKit.muted_label("Free practice vs a random bot — no coins needed. The win screen lets you watch an ad to earn coins.", 16))
 	if bool(plan.get("via_daily_bonus", false)):
-		var daily := UiKit.gold_button("DAILY BONUS +%d — WATCH AD" % Save.daily_bonus_amount(), 24)
+		var daily := UiKit.gold_button("DAILY BONUS %s — WATCH AD" % Save.daily_bonus_text(), 24)
 		daily.pressed.connect(func() -> void:
 			pop["dim"].queue_free()
 			_coin_loop_return = return_to
@@ -2902,14 +2962,23 @@ func _watchdog_search_popups() -> void:
 ## FREE COINS opens the ladder panel: the five tiers with the current one
 ## highlighted, today's progress, and the WATCH AD button. (The home
 ## strip shows the same ladder at a glance.)
+## v10.4 NEON (reference free-coins.png): gold "FREE COINS" header,
+## "Watch a short video ad to earn free coins!" subtitle, an inner
+## reward panel (navy #14223D, blue border) showing the LIVE amount
+## you can get, a green Watch button and a blue Cancel button. The
+## ladder rows and the button deal text are unchanged — the amount
+## shown is always the exact live ad_claim_amount().
 func _on_watch_ad_coins() -> void:
 	_show_ladder_panel()
 
 func _show_ladder_panel() -> void:
 	var parent: Control = _home if _home else self
-	var pop: Dictionary = UiKit.popup_window("FREE COINS — AD LADDER", Vector2(580, 600))
+	var pop: Dictionary = UiKit.popup_window("FREE COINS", Vector2(580, 640))
 	parent.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
+	var sub := UiKit.body_label("Watch a short video ad to earn free coins!", 20)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(sub)
 	box.add_child(UiKit.body_label("Every tier pays more than the last — but each tier takes more ads. Watch all the ads a tier needs and its coins are yours, exactly as shown. The ladder resets each day.", 20))
 	var tier_names := ["1st tier", "2nd tier", "3rd tier", "4th tier", "5th tier and beyond"]
 	var current := Save.ad_current_tier()
@@ -2933,6 +3002,20 @@ func _show_ladder_panel() -> void:
 	# and the exact coins the tier pays (ad_claim_amount — the cap can
 	# shrink it, so the number on the button is the number granted).
 	var amount := Save.ad_claim_amount()
+	# Inner reward panel (reference): "You can get:" + the LIVE amount.
+	var reward := PanelContainer.new()
+	reward.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.078, 0.133, 0.239), Color(0.086, 0.549, 1.0), 16, 2))
+	box.add_child(reward)
+	var rbox := VBoxContainer.new()
+	rbox.add_theme_constant_override("separation", 4)
+	reward.add_child(rbox)
+	var get_label := UiKit.body_label("You can get:", 20)
+	get_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rbox.add_child(get_label)
+	if capped:
+		rbox.add_child(UiKit.muted_label("Daily limit reached — come back tomorrow.", 20))
+	else:
+		rbox.add_child(UiKit.title_label("◉ +%d" % amount, 36))
 	var remaining := Save.ad_ads_remaining()
 	var watch_text := "COME BACK TOMORROW"
 	if not capped:
@@ -2940,7 +3023,7 @@ func _show_ladder_panel() -> void:
 			watch_text = "WATCH %d MORE %s — +%d COINS" % [remaining, "AD" if remaining == 1 else "ADS", amount]
 		else:
 			watch_text = "WATCH %d %s — +%d COINS" % [remaining, "AD" if remaining == 1 else "ADS", amount]
-	var watch := UiKit.gold_button(watch_text, 24)
+	var watch := UiKit.green_button(watch_text, 24)
 	watch.custom_minimum_size = Vector2(0, 72)
 	if capped:
 		watch.disabled = true
@@ -2948,14 +3031,119 @@ func _show_ladder_panel() -> void:
 		pop["dim"].queue_free()
 		Ads.show_rewarded("coins"))
 	box.add_child(watch)
+	var cancel := UiKit.dark_button("Cancel", 24)
+	cancel.custom_minimum_size = Vector2(0, 64)
+	cancel.pressed.connect(func() -> void: pop["dim"].queue_free())
+	box.add_child(cancel)
 	box.add_child(UiKit.body_label("Ads are the main way to earn coins — solo practice pays none, online matches pay the pot.", 16))
 	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
 
-## Daily bonus: claimable ONLY by watching an ad (v5 — no free coin grant).
+## Daily bonus: claimable ONLY by watching an ad (v5 — no free coin/gem
+## grant). v10.4 NEON (reference daily-rewards.png): the Free Rewards
+## tile opens a 7-day calendar — Day 1-7 cards (Day 5 pays 10 gems,
+## Day 7 wears the gold star, 500 coins), today highlighted, claimed
+## days checked, future days locked. The Claim button watches the ad
+## first, exactly as before; the grant still happens in
+## _on_rewarded_earned via Save.claim_daily().
 func _on_watch_ad_daily() -> void:
-	if not Save.can_claim_daily():
-		return
-	Ads.show_rewarded("daily_bonus")
+	_show_daily_rewards()
+
+func _show_daily_rewards() -> void:
+	var parent: Control = _home if _home else self
+	var pop: Dictionary = UiKit.popup_window("DAILY REWARDS", Vector2(600, 460))
+	parent.add_child(pop["dim"])
+	var box: VBoxContainer = pop["box"]
+	var sub := UiKit.body_label("Login every day and collect amazing rewards!", 20)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(sub)
+	var today_day := Save.daily_today_day()
+	var claimed := not Save.can_claim_daily()
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 6)
+	box.add_child(cards)
+	for day in range(1, 8):
+		var reward := Save.daily_reward_for_day(day)
+		var is_today := day == today_day
+		var is_claimed := day < today_day or (is_today and claimed)
+		var card := PanelContainer.new()
+		var bg := Color(0.094, 0.133, 0.220) # #182238 locked
+		var border := Color(0.224, 0.267, 0.353) # #39445A
+		if is_claimed:
+			bg = Color(0.071, 0.220, 0.180) # #12382E
+			border = Color(0.0, 0.839, 0.561) # #00D68F
+		elif is_today:
+			bg = Color(0.078, 0.133, 0.239) # #14223D
+			border = Color(0.0, 0.839, 0.561) # #00D68F
+		card.add_theme_stylebox_override("panel", UiKit.panel_style(bg, border, 12, 2))
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_child(card)
+		var cbox := VBoxContainer.new()
+		cbox.add_theme_constant_override("separation", 2)
+		card.add_child(cbox)
+		cbox.add_child(UiKit.muted_label("Day %d" % day, 14))
+		var glyph := "◉"
+		var glyph_color := UiKit.GOLD_LIGHT
+		if int(reward["gems"]) > 0:
+			glyph = "◆"
+			glyph_color = Color(0.0, 0.898, 1.0) # #00E5FF cyan
+		elif day == 7:
+			glyph = "★"
+		var icon := Label.new()
+		icon.text = glyph
+		icon.add_theme_font_size_override("font_size", 26)
+		icon.add_theme_color_override("font_color", glyph_color)
+		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cbox.add_child(icon)
+		var amt := Label.new()
+		if int(reward["gems"]) > 0:
+			amt.text = str(reward["gems"])
+			amt.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0))
+		else:
+			amt.text = str(reward["coins"])
+			amt.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		amt.add_theme_font_size_override("font_size", 18)
+		amt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cbox.add_child(amt)
+		if is_claimed:
+			var check := UiKit.muted_label("✓", 16)
+			check.add_theme_color_override("font_color", Color(0.0, 0.839, 0.561))
+			cbox.add_child(check)
+		elif is_today:
+			var today_tag := UiKit.muted_label("TODAY", 12)
+			today_tag.add_theme_color_override("font_color", Color(0.0, 0.839, 0.561))
+			cbox.add_child(today_tag)
+		else:
+			cbox.add_child(UiKit.muted_label("—", 14))
+	# Today's Reward panel (reference: purple #321078, gold border).
+	var today_panel := PanelContainer.new()
+	today_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.196, 0.063, 0.471), UiKit.GOLD, 16, 2))
+	box.add_child(today_panel)
+	var tbox := VBoxContainer.new()
+	tbox.add_theme_constant_override("separation", 6)
+	today_panel.add_child(tbox)
+	tbox.add_child(UiKit.title_label("Today's Reward", 24))
+	var treward := Save.daily_reward_for_day(today_day)
+	var tlabel := UiKit.body_label("", 24)
+	if int(treward["gems"]) > 0:
+		tlabel.text = "◆ +%d gems" % int(treward["gems"])
+	else:
+		tlabel.text = "◉ +%d coins" % int(treward["coins"])
+	tlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tbox.add_child(tlabel)
+	if claimed:
+		var done := UiKit.dark_button("CLAIMED ✓", 22)
+		done.custom_minimum_size = Vector2(0, 64)
+		done.disabled = true
+		tbox.add_child(done)
+		tbox.add_child(UiKit.muted_label("Come back tomorrow!", 16))
+	else:
+		var claim := UiKit.green_button("Claim Reward", 24)
+		claim.custom_minimum_size = Vector2(0, 72)
+		claim.pressed.connect(func() -> void:
+			pop["dim"].queue_free()
+			Ads.show_rewarded("daily_bonus"))
+		tbox.add_child(claim)
+	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
 
 ## Every rewarded ad pays from the ladder; the daily cap (2,500) is the
 ## only limit. Two paths:
@@ -3021,9 +3209,18 @@ func _on_rewarded_earned(reason: String, simulated: bool) -> void:
 			_toast("Ad %d of 2 watched — one more for 1 hour of Aim-Assist.%s" % [Save.aim_assist_ads_progress, sim])
 		Save.save()
 	elif reason == "daily_bonus":
-		var amount := Save.claim_daily()
-		if amount > 0:
-			_toast("Daily bonus +%d coins!%s%s" % [amount, (" (+%d ad coins)" % ladder) if ladder > 0 else "", sim])
+		var reward := Save.claim_daily()
+		var coins_got := int(reward["coins"])
+		var gems_got := int(reward["gems"])
+		if coins_got > 0 or gems_got > 0:
+			var parts := ""
+			if coins_got > 0:
+				parts += "+%d coins" % coins_got
+			if gems_got > 0:
+				if parts != "":
+					parts += " + "
+				parts += "+%d gems" % gems_got
+			_toast("Daily bonus %s!%s%s" % [parts, (" (+%d ad coins)" % ladder) if ladder > 0 else "", sim])
 		else:
 			_toast("Daily bonus already claimed.")
 		Save.save()
@@ -3204,8 +3401,8 @@ func _run_shot_mode() -> void:
 			_start_solo(1)
 			_demo_win_and_capture()
 		"login":
-			# v7: the register / sign-in screen (mandatory — first screen).
-			_show_auth()
+			# v7: the login screen (mandatory — first screen).
+			_show_entry()
 			_capture_after(1.0)
 		"entry":
 			# v10.1: the fresh-install entry screen over the loading
@@ -3291,11 +3488,12 @@ func _run_shot_mode() -> void:
 			_start_tour_match(WorldTour.BOTS[0], 0)
 			_demo_tour_win_and_capture()
 		"googlepending":
-			# v10: the register screen with a Google sign-in pending over
-			# 60 s — RETRY + the prominent paste-code row.
+			# v10: the login screen with a Google sign-in pending over
+			# 60 s — RETRY + CANCEL.
 			Accounts.debug_begin_pending_return("google")
-			_show_auth()
-			_auth.show_recovery_ui()
+			_show_entry()
+			if _entry != null:
+				_entry.show_recovery_ui()
 			_capture_after(1.0)
 		"tourmatch":
 			# v8: a World Tour match in progress (Arjun, stake 100).

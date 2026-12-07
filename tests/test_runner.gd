@@ -722,7 +722,7 @@ func _test_shop_stats_capped() -> void:
 	var base := ShopData.striker_by_id("classic")
 	_check("shop: best force <= +15%", float(best["force"]) <= float(base["force"]) * 1.15 + 0.001)
 	_check("shop: best aim <= +15%", float(best["aim"]) <= float(base["aim"]) * 1.15 + 0.001)
-	_check("shop: 6 boards", ShopData.BOARDS.size() == 6)
+	_check("shop: 7 boards", ShopData.BOARDS.size() == 7)
 	_check("shop: 7 strikers", ShopData.STRIKERS.size() == 7)
 	_check("shop: max speed scales with force", ShopData.max_speed("diamond") > ShopData.max_speed("classic"))
 
@@ -1009,7 +1009,7 @@ func _test_three_d_button() -> void:
 	_check("v10 3d: gradient midpoint is between top and bottom", mid.g > bottom.g and mid.g < top.g)
 	var lip := ThreeDButton.lip_for(bottom)
 	_check("v10 3d: lip is darker than the bottom colour", lip.v < bottom.v)
-	_check("v10 3d: blue lip is Nana's exact #1558AC", (UiKit.TILE_BLUE["lip"] as Color).is_equal_approx(Color(0.082, 0.345, 0.674)))
+	_check("v10 3d: blue lip is the neon #041F65", (UiKit.TILE_BLUE["lip"] as Color).is_equal_approx(Color(0.016, 0.122, 0.396)))
 	var pts := ThreeDButton.rounded_rect_points(Rect2(0, 0, 100, 60), 10.0, 6)
 	_check("v10 3d: rounded outline has 4 arcs of points", pts.size() == 28)
 	var clamped := ThreeDButton.clamp_point_to_rounded_rect(Vector2(0, 0), Rect2(0, 0, 100, 60), 10.0)
@@ -1288,8 +1288,8 @@ func _test_stake_window_look() -> void:
 ## restyled window is built from these values, so pin them here and
 ## let the scene suite check each window built on them.
 func _test_windows_look_v101() -> void:
-	_check("windows look: window panel bg is the video deep-red brown",
-		UiKit.WINDOW_BG.is_equal_approx(Color(0.16, 0.08, 0.05, 0.98)))
+	_check("windows look: window panel bg is the neon navy glass",
+		UiKit.WINDOW_BG.is_equal_approx(Color(0.063, 0.094, 0.169, 0.98)))
 	var sb := UiKit.window_panel_style()
 	_check("windows look: window panel has a thick gold border",
 		sb.bg_color.is_equal_approx(UiKit.WINDOW_BG)
@@ -1717,9 +1717,12 @@ func _test_google_signin_deep_link() -> void:
 	_check("googlesignin: GodotApp writes auth_callback.txt", java.contains("auth_callback.txt"))
 	_check("googlesignin: GodotApp writes into the app files dir (Godot user://)", java.contains("getFilesDir()"))
 	_check("googlesignin: GodotApp guards the scheme + host", java.contains("com.musehiro.carrom") and java.contains("auth-callback"))
-	# Removed pill: no "Create Your Account" text in the auth screen.
-	var auth_src := _read_text_file("res://scripts/auth_screen.gd")
-	_check("googlesignin: dead Create Your Account pill is gone", not auth_src.contains("Create Your Account"))
+	# Removed pill: no "Create Your Account" text in the login screen.
+	# The auth screen is deleted (login rework, 2026-12-06); the entry
+	# screen is the only login screen now, so the pill must not live
+	# there either.
+	var entry_src := _read_text_file("res://scripts/entry_screen.gd")
+	_check("googlesignin: dead Create Your Account pill is gone", not entry_src.contains("Create Your Account"))
 	# Startup loading reads 0 -> 100 (main.gd startup path).
 	var main_src := _read_text_file("res://scripts/main.gd")
 	_check("googlesignin: startup loading starts at 0", main_src.contains("set_progress(0.0)"))
@@ -1965,7 +1968,7 @@ func _test_perf_fixes() -> void:
 	# v8.5: the home now shows the user's own board art (his home-page
 	# image, baked buttons blanked) — same viewport size, same lossy
 	# import, and the home must actually reference it.
-	_check("perf: user home art is viewport size", _image_size("res://art/bg_home_user.jpg") == Vector2i(720, 1280))
+	_check("perf: user home art is viewport size", _image_size("res://art/bg_home_user.jpg") == Vector2i(720, 1600))
 	_check("perf: home uses the user art", _read_text_file("res://scripts/home.gd").contains("res://art/bg_home_user.jpg"))
 	_check("perf: home ambience is wired", _read_text_file("res://scripts/home.gd").contains("HomeAmbient") and _read_text_file("res://scripts/home_ambient.gd").contains("FLAME_CENTER"))
 	_check("perf: loading logo is 800 wide", _image_size("res://art/logo_carrom_loading.png").x == 800)
@@ -2233,10 +2236,10 @@ func _test_striker_drag_smooth() -> void:
 ## test tests/v9_theme_test.tscn.
 func _test_v9_theme() -> void:
 	var tex := UiKit.deep_red_gradient_texture()
-	_check("v9 theme: gradient top is our deep red #6E1420",
-		tex.gradient.get_color(0).is_equal_approx(Color(0.431, 0.078, 0.125)))
-	_check("v9 theme: gradient bottom is our deep red #3D0A12",
-		tex.gradient.get_color(1).is_equal_approx(Color(0.239, 0.039, 0.071)))
+	_check("v9 theme: gradient top is our neon navy #10182B",
+		tex.gradient.get_color(0).is_equal_approx(Color(0.063, 0.094, 0.169)))
+	_check("v9 theme: gradient bottom is our neon navy #060A15",
+		tex.gradient.get_color(1).is_equal_approx(Color(0.024, 0.039, 0.082)))
 	_check("v9 theme: gradient runs vertically",
 		tex.fill_from == Vector2(0, 0) and tex.fill_to == Vector2(0, 1))
 	var gt := UiKit.gold_title("VS", 88)

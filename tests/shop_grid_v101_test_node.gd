@@ -1,15 +1,40 @@
 extends Node
 ## v10.1 shop grid (W8) — the Shop screen is a 3-COLUMN GRID of item
 ## cards (video 11:10–11:19, k_672), not rows. Same content, same
-## prices, same USING states, same buy/equip flow; only the layout
-## changed. Setup mirrors lookpass_v101_test_node.gd: a fixed Save
-## state, restored in _finish, plus the on-disk save restored too.
+## prices, same buy/equip flow; only the layout changed. Setup mirrors
+## lookpass_v101_test_node.gd: a fixed Save state, restored in
+## _finish, plus the on-disk save restored too.
+##
+## v10.4 four tabs (boss, 2026-12-06 — his boards / strikers /
+## puck-sets page images): COINS & GEMS | BOARDS | STRIKERS | PUCKS.
+## Boards show the board art + "FREE · Lv 1" / "◉ 1,500" price line
+## and BUY/EQUIPPED/LOCKED button (level on the LOCKED button, no
+## description, no USING label). Strikers show the striker art +
+## rarity pill + F/A/T row and the price ON the button. Puck sets
+## show the pair art + rarity pill + price line + BUY button and the
+## Premium Puck Sets footer. Rows are 3 across; a partial last row
+## (the 7th board/striker) is CENTRED. All 7 cards fit the viewport
+## without scrolling.
+##
+## v10.4 image pages (boss, 2026-12-07 — his 4-tab images 5454
+## boards / 5456 strikers / 5460 pucks): each item tab shows the
+## boss's page image as the background, with LIVE code cards at the
+## measured card rects on top (the drawn cards carry ChatGPT-
+## invented names/prices on strikers/pucks and static showcase
+## buttons, so the live cards — our data, live states — cover
+## them). The code rows layout is gone: cards live in ItemCards
+## at ITEM_CARD_RECTS, the code chrome (ShopRoot) stays hidden on
+## all four tabs, and tab switches go through the invisible
+## overlay buttons (OvItemTab_*), like a player tapping the
+## image's own tabs.
 ##
 ## Fixed state: level 3 (xp 1000, 500/level), 100000 coins, boards
 ## own classic only (equipped classic), strikers own classic + golden
-## (equipped classic). So on boards: classic USING, mahogany buyable
-## (1500, Lv 3), the rest locked by level. On strikers: classic
-## USING, golden owned, ivory + crimson buyable, the rest locked.
+## (equipped classic), pucks own classic only (equipped classic). So
+## on boards: classic EQUIPPED, mahogany buyable (1500, Lv 3), the
+## rest locked by level. On strikers: classic EQUIPPED, golden owned
+## (locked, Lv 5), ivory + crimson buyable, the rest locked. On
+## pucks: classic EQUIPPED (FREE), the rest buyable (no level gates).
 
 const SAVE_PATH := "user://bms_carrom_save.cfg"
 
@@ -36,7 +61,7 @@ func _ready() -> void:
 			_saved_cfg = f.get_as_text()
 			f.close()
 	_orig = {
-		"name": Save.player_name, "coins": Save.coins, "xp": Save.xp,
+		"name": Save.player_name, "coins": Save.coins, "gems": Save.gems, "xp": Save.xp,
 		"gmail": Save.account_gmail, "verified": Save.account_verified,
 		"configured": Supabase.configured, "last_daily": Save.last_daily_claim,
 		"last_spin": Save.last_lucky_spin_at, "spins": Save.lucky_spins_claimed,
@@ -50,9 +75,12 @@ func _ready() -> void:
 		"equipped_striker": Save.equipped_striker,
 		"owned_boards": Save.owned_boards.duplicate(),
 		"equipped_board": Save.equipped_board,
+		"owned_pucks": Save.owned_pucks.duplicate(),
+		"equipped_puck": Save.equipped_puck,
 	}
 	Save.player_name = "Test Player"
 	Save.coins = 100000
+	Save.gems = 20
 	Save.xp = 1000
 	Save.account_gmail = ""
 	Save.account_verified = false
@@ -75,6 +103,8 @@ func _ready() -> void:
 	Save.equipped_striker = "classic"
 	Save.owned_boards = ["classic"]
 	Save.equipped_board = "classic"
+	Save.owned_pucks = ["classic"]
+	Save.equipped_puck = "classic"
 	_run_tests()
 
 func _finish() -> void:
@@ -83,6 +113,7 @@ func _finish() -> void:
 	_done = true
 	Save.player_name = _orig["name"]
 	Save.coins = _orig["coins"]
+	Save.gems = _orig["gems"]
 	Save.xp = _orig["xp"]
 	Save.account_gmail = _orig["gmail"]
 	Save.account_verified = _orig["verified"]
@@ -105,6 +136,8 @@ func _finish() -> void:
 	Save.equipped_striker = _orig["equipped_striker"]
 	Save.owned_boards = _orig["owned_boards"]
 	Save.equipped_board = _orig["equipped_board"]
+	Save.owned_pucks = _orig["owned_pucks"]
+	Save.equipped_puck = _orig["equipped_puck"]
 	if _had_save:
 		var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 		if f:
@@ -179,6 +212,65 @@ func _card_price(card: Control) -> String:
 	var p := _find_named(card, "ItemPrice") as Label
 	return "" if p == null else p.text
 
+## The item page image (ItemImage) and its overlay (ItemOverlay).
+func _item_image(shop: Control) -> TextureRect:
+	return _find_named(shop, "ItemImage") as TextureRect
+
+func _item_overlay(shop: Control) -> Control:
+	return _find_named(shop, "ItemOverlay") as Control
+
+## The invisible overlay tab button for `tab_id` (the real control
+## a player taps — the image's own drawn tab).
+func _ov_item_tab(shop: Control, tab_id: String) -> Button:
+	return _find_named(shop, "OvItemTab_" + tab_id) as Button
+
+## The item image page is showing: the boss's page image visible
+## with a texture, the overlay visible, the code chrome hidden.
+func _check_image_page(shop: Control, tab: String) -> void:
+	var img := _item_image(shop)
+	_check("shopgrid: %s tab shows the boss's page image" % tab,
+		img != null and img.visible and img.texture != null)
+	_check("shopgrid: %s tab shows the right page image" % tab,
+		img != null and img.texture == ShopScreen.ITEM_PAGE_TEXTURES[tab])
+	var root := _find_named(shop, "ShopRoot") as VBoxContainer
+	_check("shopgrid: code chrome hides on the %s image page" % tab,
+		root != null and not root.visible)
+	var overlay := _item_overlay(shop)
+	_check("shopgrid: item overlay is visible on the %s page" % tab,
+		overlay != null and overlay.visible)
+	# The overlay balance pill shows the REAL coins/gems (the
+	# image's baked 5432/20 is covered, never shown as-is).
+	_check("shopgrid: item overlay balance pill shows the real coins and gems (%s)" % tab,
+		(shop as ShopScreen)._item_coins_label.text == str(Save.coins)
+		and (shop as ShopScreen)._item_gems_label.text == str(Save.gems),
+		"coins=%s gems=%s" % [
+			(shop as ShopScreen)._item_coins_label.text,
+			(shop as ShopScreen)._item_gems_label.text])
+
+## Every live card sits at its measured rect (ITEM_CARD_RECTS),
+## covering the drawn card underneath it; the 7th card (boards /
+## strikers) is centred, and every card is inside the viewport.
+func _check_card_rects(shop: Control, tab: String, items: Array) -> void:
+	var rects: Array = ShopScreen.ITEM_CARD_RECTS[tab]
+	var ok := true
+	var detail := ""
+	for i in items.size():
+		var card := _find_named(shop, "ShopCard_" + String(items[i]["id"])) as Control
+		var want: Rect2 = rects[i]
+		if card == null:
+			ok = false
+			detail += "%s: missing; " % String(items[i]["id"])
+		elif not (card as Control).position.is_equal_approx(want.position) or not (card as Control).size.is_equal_approx(want.size):
+			ok = false
+			detail += "%s: at %s size %s want %s; " % [String(items[i]["id"]), str((card as Control).position), str((card as Control).size), str(want)]
+	_check("shopgrid: %s cards sit at their measured image rects" % tab, ok, detail)
+	var inside := true
+	for c in _cards(shop):
+		var r := (c as Control).get_rect()
+		if r.position.x < 0 or r.position.y < 0 or r.end.x > 720 or r.end.y > 1280:
+			inside = false
+	_check("shopgrid: all %s cards fit inside the viewport" % tab, inside)
+
 func _all_label_text(root: Node) -> String:
 	var parts: Array = []
 	_collect_labels(root, parts)
@@ -201,47 +293,63 @@ func _run_tests() -> void:
 	await _test_buy_and_equip_boards(shop)
 	await _test_strikers_grid(shop)
 	await _test_equip_striker(shop)
+	await _test_pucks_grid(shop)
+	await _test_coins_and_gems_tab(shop)
 	shop.queue_free()
 	_finish()
 
-## Boards tab: 3-column grid, all 6 boards present with the same
-## prices / states as the old rows, ribbon + tabs present, no gems
-## or real-money text anywhere.
+## Boards tab (image page): the boss's boards image as the
+## background, 7 live cards at the measured rects, all 7 boards
+## present with the same prices / states as the old rows, ribbon +
+## tabs present, no gems or real-money text anywhere. Price line +
+## button per card (the boss's boards image): "FREE · Lv 1" +
+## EQUIPPED, "◉ 1,500" + BUY, "◉ 3,000" + "LOCKED · Lv 5".
 func _test_boards_grid(shop: Control) -> void:
-	var grid := _find_named(shop, "ShopGrid") as GridContainer
-	_check("shopgrid: grid exists with 3 columns",
-		grid != null and grid.columns == 3,
-		"grid=%s cols=%s" % [str(grid), str(grid.columns if grid != null else -1)])
+	_check_image_page(shop, "boards")
+	_check_card_rects(shop, "boards", ShopData.BOARDS)
 	var cards := _cards(shop)
-	_check("shopgrid: boards tab shows 6 cards, one per board",
+	_check("shopgrid: boards tab shows 7 cards, one per board",
 		cards.size() == ShopData.BOARDS.size(),
 		"%d cards / %d boards" % [cards.size(), ShopData.BOARDS.size()])
 	var names_ok := true
 	for b in ShopData.BOARDS:
 		if _card_named(shop, String(b["name"])) == null:
 			names_ok = false
-	_check("shopgrid: every board name is present in the grid", names_ok)
+	_check("shopgrid: every board name is present on the image page", names_ok)
 	var thumbs: Array = []
 	_find_all_named(shop, "ItemThumb", thumbs)
 	_check("shopgrid: every board card has an item thumbnail",
 		thumbs.size() == ShopData.BOARDS.size(),
 		"%d thumbs / %d boards" % [thumbs.size(), ShopData.BOARDS.size()])
-	# Same prices / states as the old rows at level 3.
+	# Same prices / states as the old rows at level 3 — price line
+	# plus button text (no USING label, no "Unlocks at Lv" line).
 	var expected := {
-		"Classic Wood": "USING", "Royal Mahogany": "◉ 1500 coins",
-		"Midnight Blue": "Unlocks at Lv 5", "Emerald Club": "Unlocks at Lv 8",
-		"Golden Palace": "Unlocks at Lv 12", "BMS Signature": "Unlocks at Lv 15",
+		"Classic Wood": ["FREE · Lv 1", "EQUIPPED"],
+		"Royal Mahogany": ["◉ 1,500", "BUY"],
+		"Midnight Blue": ["◉ 3,000", "LOCKED · Lv 5"],
+		"Emerald Club": ["◉ 6,000", "LOCKED · Lv 8"],
+		"Golden Palace": ["◉ 15,000", "LOCKED · Lv 12"],
+		"BMS Signature": ["◉ 25,000", "LOCKED · Lv 15"],
 	}
 	var states_ok := true
 	var states_detail := ""
 	for item_name in expected:
 		var card := _card_named(shop, item_name)
-		var got := "" if card == null else _card_price(card)
-		if got != String(expected[item_name]):
+		var want: Array = expected[item_name]
+		var got_price := "" if card == null else _card_price(card)
+		var got_btn := "" if card == null else (_card_button(card) as Button).text
+		if got_price != String(want[0]) or got_btn != String(want[1]):
 			states_ok = false
-			states_detail += "%s: got '%s' want '%s'; " % [item_name, got, String(expected[item_name])]
-	_check("shopgrid: board prices and USING/locked states unchanged", states_ok, states_detail)
-	# Finger-sized cards: each card is 216 px wide at 720 px viewport.
+			states_detail += "%s: got '%s'/'%s' want '%s'/'%s'; " % [item_name, got_price, got_btn, String(want[0]), String(want[1])]
+	_check("shopgrid: board prices and EQUIPPED/BUY/LOCKED states unchanged", states_ok, states_detail)
+	# Board art: every board card shows its design texture.
+	var art_ok := true
+	for c in cards:
+		var art := c.find_child("ItemArt", true, false) as TextureRect
+		if art == null or art.texture == null:
+			art_ok = false
+	_check("shopgrid: every board card shows its board design texture", art_ok)
+	# Finger-sized cards: each card is ~218 px wide at 720 px viewport.
 	var wide_ok := true
 	for c in cards:
 		if (c as Control).size.x < 200.0:
@@ -250,23 +358,53 @@ func _test_boards_grid(shop: Control) -> void:
 		wide_ok and not cards.is_empty(),
 		"first card width=%s" % str((cards[0] as Control).size.x if not cards.is_empty() else -1))
 	# Headers + tabs, like the video's ribbons + bottom tabs.
-	_check("shopgrid: orange ribbon header says BOARDS",
-		_find_label(shop, "BOARDS") != null)
-	_check("shopgrid: both tab buttons present",
-		_find_button_by_text(shop, "BOARDS") != null
-		and _find_button_by_text(shop, "STRIKERS") != null)
-	var scroll := _find_named(shop, "ShopScroll") as ScrollContainer
-	_check("shopgrid: grid lives in a vertical scroll container",
-		scroll != null and grid != null and grid.get_parent() == scroll)
-	# Coins-only economy: no gems, no real-money prices anywhere.
-	# ("gem" / "lkr" as substrings — no legit shop text contains
-	# them; a bare "rs" check false-positives on the STRIKERS tab.)
+	_check("shopgrid: ribbon header says CARROM BOARDS",
+		_find_label(shop, "CARROM BOARDS") != null)
+	_check("shopgrid: all four tab buttons present",
+		_find_button_by_text(shop, "COINS & GEMS") != null
+		and _find_button_by_text(shop, "BOARDS") != null
+		and _find_button_by_text(shop, "STRIKERS") != null
+		and _find_button_by_text(shop, "PUCKS") != null)
+	# Tab icons (boss's currency-page image 5400, 2026-12-06): every
+	# tab carries its line icon (coins / board / crossed strikers /
+	# two discs), drawn tinted with the label colour.
+	var _tab_icons_ok := true
+	for _tab_label in ["COINS & GEMS", "BOARDS", "STRIKERS", "PUCKS"]:
+		var _tb := _find_button_by_text(shop, _tab_label)
+		if _tb == null or _tb.icon == null:
+			_tab_icons_ok = false
+	_check("shopgrid: every tab button carries its icon", _tab_icons_ok)
+	# The invisible overlay tabs + BACK (the drawn tabs/pill are
+	# the visuals — nothing may look stuck on top).
+	var tabs_ok := true
+	for tid in ["currency", "boards", "strikers", "pucks"]:
+		var b := _find_named(shop, "OvItemTab_" + tid) as Button
+		if b == null or (b as Button).text != "":
+			tabs_ok = false
+	_check("shopgrid: 4 invisible overlay tab buttons on the item page", tabs_ok)
+	var back := _find_named(shop, "OvItemBack") as Button
+	_check("shopgrid: invisible overlay BACK button on the item page",
+		back != null and (back as Button).text == "")
+	# No footer panel on the boards page (the crown stage stays
+	# visible) — the footer is currency + pucks only.
+	var footer := _find_named(shop, "ShopFooter") as PanelContainer
+	_check("shopgrid: no footer panel on the boards page",
+		footer == null or not footer.visible)
+	# v10.4: board/striker items stay coins-only (no gem prices on
+	# items), and no LKR prices anywhere — gems live on the COINS /
+	# GEMS tabs, not on items. ("lkr" as a substring; a bare "rs"
+	# check false-positives on the STRIKERS tab.)
 	var blob := _all_label_text(shop).to_lower()
-	_check("shopgrid: no gems / real-money text in the shop",
-		not blob.contains("gem") and not blob.contains("lkr"),
+	_check("shopgrid: no LKR prices anywhere in the shop",
+		not blob.contains("lkr"),
 		blob.substr(0, 120))
-	_check("shopgrid: coins-only note present",
-		_find_label(shop, "Coins only — no real-money purchases. Win matches to earn coins.") != null)
+	var item_prices_ok := true
+	for c in cards:
+		var p := _card_price(c)
+		if p.contains("◆"):
+			item_prices_ok = false
+	_check("shopgrid: board item prices are coins-only (no gem prices)",
+		item_prices_ok)
 
 ## Tapping a card's BUY buys + equips it (coins deducted); tapping
 ## EQUIP on an owned card equips it — the same flow as the old rows.
@@ -296,18 +434,20 @@ func _test_buy_and_equip_boards(shop: Control) -> void:
 	_check("shopgrid: tapping EQUIP equips the owned board",
 		Save.equipped_board == "classic", Save.equipped_board)
 
-## Strikers tab (via the real STRIKERS tab button): 7 cards, same
-## prices / states, stats on every card, and the 3-row grid scrolls
-## (grid taller than the scroll viewport).
+## Strikers tab (via the invisible overlay STRIKERS tab button):
+## the boss's strikers image (4+3, narrower row-1 cards), 7 live
+## cards at the measured rects, same prices / states, rarity pill
+## + stats on every card. The drawn strikers image carries
+## ChatGPT-invented names/prices — the live cards must show OURS,
+## never the drawn text.
 func _test_strikers_grid(shop: Control) -> void:
-	# Press the real tab button, like a player would.
-	var tab_btn := _find_button_by_text(shop, "STRIKERS")
-	_check("shopgrid: STRIKERS tab button found", tab_btn != null)
+	# Press the real overlay tab button, like a player would.
+	var tab_btn := _ov_item_tab(shop, "strikers")
+	_check("shopgrid: overlay STRIKERS tab button found", tab_btn != null)
 	tab_btn.pressed.emit()
 	await _frames(4)
-	var grid := _find_named(shop, "ShopGrid") as GridContainer
-	_check("shopgrid: grid still has 3 columns on the strikers tab",
-		grid != null and grid.columns == 3)
+	_check_image_page(shop, "strikers")
+	_check_card_rects(shop, "strikers", ShopData.STRIKERS)
 	var cards := _cards(shop)
 	_check("shopgrid: strikers tab shows 7 cards, one per striker",
 		cards.size() == ShopData.STRIKERS.size(),
@@ -316,37 +456,59 @@ func _test_strikers_grid(shop: Control) -> void:
 	for s in ShopData.STRIKERS:
 		if _card_named(shop, String(s["name"])) == null:
 			names_ok = false
-	_check("shopgrid: every striker name is present in the grid", names_ok)
+	_check("shopgrid: every striker name is present on the image page", names_ok)
+	# Price is ON the button on this tab (the boss's strikers
+	# image) — no separate price line. Same prices / states as the
+	# old rows at level 3.
 	var expected := {
-		"Golden Sun": "USING", "Ivory Pearl": "◉ 800 coins",
-		"Crimson King": "◉ 2000 coins", "Golden Striker": "Unlocks at Lv 5",
-		"Shadow Black": "Unlocks at Lv 8", "BMS Gold": "Unlocks at Lv 12",
-		"Diamond Elite": "Unlocks at Lv 15",
+		"Golden Sun": "EQUIPPED", "Ivory Pearl": "◉ 800",
+		"Crimson King": "◉ 2,000", "Golden Striker": "LOCKED · Lv 5",
+		"Shadow Black": "LOCKED · Lv 8", "BMS Gold": "LOCKED · Lv 12",
+		"Diamond Elite": "LOCKED · Lv 15",
 	}
 	var states_ok := true
 	var states_detail := ""
 	for item_name in expected:
 		var card := _card_named(shop, item_name)
-		var got := "" if card == null else _card_price(card)
+		var got := "" if card == null else (_card_button(card) as Button).text
 		if got != String(expected[item_name]):
 			states_ok = false
 			states_detail += "%s: got '%s' want '%s'; " % [item_name, got, String(expected[item_name])]
-	_check("shopgrid: striker prices and USING/locked states unchanged", states_ok, states_detail)
-	# Stats line on every striker card (same text as the old rows).
+	_check("shopgrid: striker price buttons and EQUIPPED/LOCKED states unchanged", states_ok, states_detail)
+	# Rarity pill + stats row on every striker card.
+	var pill_ok := true
 	var stats_ok := true
 	for c in cards:
-		if _find_label_containing(c, "Force ") == null:
+		var pill := _find_named(c, "RarityLabel") as Label
+		if pill == null or pill.text.is_empty():
+			pill_ok = false
+		var stats := _find_named(c, "ItemStats") as Label
+		if stats == null or not stats.text.contains("F ") or not stats.text.contains("A ") or not stats.text.contains("T "):
 			stats_ok = false
+	_check("shopgrid: every striker card shows its rarity pill", pill_ok)
 	_check("shopgrid: every striker card shows its Force/Aim/Time stats", stats_ok)
+	# Generated art: every striker card shows its art texture.
+	var art_ok := true
+	for c in cards:
+		var art := c.find_child("ItemArt", true, false) as TextureRect
+		if art == null or art.texture == null:
+			art_ok = false
+	_check("shopgrid: every striker card shows its generated art texture", art_ok)
+	# Row-1 cards are only ~170 wide on this image (4 across) —
+	# still a real tap target, never a sliver.
+	var wide_ok := true
+	for c in cards:
+		if (c as Control).size.x < 160.0:
+			wide_ok = false
+	_check("shopgrid: every striker card is >= 160 px wide (finger-tappable)",
+		wide_ok and not cards.is_empty(),
+		"first card width=%s" % str((cards[0] as Control).size.x if not cards.is_empty() else -1))
 	_check("shopgrid: ribbon header now says STRIKERS",
 		_find_label(shop, "STRIKERS") != null)
-	var scroll := _find_named(shop, "ShopScroll") as ScrollContainer
-	_check("shopgrid: 3-row striker grid scrolls (grid taller than viewport)",
-		scroll != null and grid != null
-		and grid.get_combined_minimum_size().y > scroll.size.y,
-		"grid min h=%s scroll h=%s" % [
-			str(grid.get_combined_minimum_size().y if grid != null else -1),
-			str(scroll.size.y if scroll != null else -1)])
+	# No footer panel on the strikers page either.
+	var footer := _find_named(shop, "ShopFooter") as PanelContainer
+	_check("shopgrid: no footer panel on the strikers page",
+		footer == null or not footer.visible)
 
 func _test_equip_striker(shop: Control) -> void:
 	# The owned striker "Golden Striker" (id "golden") is locked at
@@ -367,6 +529,194 @@ func _test_equip_striker(shop: Control) -> void:
 	await _frames(4)
 	_check("shopgrid: tapping EQUIP equips the owned striker",
 		Save.equipped_striker == "golden", Save.equipped_striker)
+
+## PUCKS tab (boss, 2026-12-07 — his puck-sets page image 5460):
+## 6 sets in 2 columns of WIDE horizontal cards (pair art left,
+## name/pill/price/button right) + the drawn "Choose Your Perfect
+## Puck Set!" footer in the image. Classic is FREE (no price
+## line, FREE button); the rest are buyable, no level gates.
+## Tapping BUY buys + equips the set. The drawn cards carry
+## ChatGPT-invented prices (1,000–3,500) — the live cards must
+## show OURS.
+func _test_pucks_grid(shop: Control) -> void:
+	var tab_btn := _ov_item_tab(shop, "pucks")
+	_check("shopgrid: overlay PUCKS tab button found", tab_btn != null)
+	tab_btn.pressed.emit()
+	await _frames(4)
+	_check_image_page(shop, "pucks")
+	_check_card_rects(shop, "pucks", EquipmentData.PUCKS)
+	var cards := _cards(shop)
+	_check("shopgrid: pucks tab shows 6 cards, one per set",
+		cards.size() == EquipmentData.PUCKS.size(),
+		"%d cards / %d sets" % [cards.size(), EquipmentData.PUCKS.size()])
+	var names_ok := true
+	for p in EquipmentData.PUCKS:
+		if _card_named(shop, String(p["name"])) == null:
+			names_ok = false
+	_check("shopgrid: every puck set name is present on the image page", names_ok)
+	var expected := {
+		"Classic Set": ["", "EQUIPPED"], "Ember Set": ["◉ 1,500", "BUY"],
+		"Ocean Set": ["◉ 2,500", "BUY"], "Violet Set": ["◉ 5,000", "BUY"],
+		"Royal Gold Set": ["◉ 9,000", "BUY"], "Rose Set": ["◉ 12,000", "BUY"],
+	}
+	var states_ok := true
+	var states_detail := ""
+	for item_name in expected:
+		var card := _card_named(shop, item_name)
+		var want: Array = expected[item_name]
+		var got_price := "" if card == null else _card_price(card)
+		var got_btn := "" if card == null else (_card_button(card) as Button).text
+		# Classic shows NO price line (its button says FREE when
+		# not equipped; here it is equipped, so EQUIPPED).
+		if item_name == "Classic Set":
+			got_price = ""
+		if got_price != String(want[0]) or got_btn != String(want[1]):
+			states_ok = false
+			states_detail += "%s: got '%s'/'%s' want '%s'/'%s'; " % [item_name, got_price, got_btn, String(want[0]), String(want[1])]
+	_check("shopgrid: puck set prices and EQUIPPED/BUY states unchanged", states_ok, states_detail)
+	var pill_ok := true
+	var art_ok := true
+	for c in cards:
+		var pill := _find_named(c, "RarityLabel") as Label
+		if pill == null or pill.text.is_empty():
+			pill_ok = false
+		var art := c.find_child("ItemArt", true, false) as TextureRect
+		if art == null or art.texture == null:
+			art_ok = false
+	_check("shopgrid: every puck set card shows its rarity pill", pill_ok)
+	_check("shopgrid: every puck set card shows its pair art texture", art_ok)
+	# Horizontal cards: the pair art sits LEFT of the name (the
+	# drawn puck cards are wide, art left / text right) — a
+	# vertical card would leave the drawn name/price showing.
+	# (Positions are relative to each node's parent, so compare
+	# GLOBAL rects: the art's right edge must sit left of the
+	# name's left edge.)
+	var horiz_ok := true
+	for c in cards:
+		var thumb := _find_named(c, "ItemThumb") as Control
+		var nm := _find_named(c, "ItemName") as Label
+		if thumb == null or nm == null or (thumb as Control).get_global_rect().end.x > (nm as Control).get_global_rect().position.x:
+			horiz_ok = false
+	_check("shopgrid: puck cards are horizontal (art left of the name)", horiz_ok)
+	_check("shopgrid: ribbon header now says PUCK SETS",
+		_find_label(shop, "PUCK SETS") != null)
+	# The footer is DRAWN in the image ("Choose Your Perfect Puck
+	# Set!") — no code footer panel on the image page.
+	var footer := _find_named(shop, "ShopFooter") as PanelContainer
+	_check("shopgrid: no code footer panel on the pucks image page",
+		footer == null or not footer.visible)
+	# Buying a set: Ember (1,500) buys + equips, coins deducted.
+	var card := _card_named(shop, "Ember Set")
+	var btn := null if card == null else _card_button(card)
+	_check("shopgrid: Ember Set card has a BUY button",
+		btn != null and (btn as Button).text == "BUY",
+		"btn=%s" % str(null if btn == null else (btn as Button).text))
+	var coins_before := Save.coins
+	(btn as Button).pressed.emit()
+	await _frames(4)
+	_check("shopgrid: tapping BUY buys + equips the puck set",
+		(Save.owned_pucks as Array).has("ember") and Save.equipped_puck == "ember",
+		"owned=%s equipped=%s" % [str(Save.owned_pucks), Save.equipped_puck])
+	_check("shopgrid: buying a puck set deducts the exact price",
+		Save.coins == coins_before - 1500,
+		"coins %d -> %d" % [coins_before, Save.coins])
+
+## COINS & GEMS tab (boss's own 4-tab image, 2026-12-06): the page
+## IS his image (art/shop_currency_page.jpg) — ribbons, cards,
+## prices, stage and footer are the image's own pixels. The working
+## parts are INVISIBLE overlay buttons at the exact drawn rects
+## (nothing may look "stuck on top"), plus the real balance pill
+## built to look exactly like the drawn pill. Buying a coin pack
+## spends gems and grants coins at once; a pack that costs more
+## gems than the player has is refused honestly. Gem-pack BUY is
+## honest while billing is unwired: no purchase, no grant, just
+## the "open soon" message.
+func _test_coins_and_gems_tab(shop: Control) -> void:
+	var tab_btn := _ov_item_tab(shop, "currency")
+	_check("shopgrid: overlay COINS & GEMS tab button found", tab_btn != null)
+	tab_btn.pressed.emit()
+	await _frames(4)
+	# The image page shows; the code chrome hides.
+	var img := _find_named(shop, "CurrencyImage") as TextureRect
+	_check("shopgrid: currency tab shows the boss's page image",
+		img != null and img.visible and img.texture != null)
+	var root := _find_named(shop, "ShopRoot") as VBoxContainer
+	_check("shopgrid: code chrome hides on the currency image page",
+		root != null and not root.visible)
+	var overlay := _find_named(shop, "CurrencyOverlay") as Control
+	_check("shopgrid: currency overlay is visible",
+		overlay != null and overlay.visible)
+	# All 6 overlay BUY buttons + 4 overlay tab buttons + BACK:
+	# present, and INVISIBLE (empty text — the image's own drawn
+	# buttons are the visuals; nothing may look stuck on top).
+	var buy_ids := ["coins_1000", "coins_2500", "coins_6000", "gems_50", "gems_150", "gems_400"]
+	var buys_ok := true
+	for pid in buy_ids:
+		var b := _find_named(shop, "OvBuy_" + pid) as Button
+		if b == null or (b as Button).text != "":
+			buys_ok = false
+	_check("shopgrid: 6 invisible overlay BUY buttons on the image page", buys_ok)
+	var tabs_ok := true
+	for tid in ["currency", "boards", "strikers", "pucks"]:
+		var b := _find_named(shop, "OvTab_" + tid) as Button
+		if b == null or (b as Button).text != "":
+			tabs_ok = false
+	_check("shopgrid: 4 invisible overlay tab buttons on the image page", tabs_ok)
+	var back := _find_named(shop, "OvBack") as Button
+	_check("shopgrid: invisible overlay BACK button on the image page",
+		back != null and (back as Button).text == "")
+	# The overlay balance pill shows the REAL coins/gems (the
+	# image's baked 5432/20 is covered, never shown as-is) — the
+	# earlier tab tests already bought items, so compare against
+	# the live Save values, not the fixed 100000.
+	_check("shopgrid: overlay balance pill shows the real coins and gems",
+		(shop as ShopScreen)._ov_coins_label.text == str(Save.coins)
+		and (shop as ShopScreen)._ov_gems_label.text == str(Save.gems),
+		"coins=%s gems=%s" % [
+			(shop as ShopScreen)._ov_coins_label.text,
+			(shop as ShopScreen)._ov_gems_label.text])
+	Save.gems = 20
+	var coins_before := Save.coins
+	var mbtn := _find_named(shop, "OvBuy_coins_2500") as Button
+	(mbtn as Button).pressed.emit()
+	await _frames(4)
+	_check("shopgrid: overlay BUY spends 10 gems, grants 2500 coins",
+		Save.gems == 10 and Save.coins == coins_before + 2500,
+		"gems=%d coins=%d" % [Save.gems, Save.coins])
+	_check("shopgrid: coin pack buy says what was bought",
+		(shop as ShopScreen)._ov_status_label.text.contains("Bought 2,500 coins"),
+		(shop as ShopScreen)._ov_status_label.text)
+	var big := _find_named(shop, "OvBuy_coins_6000") as Button
+	(big as Button).pressed.emit()
+	await _frames(4)
+	_check("shopgrid: a pack costing more gems than owned is refused",
+		Save.gems == 10 and Save.coins == coins_before + 2500,
+		"gems=%d coins=%d" % [Save.gems, Save.coins])
+	_check("shopgrid: refused pack says not enough gems",
+		(shop as ShopScreen)._ov_status_label.text.contains("Not enough gems"),
+		(shop as ShopScreen)._ov_status_label.text)
+	var gems_before := Save.gems
+	coins_before = Save.coins
+	var gbtn := _find_named(shop, "OvBuy_gems_150") as Button
+	(gbtn as Button).pressed.emit()
+	await _frames(4)
+	_check("shopgrid: gem pack BUY grants nothing while billing is unwired",
+		Save.gems == gems_before and Save.coins == coins_before,
+		"gems=%d coins=%d" % [Save.gems, Save.coins])
+	_check("shopgrid: gem pack BUY says packs open soon",
+		(shop as ShopScreen)._ov_status_label.text.contains("open soon"),
+		(shop as ShopScreen)._ov_status_label.text)
+	# The overlay tab buttons switch pages: BOARDS shows the
+	# boards image page (image visible, code chrome stays hidden).
+	var otab := _find_named(shop, "OvTab_boards") as Button
+	(otab as Button).pressed.emit()
+	await _frames(4)
+	var item_img := _item_image(shop)
+	_check("shopgrid: overlay tab switches to the boards image page",
+		img != null and not img.visible
+		and item_img != null and item_img.visible
+		and item_img.texture == ShopScreen.ITEM_PAGE_TEXTURES["boards"]
+		and root != null and not root.visible)
 
 func _find_button_by_text(root: Node, text: String) -> Button:
 	for n in root.get_children():

@@ -446,8 +446,11 @@ func _draw_static() -> void:
 		draw_colored_polygon(PackedVector2Array([c, c + Vector2(cos(a0), sin(a0)) * 52.0, c + Vector2(cos(a1), sin(a1)) * 52.0]), Color(1.0, 0.95, 0.80, 0.10))
 	draw_circle(c, 13.0, accent, true, -1.0, true)
 	draw_arc(c, 13.0, 0, TAU, 32, Color(0.95, 0.93, 0.88, 0.9), 2.0, true)
-	if board_id == "signature":
-		draw_string(_font, c + Vector2(-52, 8), "BMS", HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color(0.85, 0.68, 0.25, 0.55))
+	# Per-board features (ChatGPT board specs, 2026-12-06): the
+	# code-drawn in-game board carries the same motifs as the
+	# board's PNG art — the shop card shows the art, the game
+	# shows these. Drawn after the centre, before the markings.
+	_draw_board_features(c, half, board)
 	# Base lines + base circles + diagonal arrows (all four sides).
 	_draw_side_markings(c, half, line_c, accent, 0)
 	_draw_side_markings(c, half, line_c, accent, 1)
@@ -569,12 +572,15 @@ func _draw_labels() -> void:
 		draw_string(_font, rect.position + Vector2(12, 22), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.96, 0.95, 0.92))
 
 ## Literal coin colours (2026-11-27): a piece must read as its NAME
-## at a glance. White = a white face, black = a black face — only a
-## thin accent band and a small centre dot tell them apart; the face
-## itself is never blue or gold (the old blue-centre white / gold-ring
-## black read as yellow and blue on the board). Queen stays red with
-## a gold star. Returns {base, rim, outline, dot}. Pure — the coin
-## tests pin these values so the colours can never drift again.
+## at a glance. The CLASSIC set: White = a white face, black = a
+## black face — only a thin accent band and a small centre dot tell
+## them apart; the face itself is never blue or gold (the old
+## blue-centre white / gold-ring black read as yellow and blue on
+## the board). Queen stays red with a gold star. Puck SETS recolour
+## the faces (see _draw_piece's override) — each piece stays one
+## solid colour, and the queen stays red whatever the set.
+## Returns {base, rim, outline, dot}. Pure — the coin tests pin
+## these values so the colours can never drift again.
 ## One colour per piece (2026-11-27, Buddhika's rule: "white means
 ## white, black means black — a piece can't have two kinds of
 ## colours"). The thin accent band and the centre dot are GONE: the
@@ -597,6 +603,141 @@ static func piece_palette(kind: String, striker_id: String) -> Dictionary:
 		"outline": Color(0.12, 0.12, 0.14) if lum > 0.45 else Color(0.96, 0.93, 0.82),
 		"dot": Color(0.9, 0.35, 0.12)}
 
+## Generated striker art (Flow 3D images, 2026-12-06), cached per id.
+## Missing file -> null -> the drawn face + sun emblem (old behaviour).
+var _striker_art_cache := {}
+func _striker_art_texture() -> Texture2D:
+	if _striker_art_cache.has(striker_id):
+		return _striker_art_cache[striker_id]
+	var tex := load("res://art/striker_%s.png" % striker_id) as Texture2D
+	_striker_art_cache[striker_id] = tex
+	return tex
+
+## Per-board features (ChatGPT board specs, 2026-12-06 — see
+## ~/workspace/carrom-prep/v104-board-designs-chatgpt-2026-12-06.md):
+## the in-game board is code-drawn from the same specs as its PNG
+## art, as closely as code gets. The shop card shows the art; the
+## game shows these motifs. Called from _draw_static after the
+## centre circles/sunburst, before the side markings.
+func _draw_board_features(c: Vector2, half: float, board: Dictionary) -> void:
+	var accent: Color = board["accent"]
+	var gold := Color(1.0, 0.80, 0.30)
+	var silver := Color(0.85, 0.88, 0.92)
+	match board_id:
+		"classic":
+			# Four-petal floral ornament around the centre (red +
+			# brown rings) + a thin red pinstripe inset on the frame.
+			for k in range(4):
+				var a := float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * 88.0
+				draw_circle(p, 7.0, Color(accent, 0.55), true, -1.0, true)
+			draw_rect(Rect2(c - Vector2(half - 14, half - 14), Vector2(2.0 * (half - 14), 2.0 * (half - 14))), Color(accent, 0.7), false, 2.0, true)
+		"mahogany":
+			# Gold diamond inlays between the centre and each pocket
+			# + a small gold crown emblem at the centre + a second
+			# gold frame line.
+			for k in range(4):
+				var a := PI / 4.0 + float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * 170.0
+				draw_colored_polygon(_diamond_points(p, 16.0), Color(gold, 0.85))
+			_draw_crown(c + Vector2(0, -6), 44.0, 26.0, gold)
+			draw_rect(Rect2(c - Vector2(half - 26, half - 26), Vector2(2.0 * (half - 26), 2.0 * (half - 26))), Color(gold, 0.6), false, 2.0, true)
+		"midnight":
+			# Eight-point silver compass star at the centre + silver
+			# corner markers on the diagonals.
+			draw_colored_polygon(_star_points(c, 52.0, 18.0, 8), Color(silver, 0.9))
+			for k in range(4):
+				var a := PI / 4.0 + float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * (half - 30.0)
+				draw_colored_polygon(_diamond_points(p, 10.0), Color(silver, 0.8))
+		"emerald":
+			# Gold four-leaf clover medallion at the centre + small
+			# clovers near the diagonal routes + a gold pinstripe.
+			_draw_clover(c, 30.0, gold)
+			for k in range(4):
+				var a := PI / 4.0 + float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * 190.0
+				_draw_clover(p, 12.0, Color(gold, 0.8))
+			draw_rect(Rect2(c - Vector2(half - 14, half - 14), Vector2(2.0 * (half - 14), 2.0 * (half - 14))), Color(gold, 0.7), false, 2.0, true)
+		"neon":
+			# Cyber-grid: cyan circuit lines across the surface +
+			# purple corner panels + a cyan energy core at the centre.
+			var grid_c := Color(0.0, 0.9, 1.0, 0.10)
+			var step := 80.0
+			var x := c.x - half + step
+			while x < c.x + half:
+				draw_line(Vector2(x, c.y - half), Vector2(x, c.y + half), grid_c, 1.5, true)
+				x += step
+			var y := c.y - half + step
+			while y < c.y + half:
+				draw_line(Vector2(c.x - half, y), Vector2(c.x + half, y), grid_c, 1.5, true)
+				y += step
+			var pc := Color(0.55, 0.20, 0.95, 0.35)
+			var ps := 90.0
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var corner := c + Vector2(sx * (half - ps / 2.0), sy * (half - ps / 2.0))
+					draw_rect(Rect2(corner - Vector2(ps / 2.0, ps / 2.0), Vector2(ps, ps)), pc)
+			draw_circle(c, 20.0, Color(0.0, 0.9, 1.0, 0.9), true, -1.0, true)
+			draw_arc(c, 28.0, 0, TAU, 48, Color(0.65, 0.30, 1.0, 0.9), 3.0, true)
+		"palace":
+			# Large gold eight-point medallion + diamond centre +
+			# triple gold pinstripes + corner flourishes.
+			draw_colored_polygon(_star_points(c, 58.0, 24.0, 8), Color(gold, 0.9))
+			draw_colored_polygon(_diamond_points(c, 12.0), Color(1.0, 0.95, 0.80, 0.95))
+			for off in [14.0, 22.0, 30.0]:
+				draw_rect(Rect2(c - Vector2(half - off, half - off), Vector2(2.0 * (half - off), 2.0 * (half - off))), Color(gold, 0.55), false, 1.5, true)
+			for k in range(4):
+				var a := PI / 4.0 + float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * (half - 34.0)
+				draw_arc(p, 12.0, 0, TAU, 24, Color(gold, 0.7), 2.0, true)
+		"signature":
+			# LARGE bold BMS in a gold circular crest — the main
+			# focal point, readable at gameplay size — + triple
+			# gold borders + corner crest diamonds.
+			draw_arc(c, 62.0, 0, TAU, 64, Color(gold, 0.95), 4.0, true)
+			draw_string(_font, c + Vector2(-52, 20), "BMS", HORIZONTAL_ALIGNMENT_LEFT, -1, 56, Color(1.0, 0.84, 0.30))
+			for off in [18.0, 28.0, 38.0]:
+				draw_rect(Rect2(c - Vector2(half - off, half - off), Vector2(2.0 * (half - off), 2.0 * (half - off))), Color(gold, 0.5), false, 1.5, true)
+			for k in range(4):
+				var a := PI / 4.0 + float(k) * TAU / 4.0
+				var p := c + Vector2(cos(a), sin(a)) * (half - 40.0)
+				draw_colored_polygon(_diamond_points(p, 9.0), Color(gold, 0.8))
+
+## N-point star polygon: alternating outer/inner radius vertices.
+static func _star_points(c: Vector2, r_outer: float, r_inner: float, points: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(points * 2):
+		var r := r_outer if i % 2 == 0 else r_inner
+		var a := float(i) * TAU / float(points * 2) - PI / 2.0
+		pts.append(c + Vector2(cos(a), sin(a)) * r)
+	return pts
+
+## Diamond (rhombus) polygon: N/E/S/W vertices at radius r.
+static func _diamond_points(c: Vector2, r: float) -> PackedVector2Array:
+	return PackedVector2Array([
+		c + Vector2(0, -r), c + Vector2(r, 0),
+		c + Vector2(0, r), c + Vector2(-r, 0)])
+
+## Four-leaf clover: 4 circles at N/E/S/W + a centre dot.
+func _draw_clover(c: Vector2, r: float, col: Color) -> void:
+	for k in range(4):
+		var a := float(k) * TAU / 4.0
+		var p := c + Vector2(cos(a), sin(a)) * (r * 0.5)
+		draw_circle(p, r * 0.5, col, true, -1.0, true)
+	draw_circle(c, r * 0.28, col, true, -1.0, true)
+
+## Small crown: a band + 3 points (middle tallest), centred on c.
+func _draw_crown(c: Vector2, w: float, h: float, col: Color) -> void:
+	var hw := w / 2.0
+	var pts := PackedVector2Array([
+		c + Vector2(-hw, h * 0.5), c + Vector2(-hw, -h * 0.2),
+		c + Vector2(-hw * 0.5, h * 0.1), c + Vector2(0, -h * 0.5),
+		c + Vector2(hw * 0.5, h * 0.1), c + Vector2(hw, -h * 0.2),
+		c + Vector2(hw, h * 0.5)])
+	draw_colored_polygon(pts, col)
+	draw_rect(Rect2(c + Vector2(-hw, h * 0.32), Vector2(w, h * 0.18)), col)
+
 func _draw_piece(p: Dictionary) -> void:
 	var pos: Vector2 = p["pos"]
 	var r: float = p["r"]
@@ -618,6 +759,15 @@ func _draw_piece(p: Dictionary) -> void:
 	# bottom inner shadow. The striker keeps its shop look (not a coin).
 	var pal: Dictionary = piece_palette(kind, striker_id)
 	var base: Color = pal["base"]
+	# Puck SETS (boss, 2026-12-06): the equipped set colours both
+	# pieces — the "white" piece takes the set's light face, the
+	# "black" piece the set's dark face (EquipmentData.PUCKS). The
+	# queen stays red and the striker keeps its shop look; Classic
+	# is the old white/black, so piece_palette stays the Classic
+	# palette (the coin tests pin it) and the override lives here.
+	if kind == "white" or kind == "black":
+		var pset: Dictionary = EquipmentData.puck_by_id(puck_id)
+		base = pset["white"] if kind == "white" else pset["black"]
 	# v9-match: glowing ring around the ACTIVE striker on the
 	# shooter's baseline — GOLD on my side, GREEN/TEAL on the
 	# opponent's (frame k_1010: green ring on the top baseline).
@@ -630,6 +780,14 @@ func _draw_piece(p: Dictionary) -> void:
 		# Second, wider pulsing ring (skipped on low-end GPUs).
 		if not quality_low:
 			draw_circle(pos, r + 14.0, Color(glow, 0.05 + 0.04 * pulse), true, -1.0, true)
+		# Generated striker art (Flow 3D images, 2026-12-06): the equipped
+		# striker's real texture replaces the drawn face + sun emblem, so
+		# the striker on the board is exactly the one shown in the shop.
+		# Glow rings above stay; gloss/emblem below are the art itself.
+		var art := _striker_art_texture()
+		if art != null:
+			draw_texture_rect(art, Rect2(pos - Vector2(r, r), Vector2(2.0 * r, 2.0 * r)), false)
+			return
 	# The face: ONE solid circle of the piece's own colour, full radius.
 	draw_circle(pos, r, base, true, -1.0, true)
 	# Same-colour shading only: gloss = a lighter shade of the face,
@@ -640,14 +798,18 @@ func _draw_piece(p: Dictionary) -> void:
 	var gloss := base.lightened(0.18)
 	var spec := base.lightened(0.35)
 	var shade := base.darkened(0.25)
-	if kind == "white":
+	# The named shades below are tuned for the CLASSIC faces only.
+	# A coloured set's faces use the generic lightened/darkened
+	# shades above, so a red/blue/gold face shades in its own
+	# colour family instead of going grey.
+	if kind == "white" and puck_id == "classic":
 		# lightened() on a 0.97 face is already ~1.0, so name the
 		# shades explicitly: a slightly darker white for the gloss
 		# patch, white for the specular, darker white for the shadow.
 		gloss = Color(0.88, 0.88, 0.86)
 		spec = Color(1, 1, 1)
 		shade = Color(0.80, 0.80, 0.78)
-	elif kind == "black":
+	elif kind == "black" and puck_id == "classic":
 		gloss = Color(0.22, 0.22, 0.24)
 		spec = Color(0.38, 0.38, 0.42)
 		shade = Color(0.02, 0.02, 0.03)
@@ -665,9 +827,9 @@ func _draw_piece(p: Dictionary) -> void:
 		gloss_a = 0.35
 		gloss_r = r * 0.22
 		dot_a = 0.5
-	# v10-equipment: the equipped puck finish scales the SHINE only,
-	# on coins (never the striker) — the face colour above never
-	# changes, so the one-colour rule still holds.
+	# Puck sets: the equipped set scales the SHINE the same way on
+	# coins (never the striker); the set's colours come from
+	# _draw_piece's face override above, never from here.
 	if kind != "striker":
 		var fin: Dictionary = EquipmentData.puck_by_id(puck_id)
 		gloss_a = clampf(gloss_a * float(fin["gloss_mult"]), 0.0, 1.0)

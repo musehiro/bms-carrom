@@ -217,7 +217,7 @@ func _test_packaging() -> void:
 	var manifest := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/android/src/main/AndroidManifest.xml")
 	_check("native: manifest has the v2 plugin meta-data", manifest.contains("org.godotengine.plugin.v2.GodotGoogleSignIn") and manifest.contains("org.musehiro.carrom.googlesignin.GodotGoogleSignIn"))
 	_check("native: Accounts wires the native path", FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("begin_native_google_sign_in") and FileAccess.get_file_as_string("res://scripts/accounts.gd").contains("sign_in_with_id_token"))
-	_check("native: auth screen tries native first", FileAccess.get_file_as_string("res://scripts/auth_screen.gd").contains("begin_native_google_sign_in()"))
+	_check("native: entry screen tries native first", FileAccess.get_file_as_string("res://scripts/entry_screen.gd").contains("begin_native_google_sign_in()"))
 
 # ------------------------------------------------------- 4. fresh install + shipped config (v8, issue 3a)
 func _test_fresh_install_shipped_config() -> void:

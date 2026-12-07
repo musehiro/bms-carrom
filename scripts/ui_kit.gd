@@ -16,32 +16,31 @@ static func full_rect(c: Control) -> void:
 	c.offset_right = 0.0
 	c.offset_bottom = 0.0
 
-const GOLD := Color(0.83, 0.69, 0.22)
-const GOLD_LIGHT := Color(0.91, 0.78, 0.40)
+const GOLD := Color(1.0, 0.788, 0.290) # NEON ROYAL #FFC94A (was ChatGPT wood #FFD044)
+const GOLD_LIGHT := Color(1.0, 0.878, 0.541) # NEON ROYAL #FFE08A (was #FFF0A0)
 
-## v9 theme — deep-red + gold (our own values for the deep-red menus:
-## #6E1420 top -> #3D0A12 bottom). The gradient background, the gold
-## title and the deep-red popup dim below all share these, so the VS
-## screen, the loading screen and the popups read as one theme.
-const DEEP_RED_TOP := Color(0.431, 0.078, 0.125) # #6E1420
-const DEEP_RED_BOTTOM := Color(0.239, 0.039, 0.071) # #3D0A12
-const DEEP_RED_DIM := Color(0.239, 0.039, 0.071, 0.62) # deep-red popup dim
-const GOLD_OUTLINE_DARK := Color(0.15, 0.05, 0.05) # outline behind gold titles
+## NEON ROYAL theme (2026-12-03, user-confirmed — supersedes the
+## deep-red theme): midnight navy gradient #10182B -> #060A15.
+## The names are kept for the call sites/tests; the values are neon.
+const DEEP_RED_TOP := Color(0.063, 0.094, 0.169) # NEON #10182B (was deep-red #6E1420)
+const DEEP_RED_BOTTOM := Color(0.024, 0.039, 0.082) # NEON #060A15 (was #3D0A12)
+const DEEP_RED_DIM := Color(0.012, 0.024, 0.063, 0.62) # NEON #030610 popup dim (was deep-red)
+const GOLD_OUTLINE_DARK := Color(0.012, 0.024, 0.063) # NEON #030610 outline behind gold titles
 
-## v10.1 window look — the video's window family (study
-## screen-video-study-2026-12-03.md §2): every popup/window in the
-## video sits on a deep-red/brown panel with a thick gold border and
-## an orange ribbon header, with chunky 3-D colour-coded buttons.
+## NEON ROYAL window look (2026-12-03, user-confirmed — supersedes
+## the v10.1 deep-red/brown window family): every popup/window sits
+## on a dark navy glass panel (#10182B) with a metallic gold border
+## and a royal-purple header, with chunky 3-D colour-coded buttons.
 ## All windows share these values so the stake picker, Coin Rewards,
 ## chests, Lucky Shot, shop, equipment, profile, VS and result
 ## screens read as one family. Own colours, own art — the look, not
 ## the reference's assets.
-const WINDOW_BG := Color(0.16, 0.08, 0.05, 0.98) # warm dark brown-red panel
-const WINDOW_BG_DEEP := Color(0.11, 0.05, 0.04, 0.98)
-const RIBBON_TOP := Color(0.98, 0.55, 0.10) # orange ribbon
-const RIBBON_BOTTOM := Color(0.85, 0.32, 0.04)
-const RIBBON_TAIL := Color(0.62, 0.20, 0.03)
-const RIBBON_BORDER := Color(0.98, 0.78, 0.30)
+const WINDOW_BG := Color(0.063, 0.094, 0.169, 0.98) # NEON #10182B glass panel (was warm brown-red)
+const WINDOW_BG_DEEP := Color(0.031, 0.051, 0.106, 0.98) # NEON #080D1B (was brown)
+const RIBBON_TOP := Color(0.522, 0.173, 1.0) # NEON royal purple #852CFF (was orange)
+const RIBBON_BOTTOM := Color(0.196, 0.063, 0.471) # NEON #321078 (was orange)
+const RIBBON_TAIL := Color(0.102, 0.031, 0.259) # NEON deep purple #1A0842 (was orange-brown)
+const RIBBON_BORDER := Color(1.0, 0.788, 0.290) # NEON gold #FFC94A
 
 ## The video window panel: warm dark brown-red, thick gold border,
 ## 20 px corners. Used by popup_window and by every hand-built
@@ -156,10 +155,11 @@ static func gold_title(text: String, font_size: int = 40) -> Label:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	return l
-## v10: bright vivid-teal panels (was near-black 0.08,0.09,0.12) — the
-## whole game interior is brighter now; white text stays readable.
-const PANEL := Color(0.06, 0.34, 0.36, 0.97)
-const PANEL_BORDER := Color(0.83, 0.69, 0.22, 0.55)
+## NEON ROYAL panels (2026-12-03): dark navy glass #141D32 with a
+## metallic gold border — the whole game interior is dark glass now;
+## white text stays readable on it.
+const PANEL := Color(0.078, 0.114, 0.196, 0.97) # NEON #141D32 (was teal)
+const PANEL_BORDER := Color(1.0, 0.788, 0.290, 0.55) # NEON gold #FFC94A
 const TEXT := Color(0.96, 0.95, 0.92)
 const MUTED := Color(0.80, 0.86, 0.84)
 const DARK_TEXT := Color(0.10, 0.08, 0.05)
@@ -174,26 +174,28 @@ const TILE_PHONICS := {"top": Color(0.494, 0.827, 0.129), "bottom": Color(0.275,
 const TILE_SPELLING := {"top": Color(0.098, 0.760, 0.941), "bottom": Color(0.118, 0.435, 0.851)} # #19C2F0 -> #1E6FD9
 const TILE_QUIZ := {"top": Color(1.0, 0.717, 0.012), "bottom": Color(1.0, 0.482, 0.329)} # #FFB703 -> #FF7B54
 const TILE_BALLOON := {"top": Color(1.0, 0.419, 0.419), "bottom": Color(1.0, 0.180, 0.619)} # #FF6B6B -> #FF2E9E
-const TILE_BLUE := {"top": Color(0.07, 0.40, 0.93), "bottom": Color(0.03, 0.22, 0.70), "lip": Color(0.082, 0.345, 0.674)} # deep blue #1266ED -> #0838B3, lip #1558AC
-const TILE_GOLD := {"top": Color(1.0, 0.75, 0.13), "bottom": Color(0.85, 0.53, 0.03), "lip": Color(0.55, 0.33, 0.01)} # rich gold #FFBF21 -> #D98708
-## Premium-redesign tiles (reference home / welcome screens).
-## v4 (2026-11-30, user: the home buttons look too light/white):
-## every home tile is deepened and saturated to the reference
-## palette — deep green, rich gold, deep blue, deep teal,
-## orange-red — so no button reads pale or washed out. The BLUE lip
-## stays Nana's exact #1558AC (pinned by test_runner).
-const TILE_RED := {"top": Color(0.91, 0.27, 0.18), "bottom": Color(0.72, 0.12, 0.07), "lip": Color(0.49, 0.07, 0.04)} # #E8452E -> #B81E12
-const TILE_GREEN := {"top": Color(0.09, 0.58, 0.20), "bottom": Color(0.04, 0.38, 0.12), "lip": Color(0.02, 0.25, 0.07)} # deep green #179433 -> #0A611F
+const TILE_BLUE := {"top": Color(0.137, 0.608, 1.0), "bottom": Color(0.027, 0.224, 0.659), "lip": Color(0.016, 0.122, 0.396)} # NEON #239BFF -> #0739A8, lip #041F65 (was #1558AC — pin updated in test_runner, neon theme 2026-12-03)
+const TILE_GOLD := {"top": Color(1.0, 0.878, 0.541), "bottom": Color(0.780, 0.478, 0.082), "lip": Color(0.455, 0.251, 0.043)} # NEON #FFE08A -> #C77A15, lip #74400B
+## NEON ROYAL tiles (2026-12-03, user-confirmed — supersedes the v4
+## deepening and the v10.4 vivid lift): DISC POOL blue, Carrom
+## emerald, Freestyle PURPLE, Friends blue, 2v2 RUBY RED, WORLD TOUR
+## black+gold, second row dark graphite glass. The BLUE lip is now
+## the neon #041F65 (the old #1558AC pin is updated in test_runner).
+const TILE_RED := {"top": Color(1.0, 0.329, 0.486), "bottom": Color(0.659, 0.055, 0.216), "lip": Color(0.396, 0.031, 0.125)} # NEON ruby #FF547C -> #A80E37, lip #650820
+const TILE_GREEN := {"top": Color(0.086, 0.902, 0.627), "bottom": Color(0.0, 0.451, 0.302), "lip": Color(0.0, 0.263, 0.184)} # NEON emerald #16E6A0 -> #00734D, lip #00432F
 const TILE_CREAM := {"top": Color(1.0, 0.96, 0.86), "bottom": Color(0.94, 0.85, 0.63), "lip": Color(0.79, 0.66, 0.42)} # #FFF5DB -> #F0D9A1
-const TILE_PURPLE := {"top": Color(0.55, 0.36, 0.96), "bottom": Color(0.43, 0.16, 0.85), "lip": Color(0.29, 0.09, 0.60)} # #8C5CF5 -> #6E29D9
-## Home-redesign tiles (2026-11-30, earlier home look — five big
-## mode buttons need five distinct colours): teal for 2v2 doubles,
-## orange for the Arena / World Tour. v4 deepens all of them, and the
-## second row (SAME 2 PLAYER + NEARBY) moves off cream onto deep
-## wood — no cream/white button fills left on the home screen.
-const TILE_TEAL := {"top": Color(0.03, 0.64, 0.62), "bottom": Color(0.01, 0.40, 0.44), "lip": Color(0.01, 0.26, 0.30)} # deep teal #08A39E -> #036670
-const TILE_ORANGE := {"top": Color(1.0, 0.40, 0.08), "bottom": Color(0.82, 0.15, 0.03), "lip": Color(0.53, 0.07, 0.01)} # orange-red #FF6614 -> #D12608
-const TILE_WOOD := {"top": Color(0.50, 0.29, 0.10), "bottom": Color(0.32, 0.16, 0.05), "lip": Color(0.19, 0.09, 0.02)} # deep wood #804A1A -> #52290D
+const TILE_PURPLE := {"top": Color(0.690, 0.294, 1.0), "bottom": Color(0.290, 0.086, 0.722), "lip": Color(0.173, 0.031, 0.467)} # NEON freestyle purple #B04BFF -> #4A16B8, lip #2C0877
+## NEON: TILE_TEAL is now the FRIENDS blue (the name is kept for the
+## call sites/tests): #398BFF -> #145EEB, lip #06266D. 2v2 moved to
+## TILE_RED (ruby). TILE_ORANGE is the old WORLD TOUR orange — unused
+## in the neon theme (WORLD TOUR is dark glass + gold text now).
+const TILE_TEAL := {"top": Color(0.224, 0.545, 1.0), "bottom": Color(0.078, 0.369, 0.918), "lip": Color(0.024, 0.149, 0.427)} # NEON friends blue #398BFF -> #145EEB, lip #06266D
+const TILE_ORANGE := {"top": Color(1.0, 0.46, 0.10), "bottom": Color(0.88, 0.22, 0.04), "lip": Color(0.58, 0.12, 0.02)} # vivid orange #FF751A -> #E0380A (unused in neon)
+## NEON: TILE_WOOD is now dark graphite glass (the name is kept for
+## the call sites/tests): the info tiles, the chest button and the
+## SAME 2 PLAYER / NEARBY row are dark glass with cyan/gold accents,
+## like the reference's SAME/NEARBY buttons.
+const TILE_WOOD := {"top": Color(0.106, 0.153, 0.259), "bottom": Color(0.043, 0.078, 0.157), "lip": Color(0.012, 0.024, 0.063)} # NEON dark glass #1B2742 -> #0B1428, lip #030610
 
 static func panel_style(bg: Color = PANEL, border: Color = PANEL_BORDER, radius: int = 16, border_w: int = 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()

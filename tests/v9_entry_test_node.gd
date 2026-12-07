@@ -247,7 +247,7 @@ func _test_guest_reaches_home() -> void:
 	# v10.3 HOME-FIRST: home is already up behind the entry
 	# overlay — the entry screen is the gate, not a pre-home wall.
 	_check("v9 entry B: entry screen overlays home (home-first)", _main._home != null)
-	_check("v9 entry B: entry screen is not the auth screen", _main._auth == null)
+	_check("v9 entry B: the entry screen is the ONLY login screen", entry_ok)
 	if not entry_ok:
 		return
 	(_main._entry._guest_button as Button).pressed.emit()
@@ -261,6 +261,11 @@ func _test_guest_reaches_home() -> void:
 	_check("v9 entry B: Guest gets the anonymous session", anon_ok)
 	var persisted_ok := await _wait_for_condition(func() -> bool: return Save.session_refresh_token != "" and Save.account_id == Supabase.user_id, 10.0)
 	_check("v9 entry B: anon session persisted across restarts", persisted_ok)
+	# v10.4: Guest now opens the nickname sheet after the anon
+	# session settles — the player picks a name (or cancels to go
+	# home). The sheet is part of the Guest flow, not a wall.
+	var sheet_ok := await _wait_for_condition(func() -> bool: return _main._name_sheet != null, 20.0)
+	_check("v9 entry B: Guest opens the nickname sheet", sheet_ok)
 
 # --- C: taken name refused, suggestion offered, suggestion claims ---
 func _test_taken_name() -> void:

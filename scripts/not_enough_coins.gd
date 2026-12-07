@@ -54,7 +54,7 @@ func setup(fee_amount: int) -> void:
 	watch_button.pressed.connect(func() -> void: watch_ad_chosen.emit())
 	box.add_child(watch_button)
 	if Save.can_claim_daily():
-		daily_button = UiKit.gold_button("DAILY BONUS +%d — WATCH AD" % Save.daily_bonus_amount(), 24)
+		daily_button = UiKit.gold_button("DAILY BONUS %s — WATCH AD" % Save.daily_bonus_text(), 24)
 	else:
 		daily_button = UiKit.dark_button("DAILY BONUS — ALREADY CLAIMED", 22)
 		daily_button.disabled = true

@@ -659,10 +659,15 @@ func _run() -> void:
 	await _set_fail_profiles(false)
 	var lrow := await Supabase.get_profile_by_gmail("lookup-fail@gmail.com")
 	_check("mock v8.1: failing lookup created NO cloud profile (no upsert)", bool(lrow.get("ok", false)) and (lrow.get("data", {}) as Dictionary).is_empty())
-	# --- v8.1: auth screen — an existing Gmail routes to SIGN IN, and
-	# a failed native attempt sends the next Google tap to the browser.
-	# The auth screen is built directly (the mock scene has real
-	# autoloads, like the home SIGN OUT checks below).
+	# --- v8.1/v8.2 auth-screen checks REMOVED (login rework,
+	# 2026-12-06): the auth screen (SIGN IN / REGISTER tabs, Gmail
+	# + code row, verify-later) is deleted — the entry screen is
+	# the ONLY login screen and there are no codes anywhere. The
+	# behaviours those checks pinned (existing-Gmail routing, the
+	# code row, the browser fallback after a failed native tap)
+	# no longer exist to test; the entry screen's own native-failure
+	# fallback is covered by v9_signin_mock S3. The clean local
+	# slate below is kept — the restore checks after this need it.
 	# A clean local slate first (no account): a fresh registration
 	# WOULD have succeeded if the routing had not fired. Session
 	# tokens are kept — the restore checks below need them.
@@ -673,61 +678,6 @@ func _run() -> void:
 	Save.account_synced_at = 0
 	Save.player_name = "Player"
 	Save.save()
-	var auth = load("res://scripts/auth_screen.gd").new()
-	add_child(auth)
-	await get_tree().create_timer(0.3).timeout
-	auth._name_edit.text = "Someone Else"
-	auth._gmail_edit.text = "test.player@gmail.com"
-	auth._on_action_pressed()
-	var routed := await _wait_for_condition(func() -> bool: return auth._mode == "signin", 5.0)
-	_check("mock v8.1: existing Gmail routes to the SIGN IN tab", routed)
-	_check("mock v8.1: routing keeps the Gmail typed in", auth._gmail_edit.text == "test.player@gmail.com")
-	_check("mock v8.1: routing creates no fresh local account", not Accounts.has_account())
-	_check("mock v8.1: routing says the account already exists", auth._info_label.text.contains("already exists"))
-	_check("mock v8.1: verify-later is never offered for an existing Gmail", not auth._verify_later_button.visible)
-	# A brand-new Gmail on the REGISTER tab proceeds to the code row.
-	auth._set_mode("register")
-	auth._name_edit.text = "Brand New"
-	auth._gmail_edit.text = "brand.new@gmail.com"
-	auth._on_action_pressed()
-	var code_shown := await _wait_for_condition(func() -> bool: return auth._code_row.visible, 5.0)
-	_check("mock v8.1: a new Gmail on REGISTER proceeds to the code row", code_shown)
-	_check("mock v8.1: verify-later IS offered for a new Gmail", auth._verify_later_button.visible)
-	# A native failure through the auth screen arms the browser
-	# fallback for the NEXT Google tap.
-	native_mock.mode = "fail"
-	var gseen := [false]
-	var gok := [false]
-	var gcb := func(ok: bool, _m: String = "") -> void:
-		gseen[0] = true
-		gok[0] = ok
-	Accounts.google_finished.connect(gcb)
-	auth._google_button.pressed.emit()
-	var gw := await _wait_for_condition(func() -> bool: return gseen[0], 5.0)
-	Accounts.google_finished.disconnect(gcb)
-	_check("mock v8.1: native failure through the auth screen finishes", gw)
-	_check("mock v8.1: native failure reports failure", not bool(gok[0]))
-	_check("mock v8.1: failed native attempt arms the browser fallback", auth._native_failed_once)
-	var calls_before := native_mock.calls
-	auth._google_button.pressed.emit()
-	await get_tree().create_timer(0.3).timeout
-	_check("mock v8.1: next Google tap goes to the browser, not native again", native_mock.calls == calls_before, str(native_mock.calls))
-	_check("mock v8.1: browser return is pending after the fallback tap", Accounts.is_return_pending())
-	Accounts.cancel_pending_return()
-	auth._set_google_pending(false)
-	# v8.2: the auth screen has NO "Play as Guest" button any more
-	# (everyone is already in as an anonymous guest) — its exit is
-	# the small BACK TO HOME button, which emits back_chosen and
-	# takes the player home without creating an account.
-	var auth_btns: Array = []
-	_collect_button_texts(auth, auth_btns)
-	_check("mock v8.2: auth screen has no Play as Guest button", not ("Play as Guest" in auth_btns))
-	var back_seen := [false]
-	var gcb2 := func() -> void: back_seen[0] = true
-	auth.back_chosen.connect(gcb2)
-	auth._back_button.pressed.emit()
-	_check("mock v8.2: BACK TO HOME on the auth screen emits back_chosen", back_seen[0])
-	auth.queue_free()
 	native_mock.mode = "success"
 	native_mock.email = "google-user@gmail.com"
 	native_mock.token = "IDTOKEN-google-user@gmail.com"
@@ -764,13 +714,20 @@ func _run() -> void:
 	_check("mock: restore with no saved session fails fast", not bool(none.get("ok", false)))
 	# --- v11 re-sign-in entry: the home screen carries a small SIGN OUT
 	# button that emits sign_out_requested (Main signs out and shows
-	# the auth screen again). Checked here, not in test_runner: in -s
+	# the entry screen again). Checked here, not in test_runner: in -s
 	# script mode home.gd's first compile runs before the autoloads
 	# register, so the Friends autoload is a bare Node and HomeScreen
 	# _ready dies on Friends.invites_changed — in this scene the
 	# autoloads are real, so the screen builds as on the phone. Placed
 	# right after the failed-refresh checks: this is the exact moment
 	# the player needs the button (lobby says "sign in again").
+	# The home screen needs an account to show SIGN OUT: give it one
+	# (the old auth-screen registration used to create it here; in the
+	# real game the entry screen's Google sign-in does).
+	Save.account_gmail = "google-user@gmail.com"
+	Save.account_id = saved_uid
+	Save.account_verified = true
+	Save.save()
 	var home = load("res://scripts/home.gd").new()
 	add_child(home)
 	var btn_texts: Array = []
@@ -883,6 +840,13 @@ func _run() -> void:
 	# The link authorize URL itself (GoTrue GET, skip_http_redirect).
 	var link_fetched := await Supabase.fetch_link_identity_url("test-verifier-xyz")
 	_check("mock v8.2: link authorize URL fetched", bool(link_fetched.get("ok", false)) and String(link_fetched.get("url", "")).contains("accounts.google.com"))
+	# --- v10.4: Facebook URLs — provider-aware builders, same PKCE shape ---
+	var fb_url := Supabase.facebook_authorize_url("https://qigrifiqtarjgklfxmfg.supabase.co", "test-verifier-xyz", "com.musehiro.carrom://auth-callback")
+	_check("mock v10.4: Facebook authorize URL uses provider=facebook", fb_url.contains("provider=facebook") and fb_url.contains("code_challenge=") and fb_url.contains("code_challenge_method=S256"), fb_url)
+	var fb_link_url := Supabase.link_identity_authorize_url("", "test-verifier-xyz", "com.musehiro.carrom://auth-callback", "facebook")
+	_check("mock v10.4: Facebook link authorize URL uses provider=facebook", fb_link_url.contains("provider=facebook") and fb_link_url.contains("skip_http_redirect=true"), fb_link_url)
+	var fb_link_fetched := await Supabase.fetch_link_identity_url("test-verifier-xyz", "facebook")
+	_check("mock v10.4: Facebook link authorize URL fetched", bool(fb_link_fetched.get("ok", false)) and String(fb_link_fetched.get("url", "")) != "")
 	var blink_seen := [false]
 	var blink_ok := [false]
 	var blink_cb := func(ok: bool, _m: String = "") -> void:

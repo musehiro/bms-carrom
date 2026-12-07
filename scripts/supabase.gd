@@ -132,6 +132,12 @@ var google_client_id := ""
 ## begin_google_sign_in() refuses fast. Default true: configs written
 ## before the flag existed (old project, Google on) keep working.
 var google_enabled := true
+## Facebook provider flag (v10.4): same shape as google_enabled, but
+## default FALSE — the provider is OFF in Supabase until the Meta app
+## exists and is configured there. backend_config.json carries it;
+## begin_facebook_sign_in/link refuse fast while it is false, and the
+## entry screen says so plainly instead of opening a dead page.
+var facebook_enabled := false
 var access_token := "" # Supabase Auth session ("" = not signed in)
 var refresh_token := "" # GoTrue refresh token ("" = none) — persisted by
 ## Accounts (Save) so a restart can restore the session; GoTrue rotates
@@ -196,6 +202,10 @@ func load_config(path: String = CONFIG_PATH) -> void:
 	# Google provider flag (see var google_enabled above): absent =
 	# true, so pre-flag configs keep the old behaviour.
 	google_enabled = bool(data.get("google_enabled", true))
+	# Facebook provider flag (v10.4): absent = false, so configs
+	# written before Facebook existed keep it OFF (the provider is
+	# OFF in Supabase until the Meta app is configured there).
+	facebook_enabled = bool(data.get("facebook_enabled", false))
 	# v11 P2P: ICE servers override (backend_config.json "turn_servers").
 	# Anything else (missing, wrong type, empty) falls back to the
 	# plan defaults inside ice_servers() — never a hard failure.
@@ -210,11 +220,12 @@ func ice_servers() -> Array:
 
 ## Test override: point the client at a mock server (tests) instead of
 ## the configured project. Pass "" to clear the override.
-func set_config(url: String, key: String, client_id: String = "", google: bool = true) -> void:
+func set_config(url: String, key: String, client_id: String = "", google: bool = true, facebook: bool = false) -> void:
 	base_url = url.strip_edges().trim_suffix("/")
 	anon_key = key.strip_edges()
 	google_client_id = client_id.strip_edges()
 	google_enabled = google
+	facebook_enabled = facebook
 	configured = base_url != "" and anon_key != ""
 
 func _process(delta: float) -> void:
@@ -497,6 +508,15 @@ static func google_authorize_url(base: String, verifier: String, redirect_to: St
 	return "%s/auth/v1/authorize?provider=google&redirect_to=%s&code_challenge=%s&code_challenge_method=S256" % [
 		base, redirect_to.uri_encode(), challenge]
 
+## Facebook sign-in, PKCE flavour (v10.4): the same authorize shape
+## as Google, provider=facebook — no native Facebook SDK/plugin.
+## The caller opens the URL in the browser and feeds the ?code=...
+## from the callback into exchange_pkce_code(), exactly like Google.
+static func facebook_authorize_url(base: String, verifier: String, redirect_to: String) -> String:
+	var challenge := pkce_challenge(verifier)
+	return "%s/auth/v1/authorize?provider=facebook&redirect_to=%s&code_challenge=%s&code_challenge_method=S256" % [
+		base, redirect_to.uri_encode(), challenge]
+
 func exchange_pkce_code(code: String, verifier: String) -> Dictionary:
 	var res := await _http(HTTPClient.METHOD_POST, "/auth/v1/token?grant_type=pkce",
 		{"auth_code": code, "code_verifier": verifier}, false)
@@ -573,32 +593,35 @@ static func is_already_linked_error(msg: String) -> bool:
 	var m := msg.strip_edges().to_lower()
 	return m.contains("identity_already_exists") or m.contains("identity is already linked")
 
-## The Google-link authorize URL (v8.2, browser path — GoTrue's
+## The link authorize URL (v8.2, browser path — GoTrue's
 ## getLinkIdentityUrl shape): GET /auth/v1/user/identities/authorize
 ## with the platform redirect + a PKCE challenge. skip_http_redirect
 ## is REQUIRED: without it GoTrue answers 302 and the client never
-## sees the URL. Pure — unit-tested.
-static func link_identity_authorize_url(base: String, verifier: String, redirect_to: String) -> String:
+## sees the URL. Pure — unit-tested. v10.4: provider-aware (Google
+## by default; Facebook link passes "facebook").
+static func link_identity_authorize_url(base: String, verifier: String, redirect_to: String, provider: String = "google") -> String:
 	var challenge := pkce_challenge(verifier)
-	return "%s/auth/v1/user/identities/authorize?provider=google&redirect_to=%s&skip_http_redirect=true&code_challenge=%s&code_challenge_method=S256" % [
-		base, redirect_to.uri_encode(), challenge]
+	return "%s/auth/v1/user/identities/authorize?provider=%s&redirect_to=%s&skip_http_redirect=true&code_challenge=%s&code_challenge_method=S256" % [
+		base, provider.uri_encode(), redirect_to.uri_encode(), challenge]
 
-## Fetch the Google-link authorize URL from GoTrue (GET, authed —
+## Fetch the link authorize URL from GoTrue (GET, authed —
 ## the bearer is the current session). Returns {ok, url, error}:
 ## the URL the caller opens in the browser; the return carries
 ## ?code=, exchanged with the SAME verifier via exchange_pkce_code().
-func fetch_link_identity_url(verifier: String) -> Dictionary:
+## v10.4: provider-aware (Google by default; Facebook link passes
+## "facebook").
+func fetch_link_identity_url(verifier: String, provider: String = "google") -> Dictionary:
 	# The builder returns a FULL URL for the browser; _http prepends
 	# base_url itself, so pass "" here and fetch by path only (a full
 	# URL would double the base and fail to parse).
 	var res := await _http(HTTPClient.METHOD_GET,
-		link_identity_authorize_url("", verifier, auth_redirect_url()), {}, true)
+		link_identity_authorize_url("", verifier, auth_redirect_url(), provider), {}, true)
 	if not bool(res["ok"]):
 		return res
 	var data: Dictionary = res["data"] if res["data"] is Dictionary else {}
 	var url := String(data.get("url", ""))
 	if url == "":
-		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google link did not return an authorize URL."}
+		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "%s link did not return an authorize URL." % provider.capitalize()}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "url": url, "error": ""}
 
 ## The current user's linked identities (v8.2): GET

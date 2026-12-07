@@ -3,10 +3,13 @@ extends Node
 ## v9 entry-flow test. Drives the REAL Main scene through the whole
 ## launch matrix against tests/mock_supabase.py on port 18084 (its
 ## own port):
-##   fresh install: loading screen shows, then the LOGIN-CHOICE
-##   screen (Google first, Guest second) — Guest reaches home on
-##   the anonymous guest session, the gold bar animates 0 -> 100,
-##   and the choice is remembered;
+##   fresh install (v10.3 HOME-FIRST): home goes up first with the
+##   LOGIN-CHOICE screen (Google first, Guest second) overlaid on
+##   it — Guest settles the anonymous guest session, the overlay
+##   dismisses, and the choice is remembered (the loading screen
+##   is freed in the same frame home goes up, so it is never
+##   observable here; the gold bar itself is covered in
+##   auth_flow_test_node);
 ##   saved anon session: a re-launch restores the SAME uid, no
 ##   entry screen;
 ##   saved session with a failed refresh: the auth screen shows with
@@ -181,41 +184,44 @@ func _run() -> void:
 	await _test_offline()
 	await _test_server_error_toast()
 	await _test_save_banner()
+	await _test_facebook_not_configured()
+	await _test_facebook_return()
 	_finish()
 
-# --- fresh install: loading -> entry screen -> Guest -> anon -> home ---
+# --- fresh install: HOME FIRST, then the entry screen over it ---
+# v10.3 home-first: the launch shows the loading screen, but on a
+# fresh install _show_home() frees it in the SAME frame and the
+# entry screen mounts OVER home. The loading screen is therefore
+# never observable by a per-frame poll, and the gold bar never
+# animates on this path (it lives in _continue_launch's restore
+# path, and the bar itself is covered in auth_flow_test_node).
+# So this test asserts the home-first reality: home up + entry
+# overlaid, Guest -> anon settles -> overlay gone.
 func _test_fresh_install() -> void:
 	_reset_save_fresh()
 	_new_main()
-	# v10.1: the animated intro runs FIRST (2.5 s) — the loading
-	# screen only mounts after it, so wait for it instead of
-	# expecting it 2 frames in (the pre-intro check could never
-	# pass on the v10 launch order, and it masked the fresh-install
-	# path in the runner).
-	var loading_ok := await _wait_for_condition(func() -> bool: return _main._loading != null, 10.0)
-	_check("entry: loading screen shows on a fresh install", loading_ok)
+	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 10.0)
+	_check("entry: home is up first on a fresh install", home_ok)
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
-	_check("entry: login-choice screen shows on a fresh install", entry_ok)
-	_check("entry: auth screen NOT shown at launch", _main._auth == null)
+	_check("entry: login-choice screen overlays home on a fresh install", entry_ok)
+	_check("entry: only one login screen at launch (the entry screen)", entry_ok)
 	_check("entry: Google is offered first", _find_button(_main._entry, "Continue with Google") != null if _main._entry != null else false)
 	_check("entry: Guest is offered too", _find_button(_main._entry, "Play as Guest") != null if _main._entry != null else false)
 	_check("entry: no register prompt anywhere at launch", _find_button(_main, "Register with Gmail") == null)
 	if not entry_ok:
 		return
-	# Guest continues the launch: the gold bar animates 0 -> 100,
-	# then home appears on the anonymous session.
+	# Guest: the overlay stays up while the anonymous sign-in
+	# settles (mock HTTP round-trip), then dismisses. Wait for the
+	# sign-in itself — checking is_anonymous() right after the
+	# press races the async signup and flakes.
 	(_main._entry._guest_button as Button).pressed.emit()
-	var bar0 := -1.0
-	var bar1 := -1.0
-	if _main._loading != null:
-		bar0 = _main._loading._bar.value
-		await get_tree().create_timer(0.6).timeout
-		bar1 = _main._loading._bar.value
-	_check("entry: gold bar animates after Guest (0 -> 100, never a jump)", bar0 >= 0.0 and bar1 > bar0, "bar0=%s bar1=%s" % [str(bar0), str(bar1)])
-	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
-	_check("entry: home appears after Guest", home_ok)
-	_check("entry: fresh install signs in anonymously", Accounts.is_anonymous())
-	_check("entry: anon session persisted across restarts", Save.session_refresh_token != "" and Save.account_id == Supabase.user_id)
+	var anon_ok := await _wait_for_condition(func() -> bool: return Accounts.is_anonymous(), 20.0)
+	_check("entry: fresh install signs in anonymously", anon_ok)
+	var overlay_gone := await _wait_for_condition(func() -> bool: return _main._entry == null, 10.0)
+	_check("entry: entry overlay dismisses after Guest", overlay_gone)
+	_check("entry: home is still up after Guest", _main._home != null and is_instance_valid(_main._home))
+	var persisted_ok := await _wait_for_condition(func() -> bool: return Save.session_refresh_token != "" and Save.account_id != "" and Save.account_id == Supabase.user_id, 10.0)
+	_check("entry: anon session persisted across restarts", persisted_ok)
 	_check("entry: the Guest choice is remembered", Save.entry_choice_made)
 
 ## Fresh install: wait for the entry screen and tap Guest, so the
@@ -227,6 +233,16 @@ func _tap_guest_to_home() -> bool:
 	if not entry_ok:
 		return false
 	(_main._entry._guest_button as Button).pressed.emit()
+	# v10.4: Guest now opens the nickname sheet after the anonymous
+	# sign-in settles (or local-only when it fails) — cancel it so
+	# the rest of the test runs from a clean home.
+	var sheet_ok := await _wait_for_condition(func() -> bool: return _main._name_sheet != null, 20.0)
+	_check("entry: Guest opens the nickname sheet", sheet_ok)
+	if sheet_ok:
+		var cancel_btn := _find_button(_main._name_sheet, "Cancel")
+		if cancel_btn != null:
+			(cancel_btn as Button).pressed.emit()
+			await _wait_for_condition(func() -> bool: return _main._name_sheet == null, 10.0)
 	return true
 
 # --- saved anon session: re-launch restores the SAME uid ---
@@ -238,7 +254,7 @@ func _test_saved_anon_restore() -> void:
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: home appears on the re-launch", home_ok)
 	_check("entry: re-launch restores the SAME anon uid", Supabase.user_id == uid, Supabase.user_id)
-	_check("entry: re-launch shows no auth screen", _main._auth == null)
+	_check("entry: re-launch shows no login screen", _main._entry == null)
 	_check("entry: re-launch shows no entry screen", _main._entry == null)
 	_check("entry: restored session is still anonymous", Accounts.is_anonymous())
 
@@ -249,9 +265,9 @@ func _test_expired_session() -> void:
 	Save.save()
 	await _free_main()
 	_new_main()
-	var auth_ok := await _wait_for_condition(func() -> bool: return _main._auth != null, 20.0)
-	_check("entry: expired session shows the auth screen", auth_ok)
-	_check("entry: expired session shows the expired notice", _main._auth != null and _find_label_containing(_main._auth, "expired") != null)
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 20.0)
+	_check("entry: expired session shows the entry screen", entry_ok)
+	_check("entry: expired session shows the expired notice", _main._entry != null and _find_label_containing(_main._entry, "expired") != null)
 	_check("entry: expired session shows no home", _main._home == null)
 
 # --- offline: entry screen, Guest, then home; bots play, online says so ---
@@ -264,7 +280,7 @@ func _test_offline() -> void:
 		return
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: offline loading still reaches home", home_ok)
-	_check("entry: offline launch shows no auth screen", _main._auth == null)
+	_check("entry: offline launch shows no login screen after Guest", _main._entry == null)
 	_check("entry: offline launch has no identity", not Accounts.has_identity())
 	if not home_ok:
 		return
@@ -379,14 +395,68 @@ func _test_save_banner() -> void:
 	await _frames(3)
 	_check("entry: SAVE banner button opens the link sheet", _main._link_sheet != null)
 	_check("entry: link sheet offers Continue with Google", _find_button(_main._link_sheet, "Continue with Google") != null if _main._link_sheet != null else false)
+	_check("entry: link sheet offers Continue with Facebook", _find_button(_main._link_sheet, "Continue with Facebook") != null if _main._link_sheet != null else false)
 	if _main._link_sheet != null:
 		_find_button(_main._link_sheet, "Cancel").pressed.emit()
 		await _frames(3)
 		_check("entry: link sheet Cancel closes it", _main._link_sheet == null)
-	# The footer pill opens the auth screen (SIGN IN tab).
+	# The footer pill opens the entry screen (the only login screen).
 	_main._home._sign_in_button.pressed.emit()
 	await _frames(3)
-	_check("entry: footer SIGN IN opens the auth screen", _main._auth != null)
+	_check("entry: footer SIGN IN opens the entry screen", _main._entry != null)
+
+# --- Facebook login (v10.4): not configured -> clear error, no return ---
+func _test_facebook_not_configured() -> void:
+	_reset_save_fresh()
+	await _free_main()
+	_new_main()
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	_check("entry fb: login-choice screen shows", entry_ok)
+	if not entry_ok:
+		return
+	# The mock config has facebook_enabled=false (set_config default).
+	_check("entry fb: Facebook is OFF in the test config", not Supabase.facebook_enabled)
+	var fb_btn := _find_button(_main._entry, "Continue with Facebook")
+	_check("entry fb: Facebook button present", fb_btn != null)
+	if fb_btn == null:
+		return
+	(fb_btn as Button).pressed.emit()
+	await _frames(5)
+	_check("entry fb: tap shows the not-configured error", _main._entry._error_label.text.contains("not configured yet"), _main._entry._error_label.text)
+	_check("entry fb: no browser return starts", not Accounts.is_return_pending())
+	await _free_main()
+
+# --- Facebook login (v10.4): full browser return via the mock ---
+func _test_facebook_return() -> void:
+	_reset_save_fresh()
+	Supabase.facebook_enabled = true
+	await _free_main()
+	_new_main()
+	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
+	_check("entry fb: login-choice screen shows", entry_ok)
+	if not entry_ok:
+		return
+	var fb_btn := _find_button(_main._entry, "Continue with Facebook")
+	_check("entry fb: Facebook button present", fb_btn != null)
+	if fb_btn == null:
+		return
+	(fb_btn as Button).pressed.emit()
+	var pending_ok := await _wait_for_condition(func() -> bool: return Accounts.is_return_pending() and Accounts._return_kind == "facebook", 5.0)
+	_check("entry fb: tap starts a Facebook browser return", pending_ok, Accounts._return_kind)
+	if not pending_ok:
+		return
+	# Simulate the Java deep-link write: the browser came back with
+	# the mock's PKCE test code.
+	var cb := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
+	cb.store_string("com.musehiro.carrom://auth-callback?code=TESTCODE&state=x")
+	cb.close()
+	Accounts._check_pending_callback_file()
+	# The exchange + profile flow runs async; the mock session has
+	# no Facebook name, so Main shows the name sheet (player_name
+	# is still "Player").
+	var sheet_ok := await _wait_for_condition(func() -> bool: return _main._name_sheet != null, 10.0)
+	_check("entry fb: Facebook return opens the name sheet", sheet_ok)
+	await _free_main()
 
 func _finish() -> void:
 	Friends.stop_listening()

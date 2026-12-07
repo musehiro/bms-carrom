@@ -78,13 +78,13 @@ func _payload_4p() -> Dictionary:
 func _run() -> void:
 	# ---- 1. UiKit deep-red gradient helpers ----
 	var tex := UiKit.deep_red_gradient_texture()
-	_check("theme 1: gradient top is our deep red #6E1420",
+	_check("theme 1: gradient top is our neon navy #10182B",
 		tex.gradient.get_color(0).is_equal_approx(UiKit.DEEP_RED_TOP)
-		and tex.gradient.get_color(0).is_equal_approx(Color(0.431, 0.078, 0.125)),
+		and tex.gradient.get_color(0).is_equal_approx(Color(0.063, 0.094, 0.169)),
 		str(tex.gradient.get_color(0)))
-	_check("theme 1: gradient bottom is our deep red #3D0A12",
+	_check("theme 1: gradient bottom is our neon navy #060A15",
 		tex.gradient.get_color(1).is_equal_approx(UiKit.DEEP_RED_BOTTOM)
-		and tex.gradient.get_color(1).is_equal_approx(Color(0.239, 0.039, 0.071)),
+		and tex.gradient.get_color(1).is_equal_approx(Color(0.024, 0.039, 0.082)),
 		str(tex.gradient.get_color(1)))
 	_check("theme 1: gradient runs vertically (top -> bottom)",
 		tex.fill_from == Vector2(0, 0) and tex.fill_to == Vector2(0, 1),
@@ -123,8 +123,8 @@ func _run() -> void:
 	_check("theme 3: popup dim takes the deep-red variant",
 		(pop_red["dim"] as ColorRect).color.is_equal_approx(UiKit.DEEP_RED_DIM),
 		str((pop_red["dim"] as ColorRect).color))
-	_check("theme 3: deep-red dim is red, not black",
-		(UiKit.DEEP_RED_DIM.r > 0.15 and UiKit.DEEP_RED_DIM.g < 0.08))
+	_check("theme 3: neon dim is navy-tinted, not plain black",
+		(UiKit.DEEP_RED_DIM.b > UiKit.DEEP_RED_DIM.r and UiKit.DEEP_RED_DIM.get_luminance() < 0.1))
 	(pop_red["dim"] as ColorRect).queue_free()
 
 	# ---- 4. Loading-screen tips (UiKit list — the screen rotates it) ----
@@ -164,7 +164,7 @@ func _run() -> void:
 	var badge := _find_named(vs, "ArenaBanner")
 	_check("theme 5: stage badge is our shield badge control",
 		badge != null and badge.has_method("set_stage_name")
-		and (badge as Control).custom_minimum_size == Vector2(420, 92),
+		and (badge as Control).custom_minimum_size == Vector2(440, 150),
 		badge.get_class() if badge != null else "null")
 	_check("theme 5: VS letters are the big gold title (88pt, gold)",
 		vs._vs_label != null and vs._vs_label.get_theme_font_size("font_size") == 88

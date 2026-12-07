@@ -14,7 +14,7 @@ extends Node
 ##   same uid); claim_display_name free / taken (+ suggestion) /
 ##   one-shot race retry; two anon upserts with gmail == "" both
 ##   succeed and the POST body omits the gmail key (the gmail trap);
-##   a claim with no session fails offline and writes nothing;
+##   a claim with no session succeeds local-only (v10.4) and writes the name locally;
 ##   sync_to_cloud skips an unclaimed anon ("Player") with no
 ##   network call; the link pure helpers (already-linked error,
 ##   callback error parse, authorize URL builder, unique-violation
@@ -222,14 +222,21 @@ func _test_two_anon_upserts() -> void:
 
 # ------------------------------------------------------- offline claim
 func _test_offline_claim() -> void:
-	# No session at all: the claim fails offline and writes nothing.
+	# v10.4 registration rework: no session at all — the claim
+	# succeeds LOCAL-ONLY (the name is saved locally and reaches
+	# the cloud on the next sync) instead of failing offline, so a
+	# Guest is never stuck on the name sheet without a connection.
 	Supabase.access_token = ""
 	Supabase.user_id = ""
 	Supabase.refresh_token = ""
 	var before := Save.player_name
 	var res := await Accounts.claim_display_name("No Session")
-	_check("anon: claim with no session returns the offline error", not bool(res.get("ok", false)) and String(res.get("error", "")).contains("offline"), str(res))
-	_check("anon: offline claim writes nothing locally", Save.player_name == before)
+	_check("anon: claim with no session succeeds local-only", bool(res.get("ok", false)) and bool(res.get("local_only", false)), str(res))
+	_check("anon: offline claim writes the name locally", Save.player_name == "No Session")
+	_check("anon: offline claim returns the claimed name", String(res.get("name", "")) == "No Session")
+	# Restore the name so later tests see the pre-test value.
+	Save.player_name = before
+	Save.save()
 
 # ------------------------------------------------------- unclaimed sync skip
 func _test_unclaimed_sync_skip() -> void:

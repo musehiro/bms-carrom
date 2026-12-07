@@ -1,6 +1,7 @@
 {
   "google_client_id": "956452625463-j1sjlbkr7me6gpevv6c9bmonjbuuj01b.apps.googleusercontent.com",
   "google_enabled": true,
+  "facebook_enabled": true,
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFpZ3JpZmlxdGFyamdrbGZ4bWZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3MTQ0OTMsImV4cCI6MjExMTI5MDQ5M30.epeTf5DhXul1obhzUpeBaecDVr0D-IhRpe65X3JhZLU",
   "supabase_url": "https://qigrifiqtarjgklfxmfg.supabase.co",
   "turn_servers": [

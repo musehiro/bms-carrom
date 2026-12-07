@@ -11,9 +11,10 @@ extends Control
 ## lengthens the aim guide, Time adds seconds to the turn timer in
 ## solo/tour matches (online turns stay fixed at 20 s for fairness).
 ## Pucks / Trails / Pockets are labelled "Cosmetic — looks only" on
-## every card: pucks change only the shine on the pieces (white stays
-## white, black stays black), trails draw a fading trail behind a
-## moving striker, pockets change the pocket rim colour.
+## every card: a puck SET colours both pieces (light face + dark
+## face — each piece one solid colour, queen stays red), trails draw
+## a fading trail behind a moving striker, pockets change the pocket
+## rim colour.
 ## Unlock is coins only — no real money, no second currency.
 ## Pure UI + Save: it only emits `closed`; Main wires the back button.
 
@@ -23,6 +24,7 @@ const TABS := ["strikers", "pucks", "trails", "pockets"]
 const TAB_TITLES := {"strikers": "Strikers", "pucks": "Pucks", "trails": "Trails", "pockets": "Pockets"}
 
 var _coins_label: Label
+var _gems_label: Label # v10.4: gem pill in the top bar, like home
 var _collection_label: Label
 var _list: VBoxContainer
 var _tab := "strikers"
@@ -32,9 +34,11 @@ var start_tab := "strikers"
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	# v10.1: deep-red menu background (video Equipment header),
-	# not flat dark.
-	add_child(UiKit.red_gradient_background())
+	# v10.4 NEON: navy background (the old deep-red menu bg is gone).
+	var bg := ColorRect.new()
+	bg.color = Color(0.031, 0.051, 0.106) # #080D1B navy
+	UiKit.full_rect(bg)
+	add_child(bg)
 	var root := VBoxContainer.new()
 	UiKit.full_rect(root)
 	root.offset_left = 20
@@ -53,6 +57,10 @@ func _ready() -> void:
 	_coins_label.add_theme_font_size_override("font_size", 24)
 	_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	top.add_child(_coins_label)
+	_gems_label = Label.new()
+	_gems_label.add_theme_font_size_override("font_size", 24)
+	_gems_label.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0)) # cyan #00E5FF
+	top.add_child(_gems_label)
 	var back := UiKit.dark_button("BACK", 22)
 	# v10.1 look fix: the button's native minimum is just the bare
 	# text width, so the pill squeezed to ~53 px and "BACK" touched
@@ -135,6 +143,7 @@ func _equipped_id() -> String:
 func _refresh() -> void:
 	_style_tabs()
 	_coins_label.text = "◉ %d" % Save.coins
+	_gems_label.text = "◆ %d" % Save.gems
 	_collection_label.text = "Collection: %d/%d owned" % [
 		EquipmentData.owned_count(Save.owned_strikers, Save.owned_pucks, Save.owned_trails, Save.owned_pockets),
 		EquipmentData.total_items()]
@@ -163,10 +172,12 @@ class ItemThumb:
 		var c := size * 0.5
 		match kind:
 			"pucks":
-				draw_circle(c + Vector2(-16, 0), 15, Color(0.96, 0.94, 0.90))
-				draw_arc(c + Vector2(-16, 0), 15, 0, TAU, 24, Color(0.75, 0.73, 0.70), 2.0, true)
-				draw_circle(c + Vector2(16, 0), 15, Color(0.12, 0.11, 0.12))
-				draw_arc(c + Vector2(16, 0), 15, 0, TAU, 24, Color(0.45, 0.44, 0.44), 2.0, true)
+				# The set's own colours (EquipmentData.PUCKS) — the
+				# two circles ARE the set's light + dark faces.
+				draw_circle(c + Vector2(-16, 0), 15, col_a)
+				draw_arc(c + Vector2(-16, 0), 15, 0, TAU, 24, col_a.darkened(0.25), 2.0, true)
+				draw_circle(c + Vector2(16, 0), 15, col_b)
+				draw_arc(c + Vector2(16, 0), 15, 0, TAU, 24, col_b.lightened(0.35), 2.0, true)
 			"trail":
 				if col_a.a <= 0.0:
 					draw_arc(c, 22, 0, TAU, 32, Color(0.80, 0.86, 0.84, 0.7), 3.0, true)
@@ -187,7 +198,17 @@ class ItemThumb:
 
 func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
+	if is_equipped:
+		# Neon (reference equipment.png): the equipped item's card
+		# gets a gold border with a cyan glow; the "USING" label
+		# below is the green equipped indicator.
+		var style := UiKit.window_panel_style(14, 2)
+		style.border_color = UiKit.GOLD
+		style.shadow_color = Color(0.0, 0.898, 1.0, 0.35) # cyan glow
+		style.shadow_size = 8
+		panel.add_theme_stylebox_override("panel", style)
+	else:
+		panel.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
 	var outer := HBoxContainer.new()
 	outer.add_theme_constant_override("separation", 12)
 	panel.add_child(outer)
@@ -196,6 +217,8 @@ func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelCon
 	match _tab:
 		"pucks":
 			thumb.kind = "pucks"
+			thumb.col_a = item.get("white", Color(0.96, 0.94, 0.90))
+			thumb.col_b = item.get("black", Color(0.12, 0.11, 0.12))
 		"trails":
 			thumb.kind = "trail"
 			thumb.col_a = item.get("color", Color(0, 0, 0, 0))

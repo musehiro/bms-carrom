@@ -5,7 +5,7 @@ extends Node
 ## Scene test (not -s): the popups/home touch the Save autoload,
 ## which -s entry scripts cannot resolve — the v9 rewards scene test
 ## is the pattern here.
-##   * Lucky Shot math: reward table 50/100/150/250/400, claim grants
+##   * Lucky Shot math: reward table 50c/5g/150c/10g/400c, claim grants
 ##     exactly once per 24 h (second claim pays 0), cooldown honest
 ##     (ready vs cooling, seconds left), wedge rotation lands the
 ##     right wedge under the pointer, save fields persist.
@@ -95,10 +95,13 @@ func _collect_texts(node: Node, out: Array) -> void:
 
 # ------------------------------------------------------------------ math
 func _test_lucky_math() -> void:
-	_check("lucky: reward table is 50/100/150/250/400", LuckyShot.REWARDS == [50, 100, 150, 250, 400])
+	# v10.4: mixed table — coins and gems (50 coins / 5 gems / 150
+	# coins / 10 gems / 400 coins). Gems are the scarce free earn.
+	_check("lucky: reward table is 50c/5g/150c/10g/400c", LuckyShot.REWARDS == [{"coins": 50, "gems": 0}, {"coins": 0, "gems": 5}, {"coins": 150, "gems": 0}, {"coins": 0, "gems": 10}, {"coins": 400, "gems": 0}])
 	_check("lucky: cooldown is 24 h", LuckyShot.COOLDOWN_SECONDS == 86400)
-	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == 50 and LuckyShot.reward_for_index(1) == 100 and LuckyShot.reward_for_index(2) == 150 and LuckyShot.reward_for_index(3) == 250 and LuckyShot.reward_for_index(4) == 400)
-	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == 50 and LuckyShot.reward_for_index(99) == 400)
+	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == {"coins": 50, "gems": 0} and LuckyShot.reward_for_index(1) == {"coins": 0, "gems": 5} and LuckyShot.reward_for_index(2) == {"coins": 150, "gems": 0} and LuckyShot.reward_for_index(3) == {"coins": 0, "gems": 10} and LuckyShot.reward_for_index(4) == {"coins": 400, "gems": 0})
+	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == {"coins": 50, "gems": 0} and LuckyShot.reward_for_index(99) == {"coins": 400, "gems": 0})
+	_check("lucky: prize text shows coins and gems", LuckyShot.prize_text({"coins": 150, "gems": 0}) == "◉ 150" and LuckyShot.prize_text({"coins": 0, "gems": 5}) == "◆ 5")
 	_check("lucky: never spun is ready", LuckyShot.is_ready_at(0, 1700000000))
 	_check("lucky: just spun is not ready", not LuckyShot.is_ready_at(1700000000, 1700000000))
 	_check("lucky: 1 s short of a day is not ready", not LuckyShot.is_ready_at(1700000000, 1700000000 + 86399))
@@ -117,18 +120,25 @@ func _test_lucky_claim() -> void:
 	Save.last_lucky_spin_at = 0
 	Save.lucky_spins_claimed = 0
 	Save.coins = 1000
-	var granted := LuckyShot.claim(2)
-	_check("claim: first claim grants the table value", granted == 150 and Save.coins == 1150, "granted=%d coins=%d" % [granted, Save.coins])
+	Save.gems = 20
+	var granted: Dictionary = LuckyShot.claim(2)
+	_check("claim: first claim grants the table value", granted == {"coins": 150, "gems": 0} and Save.coins == 1150, "granted=%s coins=%d" % [str(granted), Save.coins])
 	_check("claim: spin is recorded", Save.lucky_spins_claimed == 1 and Save.last_lucky_spin_at >= now - 2 and Save.last_lucky_spin_at <= now + 2)
-	_check("claim: second claim in the cooldown pays 0", LuckyShot.claim(4) == 0 and Save.coins == 1150 and Save.lucky_spins_claimed == 1)
+	_check("claim: second claim in the cooldown pays 0", LuckyShot.claim(4) == {"coins": 0, "gems": 0} and Save.coins == 1150 and Save.lucky_spins_claimed == 1)
 	_check("claim: not ready after claiming", not LuckyShot.is_ready())
 	_check("claim: cooldown is honest after claiming", LuckyShot.seconds_left() > 0 and LuckyShot.seconds_left() <= 86400)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
-	_check("claim: bad index still pays a table value", LuckyShot.claim(-1) == 50 and Save.coins == 1050)
+	Save.gems = 20
+	_check("claim: bad index still pays a table value", LuckyShot.claim(-1) == {"coins": 50, "gems": 0} and Save.coins == 1050)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
-	_check("claim: top wedge pays 400", LuckyShot.claim(4) == 400 and Save.coins == 1400)
+	Save.gems = 20
+	_check("claim: top wedge pays 400", LuckyShot.claim(4) == {"coins": 400, "gems": 0} and Save.coins == 1400)
+	Save.last_lucky_spin_at = 0
+	Save.coins = 1000
+	Save.gems = 20
+	_check("claim: gem wedge pays 10 gems, no coins", LuckyShot.claim(3) == {"coins": 0, "gems": 10} and Save.gems == 30 and Save.coins == 1000, "gems=%d coins=%d" % [Save.gems, Save.coins])
 
 # ------------------------------------------------------------ persistence
 func _test_lucky_persistence() -> void:
@@ -150,6 +160,7 @@ func _test_wheel_popup() -> void:
 	Save.last_lucky_spin_at = 0
 	Save.lucky_spins_claimed = 0
 	Save.coins = 1000
+	Save.gems = 20
 	var pop := LuckyShot.new()
 	add_child(pop)
 	pop.setup()
@@ -161,13 +172,13 @@ func _test_wheel_popup() -> void:
 	_check("wheel: rotation pivots on the centre", pop.wheel.pivot_offset == Vector2(150, 150))
 	pop.land_on(3)
 	_check("wheel: lands with the wedge under the pointer", is_equal_approx(pop.wheel.rotation, LuckyShot.rotation_for_index(3)))
-	_check("wheel: landing grants the wedge value", pop.granted_coins == 250 and Save.coins == 1250, "granted=%d coins=%d" % [pop.granted_coins, Save.coins])
-	_check("wheel: result shows the coins plainly", pop.result_label.text.contains("+◉ 250"))
+	_check("wheel: landing grants the gem wedge value", pop.granted_gems == 10 and pop.granted_coins == 0 and Save.gems == 30, "granted_gems=%d coins=%d gems=%d" % [pop.granted_gems, pop.granted_coins, Save.gems])
+	_check("wheel: result shows the gems plainly", pop.result_label.text.contains("+◆ 10"))
 	_check("wheel: state is granted after landing", pop.state == "granted")
 	_check("wheel: SPIN disabled after the grant", pop.spin_button.disabled)
-	var coins_after := Save.coins
+	var gems_after := Save.gems
 	pop.land_on(0)
-	_check("wheel: a second landing pays nothing", Save.coins == coins_after and pop.granted_coins == 250)
+	_check("wheel: a second landing pays nothing", Save.gems == gems_after and pop.granted_gems == 10)
 	pop.queue_free()
 	# Cooling-down state: fresh popup, SPIN disabled, countdown shown.
 	Save.last_lucky_spin_at = int(Time.get_unix_time_from_system())
@@ -234,7 +245,10 @@ func _test_no_cash_no_copy() -> void:
 			_check("nocopy: %s has no %s" % [path, word], not src.contains(word))
 	var lucky_src := FileAccess.get_file_as_string("res://scripts/lucky_shot.gd")
 	_check("nocopy: free spin never touches ads", not lucky_src.contains("Ads."))
-	_check("nocopy: free spin never mentions gems", not lucky_src.contains("gem"))
+	# v10.4: the wheel DOES pay gems now (user 2026-12-05) — the pin
+	# flips: gems must be granted for real through Save.add_gems,
+	# never shown as fake text.
+	_check("nocopy: free spin grants real gems via Save", lucky_src.contains("Save.add_gems"))
 
 # ------------------------------------------------------------------ wiring
 func _test_wiring() -> void:

@@ -48,9 +48,9 @@ extends Node
 ##     must allow-list BOTH redirect URLs (see
 ##     docs/supabase-setup.md). Needs the Google provider enabled in
 ##     Supabase (a Google Cloud OAuth client — no card); until then
-##     the button explains that Gmail + code is the way in. If the
-##     browser does not return within ~60 s, the register screen shows
-##     RETRY + the paste-the-code row (v10 recovery UI).
+##     the button explains that Guest play is the way in. If the
+##     browser does not return within ~60 s, the entry screen shows
+##     RETRY + CANCEL (v10 recovery UI).
 ##   OTP magic link (v10, v11): the code email also carries a "Sign in"
 ##     link; the OTP request sends the platform redirect +
 ##     a PKCE challenge, so tapping the link returns ?code= via the
@@ -64,6 +64,8 @@ signal otp_failed(message: String)
 signal login_finished(ok: bool, message: String)
 signal google_finished(ok: bool, message: String)
 signal google_link_finished(ok: bool, message: String)
+signal facebook_finished(ok: bool, message: String)
+signal facebook_link_finished(ok: bool, message: String)
 signal otp_link_finished(ok: bool, message: String)
 signal sync_finished(ok: bool)
 ## v11 P0-3: the loopback listener failed to start while a browser
@@ -99,24 +101,24 @@ var _loopback_done := false
 ## non-empty = listen() failed — a loud, UI-readable failure state.
 ## Cleared when a listener starts OK or the pending return ends.
 var _loopback_error := ""
-## v10.1 — NO external browser on Android, ever: the Google account
-## sheet is the in-app Credential Manager chooser; the browser PKCE
-## path opened an external Chrome tab that showed a BLANK Supabase
-## authorize page on the user's phone (2026-12-03 11:50) and never
-## came back. begin_google_sign_in() / begin_google_link() refuse
-## below when this returns false. Desktop/editor keep the browser
-## path (no plugin there). test_block_browser_signin is the test seam
+## v10.4 registration rework — the browser PKCE fallback is allowed
+## on Android too: the custom-scheme callback machinery already
+## exists in the project, and the native chooser stays the first
+## attempt — the browser path runs only when native is unavailable
+## or failed, and Guest play stays as the recovery path. (v10.1
+## history: the browser trip once showed a BLANK Supabase authorize
+## page on the user's phone (2026-12-03 11:50) and never came back —
+## if that recurs, the fallback is Guest play, and the native chooser
+## is tried first.) test_block_browser_signin is the test seam
 ## (headless tests prove the refusal without an Android build).
 var test_block_browser_signin := false
 
 func browser_signin_allowed() -> bool:
-	if test_block_browser_signin:
-		return false
-	return not OS.has_feature("android")
+	return not test_block_browser_signin
 
 var _google_pending := false # a browser return is in flight (Google or OTP link)
 var _google_deadline := 0.0 # unix time the pending return times out
-var _return_kind := "" # "google" | "google_native" | "google_link" | "otp_link" — which return is pending
+var _return_kind := "" # "google" | "google_native" | "google_link" | "facebook" | "facebook_link" | "otp_link" — which return is pending
 ## v8.2: the in-flight Google flow is a LINK (attach Google to the
 ## current anonymous user), not a sign-in. Threaded through the
 ## native runner + the browser-return finishers; cleared by
@@ -247,7 +249,7 @@ func _process(delta: float) -> void:
 						else:
 							var kind := _return_kind
 							_end_google_pending()
-							_emit_return_finished(false, "Sign-in failed — the browser came back without a code. Try again, or register with your Gmail + code.", kind)
+							_emit_return_finished(false, "Sign-in failed — the browser came back without a code. Try again, or play as a guest.", kind)
 	if _google_pending:
 		if Time.get_unix_time_from_system() > _google_deadline:
 			var kind2 := _return_kind
@@ -257,7 +259,7 @@ func _process(delta: float) -> void:
 			elif kind2 == "google_link":
 				_emit_return_finished(false, "Linking your Google account timed out — try again from the home screen.", kind2)
 			else:
-				_emit_return_finished(false, "Google sign-in timed out — try again, or register with your Gmail + code.", kind2)
+				_emit_return_finished(false, "Google sign-in timed out — try again, or play as a guest.", kind2)
 			return
 		_file_poll_accum += delta
 		if _file_poll_accum >= 0.5:
@@ -273,6 +275,10 @@ func _emit_return_finished(ok: bool, message: String, kind: String) -> void:
 		otp_link_finished.emit(ok, message)
 	elif kind == "google_link":
 		google_link_finished.emit(ok, message)
+	elif kind == "facebook":
+		facebook_finished.emit(ok, message)
+	elif kind == "facebook_link":
+		facebook_link_finished.emit(ok, message)
 	else:
 		google_finished.emit(ok, message)
 
@@ -321,14 +327,18 @@ func _handle_callback_error(uri: String) -> bool:
 		return false
 	var kind := _return_kind
 	_end_google_pending()
-	if kind == "google_link" and Supabase.is_already_linked_error(err):
+	if kind == "facebook_link":
+		facebook_link_finished.emit(false, "Facebook is already linked to another account, or linking failed.")
+	elif kind == "facebook":
+		facebook_finished.emit(false, "Facebook sign-in was cancelled or failed. Please try again.")
+	elif kind == "google_link" and Supabase.is_already_linked_error(err):
 		google_link_finished.emit(false, "already_linked")
 	elif kind == "google_link":
 		google_link_finished.emit(false, "Linking your Google account failed — try again, or sign in instead.")
 	elif kind == "otp_link":
 		otp_link_finished.emit(false, "Sign-in failed — the browser came back with an error. Try again, or enter the 6-digit code from your Gmail.")
 	else:
-		google_finished.emit(false, "Google sign-in failed — the browser came back with an error. Try again, or register with your Gmail + code.")
+		google_finished.emit(false, "Google sign-in failed — the browser came back with an error. Try again, or play as a guest.")
 	return true
 
 func _end_google_pending() -> void:
@@ -526,8 +536,24 @@ func claim_display_name(raw_name: String) -> Dictionary:
 	if err != "":
 		return {"ok": false, "error": err, "suggested": ""}
 	var name := raw_name.strip_edges()
+	# v10.4 registration rework — offline/local-only guest fallback:
+	# with no session the name is saved locally (it reaches the
+	# cloud on the next sync — _cloud_upsert carries display_name),
+	# so a Guest is never stuck on the name sheet without a
+	# connection. A session means the server-side unique-name claim
+	# below runs as before.
 	if Supabase.user_id == "":
-		return {"ok": false, "error": "You're offline — connect and try again.", "suggested": ""}
+		Save.player_name = name
+		Save.save()
+		account_changed.emit()
+		name_claimed.emit(name)
+		return {
+			"ok": true,
+			"name": name,
+			"error": "",
+			"suggested": "",
+			"local_only": true
+		}
 	var res := await Supabase.claim_display_name(name)
 	if not bool(res.get("ok", false)):
 		if String(res.get("error", "")) == "taken":
@@ -569,8 +595,9 @@ static func valid_gmail(raw_gmail: String) -> String:
 # ------------------------------------------------------------ registration
 
 ## Register a new player (v8.2: everyone is already in as an
-## anonymous guest — this is only the Gmail + code path on the auth
-## screen's REGISTER tab, for a player who wants a Gmail account).
+## anonymous guest — this is the email-code registration path,
+## backend only: no UI calls it since the 2026-12-06 login rework
+## removed the Gmail + code button; kept for the mock tests).
 ## Creates the local account immediately so play is never blocked.
 ## The cloud profile is created when the Gmail is verified (OTP): the
 ## OTP sign-in IS the account — the Supabase Auth user id for that
@@ -1123,9 +1150,9 @@ func _run_native_google_sign_in() -> void:
 		var kind0 := _return_kind
 		_end_google_pending()
 		if link:
-			google_link_finished.emit(false, "Google sign-in did not answer — try again, or use Gmail + code instead.")
+			google_link_finished.emit(false, "Google sign-in did not answer — try again, or play as a guest.")
 		else:
-			_emit_return_finished(false, "Google sign-in did not answer — try again, or use Gmail + code instead.", kind0)
+			_emit_return_finished(false, "Google sign-in did not answer — try again, or play as a guest.", kind0)
 		return
 	var kind := _return_kind
 	_end_google_pending()
@@ -1246,7 +1273,7 @@ func _complete_link(gmail: String, gname: String) -> Dictionary:
 ## Android path after a cold start. The PKCE verifier is persisted in
 ## Save so the exchange can still complete after a cold start. Emits
 ## google_finished when done. Returns false immediately when the
-## backend is not configured — the caller shows the Gmail + code path
+## backend is not configured — the caller shows Guest play
 ## instead. Never fails silently: a browser that cannot open, or a
 ## flow that times out, emits google_finished(false, ...) with a
 ## message.
@@ -1257,16 +1284,16 @@ func begin_google_sign_in() -> bool:
 		# The project's Google provider is OFF (new project, 2026-11-27):
 		# opening the authorize URL would land the player on GoTrue's
 		# 400 "Unsupported provider" page with no way back into the
-		# game. Refuse here instead — the caller shows the Gmail + code
-		# path. Flip `google_enabled` in backend_config.json once the
+		# game. Refuse here instead — the caller shows Guest play.
+		# Flip `google_enabled` in backend_config.json once the
 		# provider is enabled in the dashboard.
 		return false
-	# v10.1: NO external browser on Android — the in-app chooser is
-	# the only Google path there (the browser trip showed a blank
-	# authorize page on the user's phone and never came back).
-	# Callers show the Gmail + code path instead; Guest always works.
+	# v10.4: the browser fallback is allowed on Android too (see
+	# browser_signin_allowed) — the gate below only fires for the
+	# test seam. Callers show Guest play instead when it
+	# refuses; Guest always works.
 	if not browser_signin_allowed():
-		print("[GOOGLE] browser sign-in refused on Android — in-app chooser only (use Gmail + code instead)")
+		print("[GOOGLE] browser sign-in blocked (test seam) — play as a guest instead")
 		return false
 	if _google_pending:
 		if _return_kind == "google":
@@ -1289,6 +1316,46 @@ func begin_google_sign_in() -> bool:
 		# No browser to open — fail loudly instead of silently nothing.
 		_end_google_pending()
 		return false
+	print("[GOOGLE] browser PKCE fallback started")
+	return true
+
+## Start Facebook SIGN-IN, browser PKCE flavour (v10.4): the same
+## authorize shape as the Google browser fallback, provider=facebook
+## — no native Facebook SDK/plugin. The return comes back via the
+## EXISTING pending-return machinery with _return_kind "facebook"
+## and completes in _finish_return() by Auth UID (never by email —
+## v1 keeps Facebook and Google accounts separate). Emits
+## facebook_finished when done. Refuses fast while the Facebook
+## provider is OFF (the entry screen says so plainly instead of
+## opening GoTrue's 400 "Unsupported provider" page).
+## The open-failure gate is Android-only, same as the Google pair:
+## on desktop a failed shell_open must NOT fail the flow (the
+## pending return + paste-code fallback still work, and headless
+## tests prove the return without a browser).
+func begin_facebook_sign_in() -> bool:
+	if not Supabase.configured:
+		facebook_finished.emit(false, "Facebook sign-in is unavailable because the server is not configured.")
+		return false
+	if not Supabase.facebook_enabled:
+		facebook_finished.emit(false, "Facebook sign-in is not configured yet. Please use Google for now.")
+		return false
+	if not browser_signin_allowed():
+		facebook_finished.emit(false, "Facebook sign-in cannot open the browser right now. Please try again later.")
+		return false
+	if _google_pending:
+		if _return_kind == "facebook":
+			return true # a Facebook return is already in flight — don't restart it
+		_end_google_pending()
+	var verifier := Supabase.random_verifier()
+	_start_return_listener("facebook", verifier)
+	var url := Supabase.facebook_authorize_url(Supabase.base_url, verifier, Supabase.auth_redirect_url())
+	var open_err := OS.shell_open(url)
+	if open_err != OK and OS.has_feature("android"):
+		# No browser to open — fail loudly instead of silently nothing.
+		_end_google_pending()
+		facebook_finished.emit(false, "Could not open the browser for Facebook sign-in. Please try again.")
+		return false
+	print("[FACEBOOK] browser PKCE sign-in started")
 	return true
 
 ## Start Google LINK, browser flavour (v8.2, §5.2 — the fallback when
@@ -1312,12 +1379,11 @@ func begin_google_link() -> bool:
 		return false
 	if not has_identity():
 		return false # nothing to link to — no session yet
-	# v10.1: NO external browser on Android — same rule as
-	# begin_google_sign_in (the browser trip showed a blank authorize
-	# page on the user's phone). The native chooser is the only link
-	# path there; a refused link leaves the anon session untouched.
+	# v10.4: the browser fallback is allowed on Android too (see
+	# browser_signin_allowed) — the gate below only fires for the
+	# test seam. The native chooser is tried first by the caller.
 	if not browser_signin_allowed():
-		print("[GOOGLE] browser link refused on Android — in-app chooser only")
+		print("[GOOGLE] browser link blocked (test seam) — play as a guest instead")
 		return false
 	if _google_pending:
 		if _return_kind == "google_link":
@@ -1337,6 +1403,48 @@ func begin_google_link() -> bool:
 		# No browser to open — fail loudly instead of silently nothing.
 		_end_google_pending()
 		return false
+	return true
+
+## Start Facebook LINK, browser flavour (v10.4): attach the Facebook
+## identity to the SAME anonymous Auth UID — no new UID, no new
+## profile, so Guest coins/XP/stats are preserved. Fetches the link
+## authorize URL from GoTrue with provider=facebook and opens it in
+## the browser; the return completes in _finish_return() with
+## _return_kind "facebook_link". ASYNC: callers must `await` this.
+## Returns false when the backend/Facebook provider is off or there
+## is no session to link to. Emits facebook_link_finished when done.
+## The open-failure gate is Android-only, same as the sign-in pair.
+func begin_facebook_link() -> bool:
+	if not Supabase.configured:
+		facebook_link_finished.emit(false, "Facebook linking is unavailable because the server is not configured.")
+		return false
+	if not Supabase.facebook_enabled:
+		facebook_link_finished.emit(false, "Facebook linking is not configured yet.")
+		return false
+	if not has_identity():
+		facebook_link_finished.emit(false, "A guest account must be created before linking Facebook.")
+		return false
+	if not browser_signin_allowed():
+		facebook_link_finished.emit(false, "Could not open the browser for Facebook linking.")
+		return false
+	if _google_pending:
+		if _return_kind == "facebook_link":
+			return true # a Facebook link return is already in flight — don't restart it
+		_end_google_pending()
+	var verifier := Supabase.random_verifier()
+	_start_return_listener("facebook_link", verifier)
+	var fetched := await Supabase.fetch_link_identity_url(verifier, "facebook")
+	if not bool(fetched.get("ok", false)):
+		_end_google_pending()
+		facebook_link_finished.emit(false, String(fetched.get("error", "Could not start Facebook linking.")))
+		return false
+	var open_err := OS.shell_open(String(fetched.get("url", "")))
+	if open_err != OK and OS.has_feature("android"):
+		# No browser to open — fail loudly instead of silently nothing.
+		_end_google_pending()
+		facebook_link_finished.emit(false, "Could not open the browser for Facebook linking.")
+		return false
+	print("[FACEBOOK] identity link started")
 	return true
 
 ## Shared setup for a pending browser return (Google or OTP link):
@@ -1458,11 +1566,25 @@ func _finish_return(code: String) -> void:
 	_persist_session()
 	var user: Dictionary = (res.get("data", {}) as Dictionary).get("user", {})
 	var gmail := String(user.get("email", "")).strip_edges().to_lower()
+	var meta: Dictionary = user.get("user_metadata", {})
+	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
+	# v10.4: Facebook returns never need an email — the profile is
+	# looked up by Auth UID, never by email, so these branches run
+	# BEFORE the gmail check below (a Facebook account without an
+	# email permission still signs in).
+	if kind == "facebook":
+		await _complete_facebook_sign_in(gname, prior_user_id)
+		return
+	if kind == "facebook_link":
+		var facebook_link_result := await _complete_facebook_link()
+		if bool(facebook_link_result.get("ok", false)):
+			_emit_return_finished(true, "", kind)
+		else:
+			_emit_return_finished(false, String(facebook_link_result.get("error", "Facebook linking failed.")), kind)
+		return
 	if gmail == "":
 		_emit_return_finished(false, "Sign-in did not return an email address.", kind)
 		return
-	var meta: Dictionary = user.get("user_metadata", {})
-	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
 	if kind == "google_link":
 		# v8.2 browser link: the session is the SAME anon user with
 		# Google attached — complete the link, never a sign-in.
@@ -1490,7 +1612,7 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 	var prior_user_id := Supabase.user_id
 	_end_google_pending()
 	if not Supabase.set_session_from_tokens(String(tokens.get("access_token", "")), String(tokens.get("refresh_token", ""))):
-		_emit_return_finished(false, "That sign-in link could not be read — try again, or register with your Gmail + code.", kind)
+		_emit_return_finished(false, "That sign-in link could not be read — try again, or play as a guest.", kind)
 		return
 	# The tokens won — persist the session now, so a restart restores
 	# the sign-in instead of losing it (v11 session persistence).
@@ -1498,6 +1620,19 @@ func _finish_return_with_tokens(tokens: Dictionary) -> void:
 	var got := await Supabase.get_user()
 	var user: Dictionary = (got.get("data", {}) as Dictionary).get("user", got.get("data", {}))
 	var gmail := String(user.get("email", "")).strip_edges().to_lower()
+	var meta: Dictionary = user.get("user_metadata", {})
+	var provider_name := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
+	# v10.4: Facebook returns never need an email (see _finish_return).
+	if kind == "facebook":
+		await _complete_facebook_sign_in(provider_name, prior_user_id)
+		return
+	if kind == "facebook_link":
+		var link_result := await _complete_facebook_link()
+		if bool(link_result.get("ok", false)):
+			_emit_return_finished(true, "", kind)
+		else:
+			_emit_return_finished(false, String(link_result.get("error", "Facebook linking failed.")), kind)
+		return
 	if gmail == "":
 		_emit_return_finished(false, "Sign-in did not return an email address.", kind)
 		return
@@ -1609,6 +1744,82 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 		_emit_return_finished(true, "", kind)
 	else:
 		_emit_return_finished(true, "Signed in — cloud sync will retry.", kind)
+
+## Shared tail of a Facebook browser-return sign-in (v10.4): claim or
+## restore the cloud profile for the Auth UID — never by email, so a
+## Facebook sign-in can never merge into a Google account that shares
+## the same email (v1: separate accounts). Mirrors _complete_sign_in's
+## §4.4 guard: the provider name goes through claim_display_name, so
+## a taken name leaves link_name_suggestion for the name sheet instead
+## of 409-ing on the lower(display_name) unique index. A first
+## Facebook sign-in adopts the prior anonymous profile row when there
+## was one (same as the Google path — the guest keeps their coins).
+func _complete_facebook_sign_in(provider_name: String, prior_user_id: String = "") -> void:
+	link_name_suggestion = ""
+	var facebook_uid := Supabase.user_id
+	if facebook_uid == "":
+		_emit_return_finished(false, "Facebook sign-in did not return an account ID.", "facebook")
+		return
+	# The session user IS the account now.
+	Save.account_id = facebook_uid
+	Save.account_gmail = ""
+	Save.account_verified = true
+	Save.save()
+	var got := await Supabase.get_profile_by_id(facebook_uid)
+	if not bool(got.get("ok", false)):
+		_emit_return_finished(false, "Could not load your Facebook profile. Please try again.", "facebook")
+		return
+	var row: Dictionary = got.get("data", {})
+	if not row.is_empty():
+		# Existing Facebook account: restore the cloud profile.
+		# Never upload local guest progress over this account.
+		apply_cloud_profile(row, true)
+		_emit_return_finished(true, "", "facebook")
+		return
+	# First Facebook sign-in: adopt the prior anonymous profile row
+	# when there was one (same as the Google path). A failure here is
+	# not fatal: not_found just means there was no anon row, and the
+	# claim below creates one.
+	if prior_user_id != "" and prior_user_id != Supabase.user_id:
+		await Supabase.adopt_anon_profile(prior_user_id)
+	# Adopt the provider name only if the player has none of their
+	# own yet — and only THROUGH the claim.
+	var adopted := provider_name != "" and (Save.player_name == "" or Save.player_name == "Player")
+	if adopted:
+		var claim := await claim_display_name(provider_name)
+		if not bool(claim.get("ok", false)) and String(claim.get("error", "")) == "taken":
+			link_name_suggestion = String(claim.get("suggested", ""))
+			_emit_return_finished(true, "", "facebook")
+			return
+		_emit_return_finished(true, "", "facebook")
+		return
+	var up := await _cloud_upsert()
+	if bool(up.get("ok", false)):
+		_emit_return_finished(true, "", "facebook")
+	else:
+		_emit_return_finished(true, "Signed in — cloud sync will retry.", "facebook")
+
+## Completion of a Facebook link return (v10.4): confirm the session
+## is still the SAME anonymous user and the Facebook identity is
+## attached to it. Returns {ok, error}.
+func _complete_facebook_link() -> Dictionary:
+	var uid_before := Save.account_id
+	if uid_before == "" or Supabase.user_id != uid_before:
+		return {"ok": false, "error": "The Facebook link did not return to the original guest account."}
+	var identities := await Supabase.get_user_identities()
+	if not bool(identities.get("ok", false)):
+		return {"ok": false, "error": "Could not verify the Facebook identity."}
+	var found := false
+	for identity in identities.get("identities", []):
+		if String(identity.get("provider", "")) == "facebook":
+			found = true
+			break
+	if not found:
+		return {"ok": false, "error": "Facebook was not attached to this guest account."}
+	# Same Auth UID, same profile row, same coins/XP/stats.
+	Save.account_id = uid_before
+	Save.save()
+	return {"ok": true, "error": ""}
 
 
 # ---------------------------------------------------------------- sign out

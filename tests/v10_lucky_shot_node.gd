@@ -73,7 +73,7 @@ func _run() -> void:
 	pop.setup()
 	await _frames(5)
 	_shot("lucky-wheel.png")
-	# Spin result: land on the 250 wedge, coins granted.
+	# Spin result: land on the 10-gem wedge, gems granted.
 	pop.land_on(3)
 	await _frames(3)
 	_shot("lucky-result.png")

@@ -55,11 +55,20 @@ const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
 ## ~0.004 px, i.e. invisible (v10 used 6 — visibly faceted).
 const FACE_ARC_SEG := 32
 
-const LIP_HEIGHT := 6.0 # px, at rest (tile-poster: 7 px; chunky: 6 px)
-const LIP_HEIGHT_PRESSED := 2.0 # px, sunk
+const LIP_HEIGHT := 9.0 # px, at rest (tile-poster: 7 px; chunky: 6 px; v10.4 ChatGPT: 9 px for the arcade lip)
+const LIP_HEIGHT_PRESSED := 3.0 # px, sunk (v10.4 ChatGPT: 3 px)
 const SINK_PX := 4.0 # px the face drops on press
 const SINK_TIME := 0.08 # seconds, matches the CSS transition
-const SHADOW_COLOR := Color(0.145, 0.318, 0.494) # rgba(37,81,126)
+## Icon size for a Button `icon` drawn left of the label (v10.4 shop
+## tabs, boss's page image 5400): 24 px + an 8 px gap. Only used
+## when `icon != null` — every other button draws as before.
+const ICON_SIZE := 24.0
+const ICON_GAP := 8.0
+# NEON ROYAL (2026-12-03): the reference shadows are deep navy /
+# black, not warm brown — a brown shadow under a neon button reads
+# muddy. Main #030610, soft #0B1428.
+const SHADOW_COLOR := Color(0.012, 0.024, 0.063) # #030610
+const SHADOW_COLOR_SOFT := Color(0.043, 0.078, 0.157) # #0B1428
 
 var top_color := Color(0.22, 0.71, 1.0)
 var bottom_color := Color(0.12, 0.44, 0.85)
@@ -77,7 +86,7 @@ var corner_radius := 24.0 # px, tiles only (game-tiles: 22, tile-poster: 26)
 ## L-brackets just inside the face corners — the reference home's
 ## signature detail — on the mode buttons.
 var edge_color := Color(1, 1, 1, 0.18)
-var edge_width := 2.0
+var edge_width := 3.5 # v10.4 ChatGPT: 3.5 px gold frame, not 2 px
 var corner_accent := false
 const CORNER_ACCENT_COLOR := Color(1.0, 0.85, 0.30)
 const CORNER_ACCENT_LEN := 26.0
@@ -276,9 +285,11 @@ func _draw() -> void:
 	_push_gradient(top, bottom)
 	# (1) soft blurred drop shadow below the lip — two expanding
 	# layers, native StyleBoxFlat rounded corners (no faceting).
-	_shadow_sb1.bg_color = Color(SHADOW_COLOR, 0.10)
+	# v10.4: deeper than v4 (0.10/0.06) — the reference buttons sit
+	# proud of the wood, and a stronger shadow sells the lift.
+	_shadow_sb1.bg_color = Color(SHADOW_COLOR, 0.13)
 	_shadow_sb1.set_corner_radius_all(int(radius + 3.0))
-	_shadow_sb2.bg_color = Color(SHADOW_COLOR, 0.06)
+	_shadow_sb2.bg_color = Color(SHADOW_COLOR_SOFT, 0.08)
 	_shadow_sb2.set_corner_radius_all(int(radius + 6.0))
 	draw_style_box(_shadow_sb1, Rect2(rect.position + Vector2(0, 4), rect.size).grow(3.0))
 	draw_style_box(_shadow_sb2, Rect2(rect.position + Vector2(0, 8), rect.size).grow(6.0))
@@ -331,14 +342,19 @@ func _draw() -> void:
 		draw_polyline(PackedVector2Array([Vector2(x1 - clen, y0), Vector2(x1, y0), Vector2(x1, y0 + clen)]), cc, cw, true)
 		draw_polyline(PackedVector2Array([Vector2(x0, y1 - clen), Vector2(x0, y1), Vector2(x0 + clen, y1)]), cc, cw, true)
 		draw_polyline(PackedVector2Array([Vector2(x1 - clen, y1), Vector2(x1, y1), Vector2(x1, y1 - clen)]), cc, cw, true)
-	# (4b) white highlight along the top inside edge (v4: 25%, not
-	# 40% — less milk over the deep tile colours).
+	# (4b) white highlight along the top inside edge (v10.4: 45%,
+	# 3 px — the reference buttons carry a broad bright gloss band
+	# across the top, and the v4 25% / 2 px line read flat and dull
+	# next to it; the stronger line + sheen below are what make the
+	# buttons look raised and popping).
 	var hx0 := radius * 0.8
 	var hx1 := rect.size.x - radius * 0.8
 	if hx1 > hx0:
-		draw_line(Vector2(hx0, sink_px + 3.0), Vector2(hx1, sink_px + 3.0), Color(1, 1, 1, 0.25), 2.0)
+		draw_line(Vector2(hx0, sink_px + 3.0), Vector2(hx1, sink_px + 3.0), Color(1, 1, 1, 0.45), 3.0)
 	# (4c) diagonal white sheen, fading down-right (the gloss::after;
-	# v4: 16% peak, not 28%).
+	# v10.4: 30% peak — the reference gloss is a wide soft band over
+	# the top third, not a faint tint; the v4 16% peak was invisible
+	# against the vivid palette).
 	var sheen := PackedVector2Array([
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.06, body.size.y * 0.04), body, radius),
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.58, body.size.y * 0.02), body, radius),
@@ -346,7 +362,23 @@ func _draw() -> void:
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.02, body.size.y * 0.55), body, radius),
 	])
 	draw_polygon(sheen, PackedColorArray([
-		Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.16),
+		Color(1, 1, 1, 0.30), Color(1, 1, 1, 0.30),
+		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)]))
+	# (4d) v10.4: broad top gloss band — the reference buttons carry
+	# a wide soft white reflection across the whole top third, on top
+	# of the diagonal sheen; without it the face reads flat even with
+	# the strong highlight line. 20% peak so the vivid colours are
+	# not washed out (ChatGPT's warning), fading to nothing a third
+	# of the way down.
+	var gh := body.size.y * 0.32
+	var gloss := PackedVector2Array([
+		clamp_point_to_rounded_rect(body.position, body, radius),
+		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x, 0), body, radius),
+		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x, gh), body, radius),
+		clamp_point_to_rounded_rect(body.position + Vector2(0, gh), body, radius),
+	])
+	draw_polygon(gloss, PackedColorArray([
+		Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.20),
 		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)]))
 	# (5) the label, drawn ONCE in Baloo 2 Bold with a real outline
 	# (draw_string_outline) — the v10 triple-draw (shadow + label +
@@ -366,6 +398,11 @@ func _draw() -> void:
 		var lines := text.split("\n")
 		var line_h := font.get_height(fsize)
 		var main_h := line_h * lines.size()
+		# Longest main line: the text column width (the icon block
+		# centres on this, so multi-line labels stay aligned).
+		var longest_w := 0.0
+		for line in lines:
+			longest_w = maxf(longest_w, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x)
 		# v9 theme: the sub-label sits below the main label as one
 		# centred block — the block (main + gap + sub) is centred in
 		# the body, so a button with a sub-label keeps its main label
@@ -385,12 +422,24 @@ func _draw() -> void:
 			sub_gap = 6.0
 		var total_h := main_h + sub_gap + sub_h
 		var block_top := sink_px + (body.size.y - total_h) * 0.5
+		# v10.4 shop tabs: a Button `icon` is drawn left of the
+		# label, tinted with the label colour (dark on a gold face,
+		# white on a blue face), the (icon + gap + text) block
+		# centred as one unit. Buttons without an icon draw
+		# exactly as before.
+		var text_x0 := (rect.size.x - longest_w) * 0.5
+		if icon != null:
+			var block_w := longest_w + ICON_SIZE + ICON_GAP
+			text_x0 = (rect.size.x - block_w) * 0.5 + ICON_SIZE + ICON_GAP
+			var icon_pos := Vector2((rect.size.x - block_w) * 0.5,
+				block_top + main_h * 0.5 - ICON_SIZE * 0.5)
+			draw_texture_rect(icon, Rect2(icon_pos, Vector2(ICON_SIZE, ICON_SIZE)), false, label)
 		var y := block_top + font.get_ascent(fsize)
 		var outline_px := maxi(2, int(roundf(float(fsize) / 12.0)))
 		var outline_col := Color(0, 0, 0, 0.45) if label.get_luminance() > 0.5 else Color(1, 1, 1, 0.35)
 		for line in lines:
 			var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
-			var x := (rect.size.x - w) * 0.5
+			var x := text_x0 + (longest_w - w) * 0.5
 			var pos := Vector2(x, y)
 			draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsize, outline_px, outline_col)
 			draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsize, label)

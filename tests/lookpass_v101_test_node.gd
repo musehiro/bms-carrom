@@ -277,8 +277,9 @@ func _test_coin_rewards_bar() -> void:
 		ptr_row != null and ptr_row.get_theme_constant("separation") == 0)
 
 ## (f) Shop: every row carries a code-drawn item thumbnail.
-## (k) Equipped rows say USING on the left (the button still says
-## EQUIPPED — one state word per row, not two).
+## (k) Equipped rows carry the state on the button now — the green
+## USING label is gone (Dec 6 4-tab rework: the EQUIPPED button
+## carries the state, one state word per row, not two).
 func _test_shop_thumbs_and_using() -> void:
 	var shop := ShopScreen.new()
 	_stage.add_child(shop)
@@ -287,8 +288,8 @@ func _test_shop_thumbs_and_using() -> void:
 	_find_all_named(shop, "ItemThumb", thumbs)
 	_check("lookpass: shop rows each have an item thumbnail",
 		thumbs.size() == ShopData.BOARDS.size(), "%d thumbs / %d boards" % [thumbs.size(), ShopData.BOARDS.size()])
-	_check("lookpass: shop equipped row says USING, not EQUIPPED",
-		_find_label(shop, "USING") != null)
+	_check("lookpass: shop equipped row says EQUIPPED on its button",
+		_find_button_containing(shop, "EQUIPPED") != null)
 
 ## (f) + (k) Equipment: same thumbnails and USING label.
 func _test_equipment_thumbs_and_using() -> void:

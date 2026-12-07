@@ -17,6 +17,9 @@ const BOARDS := [
 	{"id": "emerald", "name": "Emerald Club", "desc": "Dark green felt-style, gold lines.", "price": 6000, "level": 8,
 		"surface": Color(0.10, 0.38, 0.24), "surface2": Color(0.08, 0.32, 0.20),
 		"frame": Color(0.06, 0.20, 0.13), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
+	{"id": "neon", "name": "Neon Arena", "desc": "Neon arena glow, cyan lines.", "price": 10000, "level": 10,
+		"surface": Color(0.063, 0.094, 0.169), "surface2": Color(0.043, 0.078, 0.157),
+		"frame": Color(0.012, 0.024, 0.063), "line": Color(0.0, 0.898, 1.0), "accent": Color(0.522, 0.173, 1.0)},
 	{"id": "palace", "name": "Golden Palace", "desc": "Black + gold luxury.", "price": 15000, "level": 12,
 		"surface": Color(0.10, 0.09, 0.10), "surface2": Color(0.14, 0.12, 0.12),
 		"frame": Color(0.05, 0.04, 0.05), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
@@ -41,6 +44,35 @@ const STRIKERS := [
 	{"id": "diamond", "name": "Diamond Elite", "desc": "The best. Small edge, big shine.", "price": 50000, "level": 15, "rarity": "Elite",
 		"force": 115, "aim": 115, "time": 25, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
 ]
+
+## v10.4 GEMS: coin packs bought with gems (instant grant, no
+## billing), and gem packs bought with real money (Play Billing —
+## the prices are OUR OWN price points, never the reference's).
+## Gems are scarce by design (earned 5–10 a day free), so coin packs
+## stay small next to match earnings.
+const COIN_PACKS := [
+	{"id": "coins_1000", "gems": 5, "coins": 1000, "label": "1,000 coins", "art": "coin_pack_1000"},
+	{"id": "coins_2500", "gems": 10, "coins": 2500, "label": "2,500 coins", "art": "coin_pack_2500"},
+	{"id": "coins_6000", "gems": 20, "coins": 6000, "label": "6,000 coins", "art": "coin_pack_6000"},
+]
+
+const GEM_PACKS := [
+	{"id": "gems_50", "gems": 50, "price": "$0.99", "label": "50 gems", "art": "gem_pack_50"},
+	{"id": "gems_150", "gems": 150, "price": "$2.99", "label": "150 gems", "art": "gem_pack_150"},
+	{"id": "gems_400", "gems": 400, "price": "$4.99", "label": "400 gems", "art": "gem_pack_400"},
+]
+
+static func coin_pack_by_id(id: String) -> Dictionary:
+	for p in COIN_PACKS:
+		if p["id"] == id:
+			return p
+	return COIN_PACKS[0]
+
+static func gem_pack_by_id(id: String) -> Dictionary:
+	for p in GEM_PACKS:
+		if p["id"] == id:
+			return p
+	return GEM_PACKS[0]
 
 static func board_by_id(id: String) -> Dictionary:
 	for b in BOARDS:

@@ -6,7 +6,7 @@ extends Control
 ## assets, no font glyphs (Baloo 2 has no people/globe/wifi glyphs).
 ## `kind` is one of: robot, people, globe, group, wifi, trophy, star,
 ## info, gift, film, target, help, home, gear, cart, striker, mail,
-## wheel, coin. The control is square-ish; drawing scales to
+## wheel, coin, calendar, play. The control is square-ish; drawing scales to
 ## min(size).
 ## mouse_filter is IGNORE by default so taps pass to the parent button.
 
@@ -273,3 +273,25 @@ func _draw() -> void:
 			draw_circle(cc, cr, Color(1.0, 0.80, 0.25))
 			draw_arc(cc, cr * 0.72, 0.0, TAU, 32, Color(0.75, 0.52, 0.08), maxf(2.5, s * 0.06), true)
 			draw_arc(cc, cr * 0.62, PI * 0.9, PI * 1.7, 24, Color(1, 1, 1, 0.85), maxf(2.0, s * 0.05), true)
+		"calendar":
+			# v10.4 home (reference screenshot): the DAILY tile is a
+			# calendar page with a check — outline style (one colour,
+			# like "target"/"help"): the gold tile shows through the
+			# page, the dark lines read on it.
+			var cw := maxf(2.5, s * 0.06)
+			draw_rect(Rect2(size.x * 0.18, size.y * 0.26, size.x * 0.64, size.y * 0.60), col, false, cw)
+			_rr(Rect2(size.x * 0.30, size.y * 0.16, size.x * 0.08, size.y * 0.12), 2.0, col)
+			_rr(Rect2(size.x * 0.62, size.y * 0.16, size.x * 0.08, size.y * 0.12), 2.0, col)
+			draw_line(Vector2(size.x * 0.18, size.y * 0.40), Vector2(size.x * 0.82, size.y * 0.40), col, cw, true)
+			draw_polyline(PackedVector2Array([
+				Vector2(size.x * 0.33, size.y * 0.60),
+				Vector2(size.x * 0.46, size.y * 0.72),
+				Vector2(size.x * 0.70, size.y * 0.46)]), col, cw, true)
+		"play":
+			# v10.4 home (reference screenshot): a plain right-pointing
+			# triangle, as on the SAVE WITH GOOGLE button (same shape
+			# as the triangle inside "film").
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(size.x * 0.34, size.y * 0.22),
+				Vector2(size.x * 0.34, size.y * 0.78),
+				Vector2(size.x * 0.74, size.y * 0.50)]), col)

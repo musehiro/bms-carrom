@@ -3,11 +3,14 @@ extends Control
 
 ## Login-choice screen (v9 entry) — the FIRST screen on a fresh
 ## install, before home and before any anonymous sign-in. Google
-## first, Guest second, never a hard wall: the guest button always
-## reaches home. Once the player has chosen (Google linked, signed
-## in via Gmail + code, or Guest tapped) later launches go straight
-## to home as before; an existing local identity (upgrade from
-## v8.5) skips this screen entirely.
+## first, Guest second, Facebook third — the ONLY login screen
+## (2026-12-06, like the reference video: no codes anywhere — tap
+## Google, pick the account, the name + email come into the game;
+## tap Facebook, the name comes in; play saves to that account).
+## Once the player has chosen (Google linked, Facebook linked, or
+## Guest tapped) later launches go straight to home as before; an
+## existing local identity (upgrade from v8.5) skips this screen
+## entirely.
 ##
 ## Look: our own words and art — the deep-red gradient from the
 ## same family as the home and VS screens (k_5's login-screen
@@ -17,18 +20,18 @@ extends Control
 ## Google button keeps Google's own white style with the
 ## four-colour "G" (the same icon the auth screen draws).
 ##
-## Google flow (mirrors AuthScreen): NATIVE Credential Manager
-## chooser first, browser PKCE fallback only on DESKTOP when native
-## genuinely cannot run or just failed (one-shot
-## _native_failed_once). v10.1: on Android there is NO browser path
-## at all — Accounts refuses it there, so a failed native attempt
-## retries the in-app chooser and points at Guest / Gmail + code.
-## failure shows a visible error and the button comes back as the
-## retry — never a silent hang: google_still_waiting (~20 s) says
-## so early, and after 60 s the recovery row offers RETRY + CANCEL.
-## While a Google sign-in is pending the Guest button is disabled:
-## a late Google finish behind a guest session would link the Gmail
-## silently, so the player must resolve or cancel Google first.
+## Google flow: NATIVE Credential Manager chooser first, browser
+## PKCE fallback only on DESKTOP when native genuinely cannot run
+## or just failed (one-shot _native_failed_once). v10.1: on Android
+## there is NO browser path at all — Accounts refuses it there, so
+## a failed native attempt retries the in-app chooser and points
+## at Guest. A failure shows a visible error and the button comes
+## back as the retry — never a silent hang: google_still_waiting
+## (~20 s) says so early, and after 60 s the recovery row offers
+## RETRY + CANCEL. While a Google sign-in is pending the Guest
+## button is disabled: a late Google finish behind a guest session
+## would link the Gmail silently, so the player must resolve or
+## cancel Google first.
 ##
 ## Pure UI + the Google button flow: it only emits signals; Main
 ## wires the outcome (name-pick sheet when no name is linked yet,
@@ -36,20 +39,20 @@ extends Control
 
 signal google_signed_in
 signal guest_chosen
-signal gmail_code_chosen
 
 ## After this long with no Google answer, show RETRY + CANCEL.
 const RECOVERY_AFTER_SEC := 60.0
 
 var _google_button: Button
 var _guest_button: Button
-var _gmail_code_button: Button
 var _retry_button: Button
 var _cancel_button: Button
 var _error_label: Label
 var _info_label: Label
 var _google_pending := false
 var _google_native_pending := false
+var _facebook_button: Button
+var _facebook_pending := false
 var _native_failed_once := false
 var _recovery_shown := false
 var _scroll: ScrollContainer
@@ -94,9 +97,10 @@ func _ready() -> void:
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Look pass (v10.1): 16, not 18 — the top spacer below adds one
 	# more separation gap to the stack, and the look test pins the
-	# combined height (<= vp.y - 48). 16 keeps the total at 1212 px
-	# with the spacer in; 2 px per gap is invisible.
-	root.add_theme_constant_override("separation", 16)
+	# combined height (<= vp.y - 48). v10.4: 15, not 16 — the fourth
+	# (Facebook) button joins the stack, and 1 px per gap buys the
+	# room back; 2 px per gap is invisible.
+	root.add_theme_constant_override("separation", 15)
 	scroll.add_child(root)
 	# Look pass (v10.1): the stack (logo + heading + 3 buttons) ended
 	# ~300 px above the benefits panel, leaving a big empty red void
@@ -108,17 +112,21 @@ func _ready() -> void:
 	root.add_child(top_spacer)
 	# Logo: the golden crown "BMS CARROM" + "PLAY & ENJOY" ribbon
 	# (the same artwork family as the loading and auth screens).
-	# Capped at 240 px tall: at full content width the logo alone
+	# Capped at 170 px tall: at full content width the logo alone
 	# is ~640 px and pushes the benefits panel below the fold on a
 	# 1280 px screen (seen on the first render). KEEP_ASPECT keeps
 	# it undistorted at the smaller height. v10.1: 240, not 300 —
 	# with the three chunky buttons the screen must fit 720x1280
 	# without scrolling (the look test pins the total height).
+	# v10.4: 170, not 240 — the fourth (Facebook) button joins the
+	# stack, so the logo gives back the room. v10.4 login rework
+	# (2026-12-06): three buttons again (Google / Guest / Facebook)
+	# — the Gmail + code button is gone, no codes anywhere.
 	var logo := TextureRect.new()
 	logo.texture = preload("res://art/logo_carrom_loading.png")
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.custom_minimum_size = Vector2(content_w, 240.0)
+	logo.custom_minimum_size = Vector2(content_w, 170.0)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(logo)
 	# Benefit-led heading, in our own words (the reference's
@@ -134,13 +142,12 @@ func _ready() -> void:
 	# ---- Google first (white, chunky, main + yellow sub) ----
 	_google_button = _make_google_button()
 	root.add_child(_google_button)
-	# ---- Guest second, always offered (orange, chunky, main + sub) ----
+	# ---- Guest second, always offered (NEON purple, chunky, main + sub) ----
 	_guest_button = _make_guest_button()
 	root.add_child(_guest_button)
-	# ---- Gmail + code third (green, chunky, main + sub — the
-	# in-app fallback when Google cannot run; never a dead screen) ----
-	_gmail_code_button = _make_gmail_code_button()
-	root.add_child(_gmail_code_button)
+	# ---- Facebook third (NEON Friends blue) ----
+	var facebook_button := _make_facebook_button()
+	root.add_child(facebook_button)
 	# ---- Messages (right under the buttons — always visible) ----
 	_error_label = Label.new()
 	_error_label.add_theme_font_size_override("font_size", 18)
@@ -172,12 +179,12 @@ func _ready() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(spacer)
-	# v10.1: deep-red panel with a gold border (was dark green) —
-	# the benefits sit on the same red as the rest of the screen.
+	# v10.4: NEON panel (WINDOW_BG_DEEP + GOLD border) — the
+	# benefits sit on the same navy as the rest of the screen.
 	var benefits := PanelContainer.new()
 	var bstyle := StyleBoxFlat.new()
-	bstyle.bg_color = Color(0.35, 0.06, 0.10, 0.96)
-	bstyle.border_color = Color(0.83, 0.69, 0.22, 0.55)
+	bstyle.bg_color = UiKit.WINDOW_BG_DEEP
+	bstyle.border_color = UiKit.GOLD
 	bstyle.set_border_width_all(1)
 	bstyle.set_corner_radius_all(16)
 	bstyle.content_margin_left = 18
@@ -208,6 +215,7 @@ func _ready() -> void:
 	root.add_child(foot)
 	Accounts.google_finished.connect(_on_google_finished)
 	Accounts.google_still_waiting.connect(_on_google_still_waiting)
+	Accounts.facebook_finished.connect(_on_facebook_finished)
 	_apply_google_availability()
 
 func _process(_delta: float) -> void:
@@ -246,36 +254,92 @@ func _set_message(label: Label, text: String) -> void:
 	label.text = text
 	label.visible = text != ""
 
-## Guest button: orange, chunky, main + yellow sub (the
-## reference's orange "Play as Guest" shape). ThreeDButton draws
-## the sub-label in gold/yellow with a dark outline, so it reads on
-## the orange face.
+## Notice from Main (e.g. an expired session at launch): shown in
+## the info line under the buttons — the entry screen is the one
+## login screen, so re-sign-in notices live here now.
+func show_notice(text: String) -> void:
+	_set_message(_info_label, text)
+
+## Guest button: NEON purple, chunky, main + sub (v10.4
+## registration rework — Guest now leads to the nickname sheet, so
+## the sub-label says so). ThreeDButton draws the sub-label in
+## gold/yellow with a dark outline, so it reads on the purple face.
 func _make_guest_button() -> Button:
 	var b := ThreeDButton.new()
 	b.text = "Play as Guest"
 	b.custom_minimum_size = Vector2(0, 88)
 	b.add_theme_font_size_override("font_size", 26)
-	b.set_colors(Color(0.98, 0.58, 0.16), Color(0.85, 0.35, 0.05), Color(0.55, 0.20, 0.02), Color.WHITE)
-	b.sub_text = "No sign-in needed • Play right away"
+	b.set_colors(Color("#852CFF"), Color("#6420C7"), Color("#321078"), Color.WHITE)
+	b.sub_text = "Choose your nickname • Play right away"
 	b.pressed.connect(func() -> void: guest_chosen.emit())
 	return b
 
-## Gmail + code button: green, chunky, main + yellow sub (the
-## reference's green button shape). The in-app fallback when Google
-## cannot run — the full auth screen takes it from here, and the
-## code arrives by email, never through a browser.
-func _make_gmail_code_button() -> Button:
+## Facebook button (v10.4): a real login now, not Coming Soon.
+## NEON Friends blue (#398BFF/#145EEB — the palette's blue, and the
+## Facebook brand blue) so it reads as active at a glance; the old
+## muted navy was the DISABLED look. Same 68 px as the Coming Soon
+## button it replaces, so the 720x1280 fit stays exactly as approved.
+func _make_facebook_button() -> Button:
 	var b := ThreeDButton.new()
-	b.text = "Sign in with Gmail + code"
-	b.custom_minimum_size = Vector2(0, 88)
-	b.add_theme_font_size_override("font_size", 26)
-	b.set_colors(Color(0.35, 0.78, 0.28), Color(0.15, 0.55, 0.16), Color(0.08, 0.35, 0.08), Color.WHITE)
-	b.sub_text = "We email you a 6-digit code • No browser needed"
-	b.pressed.connect(func() -> void: gmail_code_chosen.emit())
+	b.text = "Continue with Facebook"
+	b.custom_minimum_size = Vector2(0, 68)
+	b.add_theme_font_size_override("font_size", 22)
+	b.set_colors(
+		Color("#398BFF"),
+		Color("#145EEB"),
+		Color("#06266D"),
+		Color.WHITE
+	)
+	b.sub_text = "Save your progress with Facebook"
+	b.disabled = false
+	b.pressed.connect(_on_facebook_pressed)
+	_facebook_button = b
 	return b
 
+func _on_facebook_pressed() -> void:
+	if _facebook_pending:
+		return
+	_set_message(_error_label, "")
+	_set_message(_info_label, "")
+	if not Supabase.configured:
+		_set_message(_error_label, "Facebook sign-in is unavailable because the game server is not configured.")
+		return
+	if not Supabase.facebook_enabled:
+		_set_message(_error_label, "Facebook sign-in is not configured yet. Please use Google for now.")
+		return
+	_facebook_pending = true
+	_facebook_button.disabled = true
+	_facebook_button.text = "Connecting to Facebook…"
+	_set_message(_info_label, "Opening Facebook sign-in…")
+	if not Accounts.begin_facebook_sign_in():
+		# begin() emits facebook_finished on every refusal, and the
+		# handler above already reset the button + showed the
+		# specific reason — only fall back here if it somehow did
+		# not (never observed; the generic message is the last resort).
+		if _facebook_pending:
+			_facebook_pending = false
+			_facebook_button.disabled = false
+			_facebook_button.text = "Continue with Facebook"
+			_set_message(_error_label, "Could not start Facebook sign-in. Please try again.")
+
+## Facebook finished: success takes the SAME route as a Google
+## success (google_signed_in → Main's entry handler, which shows
+## the name sheet when the name still needs claiming) — the signal
+## name is Google's, the route is the entry-success route.
+func _on_facebook_finished(ok: bool, message: String) -> void:
+	if not _facebook_pending:
+		return # not our run (e.g. finished after a cancel) — stay silent
+	_facebook_pending = false
+	_facebook_button.disabled = false
+	_facebook_button.text = "Continue with Facebook"
+	if ok:
+		_set_message(_info_label, "Facebook sign-in successful.")
+		google_signed_in.emit()
+		return
+	_set_message(_error_label, message if message != "" else "Facebook sign-in failed. Please try again.")
+
 ## Google-style button: white, dark text, the four-colour "G" at
-## the left (the auth screen's icon, reused — one G in the game).
+## the left (drawn here — one G in the game).
 ## Chunky 3-D like the home tiles, with a sub-label underneath.
 func _make_google_button() -> Button:
 	var b := ThreeDButton.new()
@@ -290,7 +354,7 @@ func _make_google_button() -> Button:
 	# reads like the orange/green buttons' sub-labels do.
 	b.sub_color = Color(0.62, 0.38, 0.02)
 	b.pressed.connect(_on_google_pressed)
-	var gicon := AuthScreen.GoogleGIcon.new()
+	var gicon := GoogleGIcon.new()
 	gicon.position = Vector2(24, 26)
 	gicon.size = Vector2(36, 36)
 	b.add_child(gicon)
@@ -312,7 +376,6 @@ func _set_google_pending(pending: bool, native: bool = false) -> void:
 	# Google finish behind a guest session would link the Gmail
 	# silently. The player resolves or cancels Google first.
 	_guest_button.disabled = pending
-	_gmail_code_button.disabled = pending
 	_cancel_button.visible = pending
 	if not pending:
 		_recovery_shown = false
@@ -350,9 +413,9 @@ func _on_google_pressed() -> void:
 	# Native first — the in-app account chooser (no browser). It
 	# refuses fast while the plugin or the Web client id is missing,
 	# and the browser path below runs then. Mark the attempt native
-	# BEFORE starting it (see AuthScreen: a plugin that answers
-	# synchronously finishes inside begin, before any pending flag
-	# set after it would run).
+	# BEFORE starting it: a plugin that answers synchronously
+	# finishes inside begin, before any pending flag set after it
+	# would run.
 	_set_google_pending(true, true)
 	if Accounts.begin_native_google_sign_in():
 		if _google_pending:
@@ -361,13 +424,13 @@ func _on_google_pressed() -> void:
 	_set_google_pending(false)
 	# v10.1: on Android this is never a browser trip — the browser
 	# path is refused there, so a false here means the in-app
-	# chooser itself is unavailable; say so and point at Guest /
-	# Gmail + code, never at a browser.
+	# chooser itself is unavailable; say so and point at Guest,
+	# never at a browser.
 	if not Accounts.begin_google_sign_in():
 		if Accounts.browser_signin_allowed():
 			_set_message(_error_label, "Google sign-in could not open your browser — play as a guest, or try again later.")
 		else:
-			_set_message(_error_label, "The in-app Google sign-in isn't available right now — play as a guest, or try Gmail + code below.")
+			_set_message(_error_label, "The in-app Google sign-in isn't available right now — play as a guest, or try again.")
 		return
 	_set_google_pending(true)
 	_set_message(_info_label, "Connecting to Google — pick your account in the browser, then come back here.")
@@ -410,3 +473,22 @@ func _on_google_cancel_pressed() -> void:
 	_set_google_pending(false)
 	_set_message(_error_label, "")
 	_set_message(_info_label, "Google sign-in cancelled — play as a guest, or try Google again.")
+
+## The Google "G" in its four colours, drawn with arcs + the blue bar.
+class GoogleGIcon extends Control:
+	func _ready() -> void:
+		custom_minimum_size = Vector2(36, 36)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 1.5
+		var w := r * 0.38
+		# Clockwise from the top: red (top), blue (right), green
+		# (bottom-right), yellow (bottom-left).
+		draw_arc(c, r, deg_to_rad(-155), deg_to_rad(-25), 32, Color(0.92, 0.26, 0.21), w, true)
+		draw_arc(c, r, deg_to_rad(-25), deg_to_rad(45), 24, Color(0.26, 0.51, 0.96), w, true)
+		draw_arc(c, r, deg_to_rad(45), deg_to_rad(135), 24, Color(0.20, 0.66, 0.33), w, true)
+		draw_arc(c, r, deg_to_rad(135), deg_to_rad(205), 24, Color(0.98, 0.74, 0.04), w, true)
+		# The blue bar from the centre to the right edge.
+		draw_rect(Rect2(c.x - 1.0, c.y - w * 0.5, r + 1.0, w), Color(0.26, 0.51, 0.96))

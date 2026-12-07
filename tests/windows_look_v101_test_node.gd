@@ -152,6 +152,19 @@ func _find_button_containing(root: Node, text: String) -> Button:
 			return found
 	return null
 
+## Find a descendant by node name (Dec 7: the shop section calls
+## this for "ItemImage" and "OvItemBack" — the helper was missing,
+## so the whole suite failed to compile and the headless run hung
+## forever on the parse error, which also stalled the full runner).
+func _find_named(root: Node, node_name: String) -> Node:
+	for n in root.get_children():
+		if n.name == node_name:
+			return n
+		var found := _find_named(n, node_name)
+		if found != null:
+			return found
+	return null
+
 func _count_labels(root: Node, text: String) -> int:
 	var c := 0
 	for n in root.get_children():
@@ -302,12 +315,14 @@ func _run() -> void:
 	_check("windows look lucky wheel: wheel + SPIN — FREE button present",
 		lucky.wheel != null and lucky.spin_button != null
 		and lucky.spin_button.text == "SPIN — FREE")
+	# Gems build (v10.4): the wheel is mixed — index 3 is ◆ 10 gems,
+	# not the old 250 coins. The old 50/100/150/250/400 table is gone.
 	lucky.land_on(3)
 	await _frames(3)
-	_check("windows look lucky result: landing on 250 shows +◉ 250 coins!",
-		lucky.result_label.text == "+◉ 250 coins!", lucky.result_label.text)
-	_check("windows look lucky result: 250 coins granted once",
-		lucky.granted_coins == 250)
+	_check("windows look lucky result: landing on 3 shows +◆ 10 gems!",
+		lucky.result_label.text == "+◆ 10 gems!", lucky.result_label.text)
+	_check("windows look lucky result: 10 gems granted once, no coins",
+		lucky.granted_gems == 10 and lucky.granted_coins == 0)
 	lucky.queue_free()
 	await _frames(2)
 
@@ -370,9 +385,11 @@ func _run() -> void:
 	_check("windows look profile: player name + ID shown",
 		profile._name_label != null and profile._id_label != null
 		and profile._name_label.text != "" and profile._id_label.text != "")
-	_check("windows look profile: rank + gold XP progress bar present",
+	# Gems build (v10.4): the XP bar fill is #168CFF blue on a
+	# #1B2742 track — not the old gold fill.
+	_check("windows look profile: rank + blue XP progress bar present",
 		profile._rank_value_label != null and profile._xp_bar != null
-		and (profile._xp_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color.is_equal_approx(UiKit.GOLD))
+		and (profile._xp_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color.is_equal_approx(Color(0.086, 0.549, 1.0)))
 	profile.queue_free()
 	await _frames(2)
 
@@ -398,26 +415,37 @@ func _run() -> void:
 	await _frames(2)
 
 	# 10 — SHOP (video 11:10: orange ribbon sections, gem-priced chests).
+	# Image pages now (boss's 4-tab images, Dec 7): the boards page
+	# image is the background, 7 live cards at the measured rects.
 	var shop := ShopScreen.new()
 	_stage.add_child(shop)
 	await _frames(5)
 	var shop_title := _find_label(shop, "SHOP")
 	_check("windows look shop: gold SHOP title",
 		shop_title != null and shop_title.get_theme_color("font_color").is_equal_approx(UiKit.GOLD_LIGHT))
-	_check("windows look shop: BOARDS ribbon section header present",
-		_ribbon_title(shop) != null and _ribbon_title(shop).text == "BOARDS")
-	_check("windows look shop: board cards listed in the grid",
-		shop._grid != null and shop._grid.columns == 3
-		and shop._grid.get_child_count() == ShopData.BOARDS.size())
-	var shop_back := _find_button(shop, "BACK")
+	var item_img := _find_named(shop, "ItemImage") as TextureRect
+	_check("windows look shop: boards page image is showing",
+		item_img != null and item_img.visible and item_img.texture != null)
+	_check("windows look shop: CARROM BOARDS ribbon section header present",
+		_ribbon_title(shop) != null and _ribbon_title(shop).text == "CARROM BOARDS")
+	# Boards live as image-page cards now (7 at the measured
+	# rects — Dec 7 image-page rework), not in rows or a grid.
+	var item_cards := 0
+	if shop._item_cards != null:
+		item_cards = shop._item_cards.get_child_count()
+	_check("windows look shop: 7 board cards on the image page",
+		item_cards == ShopData.BOARDS.size(), "%d cards" % item_cards)
+	var shop_back := _find_named(shop, "OvItemBack") as Button
 	_check("windows look shop: BACK button has padding (not squeezed)",
-		shop_back != null and shop_back.get_global_rect().size.x >= 100.0
-		and shop_back.get_global_rect().end.x <= 700.5,
-		str(shop_back.get_global_rect()) if shop_back != null else "no BACK")
+		shop_back != null and (shop_back as Control).get_rect().size.x >= 100.0
+		and (shop_back as Control).get_rect().end.x <= 700.5,
+		str((shop_back as Control).get_rect()) if shop_back != null else "no BACK")
 	shop._set_tab("strikers")
 	await _frames(3)
 	_check("windows look shop: ribbon follows the tab to STRIKERS",
 		_ribbon_title(shop) != null and _ribbon_title(shop).text == "STRIKERS")
+	_check("windows look shop: strikers page image follows the tab",
+		item_img != null and item_img.texture == ShopScreen.ITEM_PAGE_TEXTURES["strikers"])
 	shop.queue_free()
 	await _frames(2)
 

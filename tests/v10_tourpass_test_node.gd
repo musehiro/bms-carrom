@@ -235,15 +235,23 @@ func _test_pass_rules() -> void:
 	_check("pass: 6 milestones", BmsPass.MILESTONES.size() == 6)
 	var wins: Array = []
 	var coins: Array = []
+	var gems: Array = []
 	var chests: Array = []
 	for ms in BmsPass.MILESTONES:
 		wins.append(int(ms.get("wins", 0)))
 		coins.append(int(ms.get("coins", 0)))
+		gems.append(int(ms.get("gems", 0)))
 		chests.append(bool(ms.get("chest", false)))
 	_check("pass: milestones every 5 wins", wins == [5, 10, 15, 20, 25, 30], str(wins))
 	_check("pass: coin rewards 150/300/0/500/0/800", coins == [150, 300, 0, 500, 0, 800], str(coins))
+	_check("pass: 20-win milestone pays 5 gems", gems == [0, 0, 0, 5, 0, 0], str(gems))
 	_check("pass: chests at 15 and 25 wins", chests == [false, false, true, false, true, false], str(chests))
-	_check("pass: no paid track anywhere (no prices)", not str(BmsPass.MILESTONES).contains("gem") and not str(BmsPass.MILESTONES).to_lower().contains("price"))
+	# v10.4: the free track pays gems (no real money in it) and the
+	# premium track is a separate table with its own price constant.
+	_check("pass: free track has no prices", not str(BmsPass.MILESTONES).to_lower().contains("price"))
+	_check("pass: premium track is 6 milestones", BmsPass.PREMIUM_MILESTONES.size() == 6)
+	_check("pass: premium top pays 20 gems", int(BmsPass.PREMIUM_MILESTONES[5].get("gems", 0)) == 20)
+	_check("pass: premium price is declared once", BmsPass.PREMIUM_PRICE == "$2.99")
 	_check("pass: locked at 4 wins", BmsPass.milestone_state(0, 4, []) == "locked")
 	_check("pass: ready at 5 wins", BmsPass.milestone_state(0, 5, []) == "ready")
 	_check("pass: claimed reads claimed", BmsPass.milestone_state(0, 5, [0]) == "claimed")
@@ -291,6 +299,31 @@ func _test_pass_claims() -> void:
 	_check("claim: chest milestone grants a chest", bool(chest_res.get("ok", false)) and bool(chest_res.get("chest", false)) and Save.chest_slots.size() == 1, str(chest_res))
 	_check("claim: chest milestone recorded", Save.bms_pass_claimed.has(2))
 	_check("claim: unknown index refuses", not bool(BmsPass.claim_milestone(9).get("ok", true)))
+	# Gem milestone: 20 wins pays +500 coins AND +5 gems, once.
+	Save.matches_won = 20
+	Save.coins = 1000
+	Save.gems = 20
+	var gem_res: Dictionary = BmsPass.claim_milestone(3)
+	_check("claim: 20-win milestone grants +500 coins + 5 gems", bool(gem_res.get("ok", false)) and int(gem_res.get("coins", 0)) == 500 and int(gem_res.get("gems", 0)) == 5 and Save.coins == 1500 and Save.gems == 25, str(gem_res))
+	# Premium track: refused without the pass, granted with it, and
+	# claims live in their own list (never the free one).
+	Save.matches_won = 30
+	Save.bms_pass_premium_season = ""
+	Save.bms_pass_premium_claimed = []
+	Save.coins = 1000
+	Save.gems = 20
+	_check("premium: not owned without a purchase", not BmsPass.premium_owned())
+	var prem_refused: Dictionary = BmsPass.claim_premium_milestone(5)
+	_check("premium: claim refuses without the pass", not bool(prem_refused.get("ok", true)), str(prem_refused))
+	Save.bms_pass_premium_season = BmsPass.current_season_id()
+	_check("premium: owned for the bought season", BmsPass.premium_owned())
+	var prem_res: Dictionary = BmsPass.claim_premium_milestone(5)
+	_check("premium: top milestone grants +1500 coins + 20 gems", bool(prem_res.get("ok", false)) and int(prem_res.get("coins", 0)) == 1500 and int(prem_res.get("gems", 0)) == 20 and Save.coins == 2500 and Save.gems == 40, str(prem_res))
+	_check("premium: claim recorded in the premium list only", Save.bms_pass_premium_claimed.has(5) and not Save.bms_pass_claimed.has(5))
+	var prem_again: Dictionary = BmsPass.claim_premium_milestone(5)
+	_check("premium: second claim refuses", not bool(prem_again.get("ok", true)))
+	Save.bms_pass_premium_season = ""
+	Save.bms_pass_premium_claimed = []
 	Save.chest_slots = []
 	Save.bms_pass_claimed = []
 	Save.save()

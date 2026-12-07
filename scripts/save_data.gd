@@ -1,6 +1,6 @@
 extends Node
 
-## Save — autoload. Local persistence for coins, XP, level, shop items,
+## Save — autoload. Local persistence for coins, gems, XP, level, shop items,
 ## settings, daily streak, aim-assist and match stats.
 ## File: user://bms_carrom_save.cfg (Godot ConfigFile).
 
@@ -15,7 +15,14 @@ const SAVE_PATH := "user://bms_carrom_save.cfg"
 # v10-lucky: the ONE exception — a free Lucky Shot spin once a day
 # (own reward table 50/100/150/250/400, capped by a 24 h cooldown).
 # It grants through the same Save.add_coins path as everything else.
+# GEMS (v10.4, user 2026-12-05 — like the reference video): the premium
+# currency. Earned scarce and capped — Daily Rewards Day 5, Lucky Shot
+# prizes, BMS Pass tiers — and bought with real money in the Shop (gem
+# packs; live billing wiring comes later, see the Shop). Spent on chests
+# and premium items. NEVER granted by matches or level-ups, so a
+# zero-balance player cannot farm gems from free solo play.
 const STARTING_COINS := 1000
+const STARTING_GEMS := 20
 const XP_PER_MATCH := 100
 const XP_PER_WIN := 50
 const XP_PER_QUEEN := 25
@@ -37,6 +44,7 @@ const AD_LADDER_ADS := [2, 3, 4, 5, 6]
 const DAILY_AD_COIN_CAP := 2500
 
 var coins: int = STARTING_COINS
+var gems: int = STARTING_GEMS # v10.4: premium currency (see economy note above)
 var xp: int = 0
 var matches_played: int = 0
 var matches_won: int = 0
@@ -144,7 +152,7 @@ var account_verified: bool = false
 var account_created_at: String = "" # YYYY-MM-DD
 var account_synced_at: int = 0 # unix time of the last successful cloud sync
 # v9 entry: the player already made their first-screen choice (tapped
-# "Continue with Google" / signed in via Gmail + code, or tapped
+# "Continue with Google" / signed in with Google or Facebook, or tapped
 # "Play as Guest"). A guest who has not named themselves yet is NOT
 # shown the login-choice screen on every launch — this flag is what
 # remembers the choice. Fresh installs start false; sign-out clears it.
@@ -158,6 +166,8 @@ var lucky_spins_claimed: int = 0 # total free Lucky Shot spins claimed
 var tour_wins_by_stage: Dictionary = {} # stage id -> World Tour wins on that stage
 var bms_pass_season: String = "" # "YYYY-MM" the claimed BMS Pass milestones belong to
 var bms_pass_claimed: Array = [] # milestone indices claimed this season
+var bms_pass_premium_season: String = "" # "YYYY-MM" the Premium Pass was bought for (per-season purchase)
+var bms_pass_premium_claimed: Array = [] # premium milestone indices claimed this season
 
 ## Load the v10 block (section "tourpass"). Malformed rows are
 ## dropped, never wedging the save — unknown stage ids, non-int
@@ -166,11 +176,15 @@ func _load_tourpass() -> void:
 	tour_wins_by_stage = _normalize_tour_wins(_cfg.get_value("tourpass", "wins_by_stage", {}))
 	bms_pass_season = String(_cfg.get_value("tourpass", "season", ""))
 	bms_pass_claimed = _normalize_pass_claimed(_cfg.get_value("tourpass", "claimed", []))
+	bms_pass_premium_season = String(_cfg.get_value("tourpass", "premium_season", ""))
+	bms_pass_premium_claimed = _normalize_pass_claimed(_cfg.get_value("tourpass", "premium_claimed", []))
 
 func _save_tourpass() -> void:
 	_cfg.set_value("tourpass", "wins_by_stage", tour_wins_by_stage)
 	_cfg.set_value("tourpass", "season", bms_pass_season)
 	_cfg.set_value("tourpass", "claimed", bms_pass_claimed)
+	_cfg.set_value("tourpass", "premium_season", bms_pass_premium_season)
+	_cfg.set_value("tourpass", "premium_claimed", bms_pass_premium_claimed)
 
 static func _normalize_tour_wins(raw) -> Dictionary:
 	var out := {}
@@ -216,6 +230,7 @@ func load_save() -> void:
 	if err != OK:
 		return # fresh install: defaults stand
 	coins = int(_cfg.get_value("player", "coins", STARTING_COINS))
+	gems = int(_cfg.get_value("player", "gems", STARTING_GEMS))
 	xp = int(_cfg.get_value("player", "xp", 0))
 	matches_played = int(_cfg.get_value("player", "matches_played", 0))
 	matches_won = int(_cfg.get_value("player", "matches_won", 0))
@@ -288,6 +303,7 @@ func load_save() -> void:
 
 func save() -> void:
 	_cfg.set_value("player", "coins", coins)
+	_cfg.set_value("player", "gems", gems)
 	_cfg.set_value("player", "xp", xp)
 	_cfg.set_value("player", "matches_played", matches_played)
 	_cfg.set_value("player", "matches_won", matches_won)
@@ -439,6 +455,20 @@ func spend_coins(n: int) -> bool:
 	save()
 	return true
 
+## Gems (v10.4): same discipline as coins — add only through the
+## named earn paths (daily rewards, Lucky Shot, BMS Pass, Shop packs),
+## spend only through spend_gems. Never negative, never farmed.
+func add_gems(n: int) -> void:
+	gems += n
+	save()
+
+func spend_gems(n: int) -> bool:
+	if gems < n:
+		return false
+	gems -= n
+	save()
+	return true
+
 ## Refund a stake locked for a match that never finished (V6 pairing,
 ## 2026-12-01): the app was killed / force-closed after _lock_entry_stake
 ## deducted it, so no result ever settled it. Returns the refunded
@@ -584,34 +614,68 @@ func record_ad_reward(reward: int) -> void:
 	ad_coins_today += reward
 	save()
 
-## Daily login bonus: +200 day 1, +50/day up to +500 at day 7 streak.
+## Daily login bonus: +200 coins day 1, +50/day up to +500 at day 7
+## streak — EXCEPT day 5, which pays 10 GEMS instead of coins (v10.4,
+## reference daily-rewards.png: the Day 5 card is a gem). The reward
+## table is the single source of truth: the calendar popup, the home
+## tile, the broke panel and the claim all read it, so the shown
+## reward is always the granted reward.
 ## v5: the bonus is ONLY claimable by watching a rewarded ad (the claim
-## button opens an ad first) — there is no free coin grant anywhere.
+## button opens an ad first) — there is no free coin/gem grant anywhere.
+const DAILY_GEM_DAY := 5
+const DAILY_GEMS := 10
+
+## The cycle day for TODAY (1-7): the day the player will claim if
+## they claim now, or the day they claimed if they already claimed
+## today. Last claim yesterday -> streak + 1 (capped 7); last claim
+## today -> the streak day; any bigger gap (or never) -> day 1.
+func daily_today_day() -> int:
+	if last_daily_claim == today_str():
+		return maxi(daily_streak, 1)
+	if last_daily_claim == "":
+		return 1
+	var last := Time.get_unix_time_from_datetime_string(last_daily_claim + "T00:00:00")
+	var today := Time.get_unix_time_from_datetime_string(today_str() + "T00:00:00")
+	if today - last <= 86400 + 60:
+		return mini(daily_streak + 1, 7)
+	return 1
+
+## The reward for one cycle day: {"coins": n, "gems": m}. Day 5 pays
+## gems only; every other day pays coins only.
+func daily_reward_for_day(day: int) -> Dictionary:
+	if day == DAILY_GEM_DAY:
+		return {"coins": 0, "gems": DAILY_GEMS}
+	return {"coins": mini(200 + (maxi(day, 1) - 1) * 50, 500), "gems": 0}
+
+## Coins for the next claim (0 on the gem day — gems cannot pay a
+## coin stake, so the coin-loop recovery plan must see 0, not 400).
 func daily_bonus_amount() -> int:
-	return mini(200 + (maxi(daily_streak, 1) - 1) * 50, 500)
+	return int(daily_reward_for_day(daily_today_day())["coins"])
+
+## Gems for the next claim (10 on day 5, else 0).
+func daily_bonus_gems() -> int:
+	return int(daily_reward_for_day(daily_today_day())["gems"])
+
+## Display string for the reward: "+10 ◆" on the gem day, "+N" else.
+func daily_bonus_text() -> String:
+	var gems := daily_bonus_gems()
+	if gems > 0:
+		return "+%d ◆" % gems
+	return "+%d" % daily_bonus_amount()
 
 func can_claim_daily() -> bool:
 	return last_daily_claim != today_str()
 
-func claim_daily() -> int:
+## Grants today's reward (coins and/or gems) and returns it as
+## {"coins": n, "gems": m}. A second claim the same day grants nothing.
+func claim_daily() -> Dictionary:
 	if not can_claim_daily():
-		return 0
-	var yesterday := Time.get_date_dict_from_system()
-	# Streak continues only if last claim was yesterday; simplified: if the
-	# stored date is not today and streak tracking is by consecutive days,
-	# reset when the gap is > 1 day.
-	if last_daily_claim == "":
-		daily_streak = 1
-	else:
-		var last := Time.get_unix_time_from_datetime_string(last_daily_claim + "T00:00:00")
-		var today := Time.get_unix_time_from_datetime_string(today_str() + "T00:00:00")
-		if today - last <= 86400 + 60:
-			daily_streak += 1
-		else:
-			daily_streak = 1
-	daily_streak = mini(daily_streak, 7)
-	var amount := daily_bonus_amount()
+		return {"coins": 0, "gems": 0}
+	var day := daily_today_day()
+	daily_streak = day
+	var reward := daily_reward_for_day(day)
 	last_daily_claim = today_str()
-	coins += amount
+	coins += int(reward["coins"])
+	gems += int(reward["gems"])
 	save()
-	return amount
+	return reward

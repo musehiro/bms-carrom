@@ -310,7 +310,7 @@ func _test_sub_labels() -> void:
 	var cases := {
 		"Carrom": "1 vs 1 — online", "Freestyle": "Play with a bot",
 		"Friends": "Invite & play", "2v2": "Doubles — online",
-		"WORLD TOUR": "Pick a stage to play", "SAME 2 PLAYER": "Same level only",
+		"WORLD TOUR": "Press to play now", "SAME 2 PLAYER": "Same level only",
 		"NEARBY": "Play nearby",
 	}
 	for main_text in cases.keys():
@@ -468,7 +468,11 @@ func _test_no_fakes() -> void:
 		alljoined.contains("BMS PASS"), alljoined)
 	_check("fakes: no level-gated mode anywhere",
 		not alljoined.contains("Locked: Lvl") and not alljoined.contains("Reach level"), alljoined)
-	_check("fakes: no gems anywhere", not alljoined.contains("GEM"), alljoined)
+	# v10.4: gems are a REAL currency now (user 2026-12-05, like the
+	# reference video) — the pin flips: the gem pill must show the
+	# real Save.gems balance, never an invented number.
+	_check("fakes: gem pill shows the real Save.gems balance",
+		home._gems_label.text == home._fmt(Save.gems), home._gems_label.text)
 	_check("fakes: no chest slots anywhere", not alljoined.contains("CHEST"), alljoined)
 	var prof := ProfileScreen.new()
 	add_child(prof)
@@ -489,7 +493,7 @@ func _test_art() -> void:
 	_check("art: the rebuilt background loads", img != null)
 	if img == null:
 		return
-	_check("art: the rebuilt background is 720x1280", img.get_size() == Vector2i(720, 1280), str(img.get_size()))
+	_check("art: the rebuilt background is 720x1600", img.get_size() == Vector2i(720, 1600), str(img.get_size()))
 	# Luminance stddev (sampled every 4th pixel) in the old smear
 	# zones — the v8.5 clone measured ~2-4 here (flat orange /
 	# dark smear); the procedural planks measure 13-15.
@@ -505,20 +509,39 @@ func _test_art() -> void:
 	_check("art: button band has real wood grain",
 		_zone_stddev(img, 20, 545, 700, 1020) > 10.0,
 		str(_zone_stddev(img, 20, 545, 700, 1020)))
-	# No 32x32 block below the board may be flat.
-	var worst := 1e9
-	for by in range(450, 1280, 32):
+	# NEON (2026-12-03): the lounge is a real room — its dark navy
+	# and purple walls are flat (stddev < 4) and that is FINE; the
+	# brightest flat block is only ~52 luminance (dark purple wall).
+	# The v8.5 smear problem was flat BRIGHT orange patches (lum
+	# ~140+). So: no flat block may be bright.
+	var flat_bright := 0.0
+	for by in range(450, 1600, 32):
 		for bx in range(0, 720, 32):
-			var s := _zone_stddev(img, bx, by, mini(bx + 32, 720), mini(by + 32, 1280))
-			worst = minf(worst, s)
-	_check("art: no flat 32x32 block below the board (worst stddev > 4)",
-		worst > 4.0, str(worst))
-	# The kept art is still there: crown gold + board tan.
-	var crown := _zone_mean(img, 300, 50, 420, 130)
-	_check("art: crown gold is still crisp",
-		crown.x > 170.0 and crown.y > 110.0, str(crown))
+			var s := _zone_stddev(img, bx, by, mini(bx + 32, 720), mini(by + 32, 1600))
+			if s < 4.0:
+				var m := _zone_mean(img, bx, by, mini(bx + 32, 720), mini(by + 32, 1600))
+				flat_bright = maxf(flat_bright, 0.299 * m.x + 0.587 * m.y + 0.114 * m.z)
+	_check("art: no flat bright block below the board (flat blocks are dark wall, brightest ~52)",
+		flat_bright < 100.0, str(flat_bright))
+	# NEON: the crown + BMS gold live in the real logo node
+	# (art/logo_neon.png), not baked into the background — so the
+	# gold is read off the logo image.
+	var logo_img := Image.load_from_file("res://art/logo_neon.png")
+	if logo_img != null:
+		var gold := 0
+		for y in range(0, 728, 2):
+			for x in range(0, 790, 2):
+				var c := logo_img.get_pixel(x, y)
+				if c.r > 0.7 and c.g > 0.43 and c.b < 0.55:
+					gold += 1
+		_check("art: crown gold is still crisp (logo art)", gold > 1000, str(gold))
+	else:
+		_check("art: neon logo image loads", false)
+	# NEON: the board table is dark wood in the lounge — warm brown
+	# (r > g > b), not the old bright tan. The zone is the table top
+	# behind the logo.
 	var board := _zone_mean(img, 250, 200, 470, 300)
-	_check("art: board tan is still crisp", board.x > 150.0, str(board))
+	_check("art: board table is warm brown wood", board.x > 100.0 and board.x > board.y and board.y > board.z, str(board))
 	# No baked side tile survives: the left/right tile zones hold
 	# no saturated purple or blue tile colour.
 	_check("art: no baked purple tile survives on the left",

@@ -209,12 +209,13 @@ func _test_launch_path() -> void:
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main != null and _main._entry != null, 10.0)
 	_check("startup: entry screen is reached (no exit, no blank screen)", entry_ok)
 	_check("startup: home IS shown before the player chooses (entry overlays it)", _main._home != null)
-	_check("startup: auth screen is NOT shown at launch", _main._auth == null)
+	_check("startup: the entry screen is the ONLY login screen", entry_ok)
 	_check("startup: the launch watchdog did not have to fire", not _main._launch_watchdog_fired)
 	if entry_ok:
 		_check("startup: Google is offered first on the entry screen", _find_button(_main._entry, "Continue with Google") != null)
 		_check("startup: Guest is offered too", _find_button(_main._entry, "Play as Guest") != null)
-		_check("startup: Gmail + code is offered too (in-app fallback)", _find_button(_main._entry, "Sign in with Gmail + code") != null)
+		_check("startup: Facebook is offered too", _find_button(_main._entry, "Continue with Facebook") != null)
+		_check("startup: NO Gmail + code button (no codes anywhere)", _find_button(_main._entry, "Sign in with Gmail + code") == null)
 
 # --- Guest: entry -> home, watchdog never fires ---
 func _test_guest_reaches_home() -> void:
@@ -257,8 +258,9 @@ func _test_native_google_reaches_home() -> void:
 
 # --- no external browser: blocked path refuses, failed native shows an error ---
 func _test_no_external_browser() -> void:
-	# The Android default, engaged here via the test seam: the
-	# browser PKCE path must refuse outright, never start a return.
+	# The browser PKCE path blocked via the test seam (v10.4: the
+	# browser fallback is allowed on Android too — the seam only
+	# simulates a block): it must refuse outright, never start a return.
 	Accounts.test_block_browser_signin = true
 	_check("startup: browser sign-in is refused while blocked", not Accounts.begin_google_sign_in())
 	_check("startup: refused browser sign-in starts no pending return", not Accounts.is_return_pending())

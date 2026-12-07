@@ -1,15 +1,18 @@
 extends Node
 
-## v10.1 entry-form look tests. The restyled entry screen (deep-red
-## login-screen shape from the reference: logo, benefit-led heading,
-## three big chunky buttons with a main label + a smaller yellow
-## sub-label) with OUR BMS buddhika branding and our own wording.
+## v10.1 entry-form look tests (v10.4: NEON ROYAL palette + an
+## active Facebook login button). The restyled entry screen
+## (login-screen shape from the reference: logo, benefit-led heading,
+## big chunky buttons with a main label + a smaller sub-label) with
+## OUR BMS buddhika branding and our own wording.
 ## Checks the structure + palette + fit on 720x1280, not pixels:
-##   deep-red gradient background (not the old green foliage);
+##   NEON navy gradient background (not the old green foliage);
 ##   crown logo, benefit-led heading + sub;
-##   Google (white) / Guest (orange) / Gmail + code (green), in that
-##     order, all chunky ThreeDButtons with sub-labels;
-##   benefits panel (deep red, gold border), legal line, BMS footer;
+##   Google (white) / Guest (NEON purple) /
+##     Facebook (NEON blue login), in that order, all chunky
+##     ThreeDButtons with sub-labels — and NO Gmail + code button
+##     (no codes anywhere, 2026-12-06 login rework);
+##   benefits panel (NEON navy, gold border), legal line, BMS footer;
 ##   everything fits 720x1280 without scrolling;
 ##   no reference-game strings anywhere.
 ## No server needed — pure UI. Run headless:
@@ -106,9 +109,9 @@ func _run() -> void:
 				bg_ok = true
 				bg_top_ok = grad.get_color(0).is_equal_approx(UiKit.DEEP_RED_TOP)
 				bg_bottom_ok = grad.get_color(1).is_equal_approx(UiKit.DEEP_RED_BOTTOM)
-	_check("entry look: deep-red gradient background", bg_ok)
-	_check("entry look: gradient top is our deep red #6E1420", bg_top_ok)
-	_check("entry look: gradient bottom is our deep red #3D0A12", bg_bottom_ok)
+	_check("entry look: NEON gradient background", bg_ok)
+	_check("entry look: gradient top is our NEON navy #10182B", bg_top_ok)
+	_check("entry look: gradient bottom is our NEON navy #060A15", bg_bottom_ok)
 	# --- logo + benefit-led heading ---
 	_check("entry look: crown logo is shown", _find_texture_rect(entry) != null)
 	_check("entry look: benefit-led heading (save your coins)", _find_label_containing(entry, "save your coins") != null)
@@ -116,35 +119,36 @@ func _run() -> void:
 	# --- three chunky buttons, in order, main + yellow sub ---
 	var google_btn := _find_button(entry, "Continue with Google")
 	var guest_btn := _find_button(entry, "Play as Guest")
-	var gmail_btn := _find_button(entry, "Sign in with Gmail + code")
+	var fb_btn := _find_button(entry, "Continue with Facebook")
 	_check("entry look: Google button present", google_btn != null)
 	_check("entry look: Guest button present", guest_btn != null)
-	_check("entry look: Gmail + code button present (chunky, not a small escape)", gmail_btn != null)
-	if google_btn != null and guest_btn != null and gmail_btn != null:
+	_check("entry look: Facebook login button present", fb_btn != null)
+	_check("entry look: NO Gmail + code button (no codes anywhere)", _find_button(entry, "Sign in with Gmail + code") == null)
+	if google_btn != null and guest_btn != null and fb_btn != null:
 		var gy := google_btn.get_global_rect().position.y
 		var uy := guest_btn.get_global_rect().position.y
-		var my := gmail_btn.get_global_rect().position.y
-		_check("entry look: Google first, Guest second, Gmail third", gy < uy and uy < my, "y=%s/%s/%s" % [str(gy), str(uy), str(my)])
+		var fy := fb_btn.get_global_rect().position.y
+		_check("entry look: Google first, Guest second, Facebook third", gy < uy and uy < fy, "y=%s/%s/%s" % [str(gy), str(uy), str(fy)])
 		_check("entry look: Google is a chunky 3-D button", google_btn is ThreeDButton)
 		_check("entry look: Guest is a chunky 3-D button", guest_btn is ThreeDButton)
-		_check("entry look: Gmail + code is a chunky 3-D button", gmail_btn is ThreeDButton)
+		_check("entry look: Facebook is a chunky 3-D button", fb_btn is ThreeDButton)
 		_check("entry look: Google button is chunky (>= 88 px tall)", google_btn.custom_minimum_size.y >= 88.0)
 		_check("entry look: Guest button is chunky (>= 88 px tall)", guest_btn.custom_minimum_size.y >= 88.0)
-		_check("entry look: Gmail + code button is chunky (>= 88 px tall)", gmail_btn.custom_minimum_size.y >= 88.0)
 		_check("entry look: Google carries its sub-label", (google_btn as ThreeDButton).sub_text != "")
 		_check("entry look: Guest carries its sub-label", (guest_btn as ThreeDButton).sub_text != "")
-		_check("entry look: Gmail + code carries its sub-label", (gmail_btn as ThreeDButton).sub_text != "")
-		_check("entry look: Gmail sub-label says no browser is needed", (gmail_btn as ThreeDButton).sub_text.to_lower().contains("no browser"))
+		_check("entry look: Facebook carries its sub-label", (fb_btn as ThreeDButton).sub_text != "")
+		_check("entry look: Facebook sub-label is the save-progress promise", (fb_btn as ThreeDButton).sub_text.contains("Save your progress"))
 		# Face colours (set_colors stores them on top_color): Google
-		# white, Guest orange, Gmail green.
+		# white, Guest NEON purple, Facebook NEON blue.
 		var gtop: Color = (google_btn as ThreeDButton).top_color
 		var utop: Color = (guest_btn as ThreeDButton).top_color
-		var mtop: Color = (gmail_btn as ThreeDButton).top_color
+		var ftop: Color = (fb_btn as ThreeDButton).top_color
 		_check("entry look: Google face is white", gtop.get_luminance() > 0.9, str(gtop))
-		_check("entry look: Guest face is orange", utop.r > 0.8 and utop.g > 0.4 and utop.g < 0.75 and utop.b < 0.3, str(utop))
-		_check("entry look: Gmail face is green", mtop.g > 0.6 and mtop.g > mtop.r and mtop.g > mtop.b, str(mtop))
+		_check("entry look: Guest face is NEON purple", utop.r > 0.4 and utop.r < 0.65 and utop.g < 0.3 and utop.b > 0.9, str(utop))
+		_check("entry look: Facebook face is NEON blue", ftop.b > 0.9 and ftop.g > 0.4 and ftop.g < 0.7 and ftop.r < 0.35, str(ftop))
+		_check("entry look: Facebook button is ENABLED (a real login now)", not fb_btn.disabled)
 	# --- benefits panel, legal line, BMS footer ---
-	_check("entry look: benefits panel with gold border", _find_panel_with_border(entry, Color(0.83, 0.69, 0.22, 0.55)) != null)
+	_check("entry look: benefits panel with gold border", _find_panel_with_border(entry, UiKit.GOLD) != null)
 	_check("entry look: benefits mention saving coins and level", _find_label_containing(entry, "coins, level and shop items") != null)
 	_check("entry look: legal line present (no dead links)", _find_label_containing(entry, "Terms & Conditions") != null)
 	_check("entry look: footer names BMS buddhika", _find_label_containing(entry, "by BMS buddhika") != null)

@@ -166,7 +166,7 @@ func sign_in(server_client_id: String) -> Dictionary:
 	if not _plugin_usable(plugin):
 		_busy = false
 		return {"ok": false, "id_token": "", "email": "", "display_name": "",
-			"error": "Google sign-in is not available on this device — try again, or use Gmail + code instead.", "cancelled": false}
+			"error": "Google sign-in is not available on this device — try again, or play as a guest.", "cancelled": false}
 	plugin.signInSucceeded.connect(_on_plugin_succeeded)
 	plugin.signInFailed.connect(_on_plugin_failed)
 	plugin.signInCancelled.connect(_on_plugin_cancelled)

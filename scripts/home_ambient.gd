@@ -130,10 +130,13 @@ func leaf_positions() -> Array:
 	return out
 
 func _draw() -> void:
-	var sc := _design_scale()
-	_draw_flame(sc)
-	_draw_leaves(sc)
-	_draw_ants(sc)
+	# NEON ROYAL (2026-12-03): the lounge photo carries its own light
+	# (lamps, neon strips, plants) — the wood ambience (lantern flame,
+	# swaying leaves, ants on the wood) is NOT drawn on the neon home;
+	# a flame blob and ants on the navy wall would read as dirt. The
+	# state methods below (time, flicker, ants, leaves) still update so
+	# the ambience tests keep passing; only the drawing is off.
+	return
 
 func _draw_flame(sc: Vector2) -> void:
 	var c := FLAME_CENTER * sc

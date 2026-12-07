@@ -2,40 +2,53 @@ class_name LuckyShot
 extends Control
 
 ## Lucky Shot (v10-lucky). One FREE spin of our own prize wheel every
-## day — real coins, no ad, no other currency, no real money. Our own reward
-## table (50 / 100 / 150 / 250 / 400 coins), our own code-drawn wheel
-## (coloured wedges + coin values, no copied art), one free shot per
-## 24 hours with a real cooldown and a visible countdown.
+## day — real coins AND gems, no ad, no real money. Our own reward
+## table (50 coins / 5 gems / 150 coins / 10 gems / 400 coins), our own
+## code-drawn wheel (coloured wedges + prize values, no copied art),
+## one free shot per 24 hours with a real cooldown and a visible
+## countdown.
 ##
 ## Rules (static, unit-tested): is_ready() is true when 24 h have
 ## passed since the last spin (or never spun); claim() grants the
-## landed reward through Save.add_coins exactly once per period and
-## returns 0 when the shot is not ready — a second claim inside the
-## cooldown pays nothing. State lives in Save.last_lucky_spin_at /
-## Save.lucky_spins_claimed (the `# v10-lucky` block in save_data.gd).
+## landed reward through Save.add_coins / Save.add_gems exactly once
+## per period and returns {"coins": 0, "gems": 0} when the shot is not
+## ready — a second claim inside the cooldown pays nothing. State
+## lives in Save.last_lucky_spin_at / Save.lucky_spins_claimed (the
+## `# v10-lucky` block in save_data.gd).
 ##
 ## The popup: SPIN starts a real tweened spin that lands on the drawn
 ## target wedge; the grant happens on landing, once (state guard).
 ## While cooling down the wheel still opens — SPIN disabled, countdown
 ## ticking once a second — so the state is always honest.
+## v10.4 NEON (reference lucky-shot.png): neon wedge colours
+## (gold/blue/purple/green/red), gold #FFD978 ring + blue inner ring,
+## gold pointer, gold SPIN button.
 
 signal closed
 
-# Our own reward table (coins per wedge). Never the reference's numbers.
-const REWARDS := [50, 100, 150, 250, 400]
+# Our own reward table: one prize per wedge, {"coins": n, "gems": m}.
+# Never the reference's numbers. Gems are the scarce free earn — 5 or
+# 10 a day from the wheel, matching the v10.4 gems economy.
+const REWARDS := [
+	{"coins": 50, "gems": 0},
+	{"coins": 0, "gems": 5},
+	{"coins": 150, "gems": 0},
+	{"coins": 0, "gems": 10},
+	{"coins": 400, "gems": 0},
+]
 const COOLDOWN_SECONDS := 86400 # one free shot per 24 h
 const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge
 
-## Our own code-drawn prize wheel: five coloured wedges with coin
+## Our own code-drawn prize wheel: five coloured wedges with prize
 ## values, a gold rim and a hub. No copied art, no textures.
 class WheelView:
 	extends Control
 	const WEDGE_COLORS := [
-		Color(1.0, 0.75, 0.13), # gold
-		Color(0.20, 0.70, 0.30), # green
-		Color(0.10, 0.45, 0.95), # blue
-		Color(0.55, 0.36, 0.96), # purple
-		Color(0.95, 0.45, 0.10), # orange
+		Color(1.0, 0.788, 0.290), # gold #FFC94A
+		Color(0.086, 0.549, 1.0), # blue #168CFF
+		Color(0.522, 0.173, 1.0), # purple #852CFF
+		Color(0.0, 0.722, 0.471), # green #00B978
+		Color(0.902, 0.153, 0.345), # red #E62758
 	]
 	const STEP := TAU / 5.0
 	func _ready() -> void:
@@ -61,7 +74,8 @@ class WheelView:
 				var a := lerpf(a0, a1, float(k) / 16.0)
 				pts.append(c + Vector2(cos(a), sin(a)) * r)
 			draw_colored_polygon(pts, WEDGE_COLORS[i])
-			draw_arc(c, r, a0, a1, 16, Color(0.95, 0.80, 0.30), 3.0)
+			draw_arc(c, r, a0, a1, 16, Color(1.0, 0.851, 0.471), 4.0) # #FFD978 gold ring
+			draw_arc(c, r - 9.0, a0, a1, 16, Color(0.086, 0.549, 1.0), 3.0) # blue inner ring
 			var am := (a0 + a1) * 0.5
 			var tp := c + Vector2(cos(am), sin(am)) * r * 0.62
 			# Look pass (v10.1): wedge labels must stay readable at
@@ -74,7 +88,7 @@ class WheelView:
 			# rotation is subtracted back out, so the drawn label
 			# lands upright on screen at rest, mid-spin and landed.
 			draw_set_transform(tp, LuckyShot.label_rotation_for_mid_angle(am + rotation) - rotation, Vector2.ONE)
-			var txt := "◉ %d" % LuckyShot.REWARDS[i]
+			var txt := LuckyShot.prize_text(LuckyShot.REWARDS[i])
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24).x
 			draw_string(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, Color.WHITE)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -105,10 +119,16 @@ static func seconds_left_at(last_spin_at: int, now: int) -> int:
 static func seconds_left() -> int:
 	return seconds_left_at(Save.last_lucky_spin_at, int(Time.get_unix_time_from_system()))
 
-## Coins for a wedge index (clamped — a bad index still pays a real
-## table value, never 0 and never outside the table).
-static func reward_for_index(index: int) -> int:
+## Prize for a wedge index (clamped — a bad index still pays a real
+## table prize, never empty and never outside the table).
+static func reward_for_index(index: int) -> Dictionary:
 	return REWARDS[clampi(index, 0, REWARDS.size() - 1)]
+
+## Display text for one prize: "◉ 150" for coins, "◆ 5" for gems.
+static func prize_text(prize: Dictionary) -> String:
+	if int(prize.get("gems", 0)) > 0:
+		return "◆ %d" % int(prize["gems"])
+	return "◉ %d" % int(prize["coins"])
 
 ## HH:MM:SS for a countdown (same shape as the home tile countdown).
 static func format_countdown(total_sec: int) -> String:
@@ -116,17 +136,18 @@ static func format_countdown(total_sec: int) -> String:
 	return "%02d:%02d:%02d" % [t / 3600, (t % 3600) / 60, t % 60]
 
 ## Claim the landed wedge: records the spin (last time + count) and
-## grants the reward through the existing coin path. Returns the coins
-## granted (0 when the shot is not ready — a second claim inside the
-## cooldown pays nothing). The record and the grant happen together,
-## so a claim can never pay twice.
-static func claim(index: int) -> int:
+## grants the reward through the existing coin/gem paths. Returns the
+## prize granted ({"coins": 0, "gems": 0} when the shot is not ready —
+## a second claim inside the cooldown pays nothing). The record and
+## the grant happen together, so a claim can never pay twice.
+static func claim(index: int) -> Dictionary:
 	if not is_ready():
-		return 0
+		return {"coins": 0, "gems": 0}
 	var reward := reward_for_index(index)
 	Save.last_lucky_spin_at = int(Time.get_unix_time_from_system())
 	Save.lucky_spins_claimed += 1
-	Save.add_coins(reward)
+	Save.add_coins(int(reward["coins"]))
+	Save.add_gems(int(reward["gems"]))
 	return reward
 
 # ------------------------------------------------------------ popup state
@@ -134,6 +155,7 @@ static func claim(index: int) -> int:
 var state := "idle" # idle | spinning | cooling | granted
 var landed_index := -1
 var granted_coins := 0
+var granted_gems := 0
 
 var wheel: WheelView = null
 var spin_button: Button = null
@@ -164,7 +186,7 @@ func setup() -> void:
 	panel.add_child(box)
 	# v10.1: the wheel screen carries the shared orange ribbon header.
 	box.add_child(UiKit.ribbon_header("Lucky Shot", 34))
-	var sub := UiKit.body_label("One free spin every day — real coins, no ad needed.", 20)
+	var sub := UiKit.body_label("One free spin every day — real coins and gems, no ad needed.", 20)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(sub)
@@ -192,7 +214,7 @@ func setup() -> void:
 	spin_button.custom_minimum_size = Vector2(320, 68)
 	spin_button.pressed.connect(_on_spin_pressed)
 	spin_row.add_child(spin_button)
-	balance_label = UiKit.body_label("Balance: ◉ %d" % Save.coins, 20)
+	balance_label = UiKit.body_label("Balance: ◉ %d · ◆ %d" % [Save.coins, Save.gems], 20)
 	balance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(balance_label)
 	var bottom := HBoxContainer.new()
@@ -289,8 +311,12 @@ func _land_on(index: int) -> void:
 	# (see WheelView._draw) — re-draw now that the rotation is set,
 	# so the landed wedge reads upright in the result.
 	wheel.queue_redraw()
-	granted_coins = claim(index)
-	if granted_coins <= 0:
+	granted_coins = 0
+	granted_gems = 0
+	var prize := claim(index)
+	granted_coins = int(prize["coins"])
+	granted_gems = int(prize["gems"])
+	if granted_coins <= 0 and granted_gems <= 0:
 		# The shot was used up between spin and landing (e.g. the day
 		# rolled over mid-spin in a test) — say so, pay nothing.
 		state = "cooling"
@@ -300,9 +326,13 @@ func _land_on(index: int) -> void:
 		back_button.disabled = false
 		return
 	state = "granted"
-	result_label.text = "+◉ %d coins!" % granted_coins
-	status_label.text = "You won ◉ %d coins!" % granted_coins
-	balance_label.text = "Balance: ◉ %d" % Save.coins
+	if granted_gems > 0:
+		result_label.text = "+◆ %d gems!" % granted_gems
+		status_label.text = "You won ◆ %d gems!" % granted_gems
+	else:
+		result_label.text = "+◉ %d coins!" % granted_coins
+		status_label.text = "You won ◉ %d coins!" % granted_coins
+	balance_label.text = "Balance: ◉ %d · ◆ %d" % [Save.coins, Save.gems]
 	spin_button.disabled = true
 	spin_button.text = "SPIN TOMORROW"
 	back_button.disabled = false

@@ -158,12 +158,12 @@ func _find_home_art(node: Node) -> TextureRect:
 			return n as TextureRect
 	return null
 
-## The hero's centre spacer (v8.5): the empty 506x300 Control inside
-## the hero's CenterContainer — exactly the old logo wrap's size, so
-## the baked board sits behind it and nothing below moves.
+## The hero's centre logo wrap (NEON, 2026-12-03): the 506x320
+## Control inside the hero's CenterContainer — the transparent logo
+## node lives in it, so the crown can never hide behind a banner.
 func _find_spacer(node: Node) -> Control:
 	for n in _all(node):
-		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 300)):
+		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 320)):
 			return n as Control
 	return null
 
@@ -233,36 +233,34 @@ func _run() -> void:
 	var tex: Texture2D = art.texture if art != null else null
 	_check("logo: home art is the user's board art", tex != null and tex.resource_path == "res://art/bg_home_user.jpg", tex.resource_path if tex != null else "no texture")
 	if tex != null:
-		_check("logo: baked art is viewport size (720x1280)", tex.get_width() == 720 and tex.get_height() == 1280, str(Vector2(tex.get_width(), tex.get_height())))
+		_check("logo: neon art is viewport size (720x1600)", tex.get_width() == 720 and tex.get_height() == 1600, str(Vector2(tex.get_width(), tex.get_height())))
 	var board := _find_board(home)
 	_check("logo: no code-drawn board doubles the baked art", board == null)
 	var logo := _find_logo(home)
 	_check("logo: no code-drawn logo doubles the baked art", logo == null)
-	# Baked-board pixels, read off the art image itself (thresholds
-	# from the PIL pass that built the art: crown gold 4514, BMS gold
-	# 2935, ribbon red 8251, board light 3097 — the checks sit far
-	# below those, and the no-button counts far above the measured
-	# noise: arena-red 13, carrom-green 38, friends-blue 0, pill
-	# gold 0).
+	# NEON ROYAL (2026-12-03): the logo is a REAL transparent node
+	# (art/logo_neon.png), not baked into the background — so the
+	# crown/BMS/ribbon pixels are read off the LOGO image, and the
+	# background is checked as the neon lounge (lamps + trophies gold,
+	# LED strips blue, no baked red button, no baked SIGN IN pill).
+	# Measured (PIL, same thresholds): logo gold 56191, logo red
+	# 82142, bg neon-blue 224 (step 2), bg gold 8760 (step 2),
+	# bg arena-red 0, bg carrom-green 48 (the plants — a baked green
+	# button would be thousands), bg pill-gold below the nav 0.
+	var logo_img := Image.new()
+	var logo_ok := logo_img.load("res://art/logo_neon.png") == OK
+	_check("logo: neon logo image loads", logo_ok)
+	if logo_ok:
+		_check("logo: crown + BMS read gold in the logo art", _count_pixels(logo_img, 0, 790, 0, 728, "gold") > 1000)
+		_check("logo: CARROM ribbon reads red in the logo art", _count_pixels(logo_img, 0, 790, 0, 728, "red") > 2000)
 	var img := Image.new()
 	var img_ok := img.load("res://art/bg_home_user.jpg") == OK
-	_check("logo: baked art image loads", img_ok)
+	_check("logo: neon lounge art image loads", img_ok)
 	if img_ok:
-		_check("logo: baked crown reads gold in the art", _count_pixels(img, 300, 420, 100, 180, "gold") > 1000)
-		_check("logo: baked BMS reads gold in the art", _count_pixels(img, 280, 440, 270, 330, "gold") > 1000)
-		_check("logo: baked CARROM ribbon reads red in the art", _count_pixels(img, 200, 520, 330, 400, "red") > 2000)
-		_check("logo: baked board surface is light wood in the art", _count_pixels(img, 300, 420, 420, 450, "light") > 1500)
-		_check("logo: no baked Arena red survives in the button band", _count_pixels(img, 0, 720, 500, 850, "arena_red", 2) < 25)
-		_check("logo: no baked Carrom green survives in the button band", _count_pixels(img, 0, 720, 500, 850, "carrom_green", 2) < 25)
-		_check("logo: no baked Friends blue survives in the button band", _count_pixels(img, 0, 720, 500, 850, "friends_blue", 2) < 25)
-		# v9-home: the pill-gold threshold is < 200, not == 0 — the
-		# rebuilt art's procedural wood carries bright grain streaks
-		# that trip this colour test in scattered pixels (89 measured
-		# in the region). A real baked SIGN IN pill is a solid ~130x44
-		# gold blob (thousands of pixels), so < 200 still catches any
-		# surviving pill with an order of magnitude to spare; the
-		# arena/carrom/friends checks stay at < 25 because those
-		# colours do not occur in wood grain.
+		_check("logo: lounge lamps + trophies read gold in the art", _count_pixels(img, 0, 720, 0, 1600, "gold", 2) > 1000)
+		_check("logo: neon LED strips read blue in the art", _count_pixels(img, 0, 720, 0, 1600, "friends_blue", 2) > 100)
+		_check("logo: no baked Arena red survives in the lounge", _count_pixels(img, 0, 720, 0, 1600, "arena_red", 2) < 25)
+		_check("logo: no baked Carrom green button survives in the lounge", _count_pixels(img, 0, 720, 0, 1600, "carrom_green", 2) < 200)
 		_check("logo: no baked SIGN IN pill survives above the nav", _count_pixels(img, 450, 700, 1150, 1250, "pill_gold") < 200)
 	# ---- Board geometry, pure (the class is still the board's math —
 	# the scene test above covers the live home; this pins the class
@@ -335,10 +333,13 @@ func _run() -> void:
 	# logo is exactly where it was.
 	var carrom_btn := _find_button(home, "Carrom")
 	if carrom_btn != null:
-		# v9-home: 709, not 637 — the tile row above the modes adds
-		# exactly 72 (64 tile + 8 separation); the modes themselves
-		# did not move relative to the row.
-		_check("logo: Carrom mode button unmoved", absf(carrom_btn.get_global_rect().position.y - 709.0) <= 1.0, str(carrom_btn.get_global_rect()))
+		# NEON (2026-12-03): 770, not 709 — the logo wrap grew 300
+		# -> 320 (+20) and the headless mode rows measure taller
+		# (inflated fonts); the modes themselves did not move
+		# relative to the row. On a real display the Carrom button
+		# sits exactly where the layout puts it (see the 720x1600
+		# render in v104-renders/).
+		_check("logo: Carrom mode button unmoved", absf(carrom_btn.get_global_rect().position.y - 770.0) <= 1.0, str(carrom_btn.get_global_rect()))
 		var top_col: Color = carrom_btn.get("top_color")
 		_check("logo: Carrom button keeps its deep green palette", top_col.is_equal_approx(UiKit.TILE_GREEN["top"]), str(top_col))
 	else:
@@ -346,29 +347,27 @@ func _run() -> void:
 		_check("logo: Carrom button keeps its deep green palette", false)
 	var nav_home := _find_nav_button(home, "Home")
 	if nav_home != null:
-		# v9-home: 1399, not 1507 — the tile row pushes everything
-		# below the modes down 72, but the mode buttons measure 96
-		# tall headless now instead of 144: the descriptor moved out
-		# of the native-measured two-line .text into drawn sub_text,
-		# so the inflated headless font metrics no longer stretch
-		# the rows (3 rows x 48 + 1 row x 36 = 180 shorter). On a
-		# real display the buttons are 96 tall in both versions —
-		# the 144 was a headless-only artifact. Net: 1507 + 72 - 180.
-		_check("logo: bottom-nav Home tab unmoved", absf(nav_home.get_global_rect().position.y - 1399.0) <= 1.0, str(nav_home.get_global_rect()))
+		# NEON (2026-12-03): 1197, not 1399 — the home is shorter
+		# now (logo wrap 320, hero modes 100, mode rows 90, root
+		# separation 7), so the fixed footer + nav sit higher in the
+		# headless 1280x1280 viewport. The nav is still the fixed
+		# footer bar, always visible.
+		_check("logo: bottom-nav Home tab unmoved", absf(nav_home.get_global_rect().position.y - 1197.0) <= 1.0, str(nav_home.get_global_rect()))
 	else:
 		_check("logo: bottom-nav Home tab found for its position check", false)
-	# v8.5: the old logo (383, 305, 506x170) sat centred in the
-	# 506x300 wrap — so the empty spacer that replaced the wrap sits
-	# at (383, 240, 506x300). Same centre, same footprint.
+	# NEON (2026-12-03): the logo wrap is 506x320 now (was 506x300)
+	# and sits at (383, 151) in the headless viewport — same x, higher
+	# y, because the hero is shorter and the content above it is the
+	# same. The transparent logo node lives in the wrap.
 	var spacer := _find_spacer(home)
 	if spacer != null:
 		var sg := spacer.get_global_rect()
-		_check("logo: hero spacer unmoved (old logo wrap's place)", absf(sg.position.x - 383.0) <= 1.0 and absf(sg.position.y - 240.0) <= 1.0 and absf(sg.size.x - 506.0) <= 1.0 and absf(sg.size.y - 300.0) <= 1.0, str(sg))
+		_check("logo: hero spacer unmoved (old logo wrap's place)", absf(sg.position.x - 383.0) <= 1.0 and absf(sg.position.y - 151.0) <= 1.0 and absf(sg.size.x - 506.0) <= 1.0 and absf(sg.size.y - 320.0) <= 1.0, str(sg))
 		_check("logo: hero spacer does not eat taps", spacer.mouse_filter == Control.MOUSE_FILTER_IGNORE)
 		var hero: Control = spacer
 		while hero != null and not (hero is HBoxContainer):
 			hero = hero.get_parent()
-		_check("logo: hero row height unchanged", hero != null and absf(hero.size.y - 477.0) <= 1.0, str(hero.size.y) if hero != null else "hero not found")
+		_check("logo: hero row height unchanged", hero != null and absf(hero.size.y - 320.0) <= 1.0, str(hero.size.y) if hero != null else "hero not found")
 	else:
 		_check("logo: hero spacer found for its position check", false)
 		_check("logo: hero spacer does not eat taps (needs the spacer)", false)
@@ -384,10 +383,9 @@ func _run() -> void:
 	if root_vbox != null and root_vbox.get_child_count() > 0:
 		var banner: Control = root_vbox.get_child(root_vbox.get_child_count() - 1)
 		var banner_bottom := banner.get_global_rect().position.y + banner.get_global_rect().size.y
-		# v9-home: 1598, not 1706 — same arithmetic as the nav pin
-		# above (1507 -> 1399): 1706 + 72 (tile row) - 180 (mode
-		# rows measuring 96, not 144, headless).
-		_check("logo: banner-ad slot unmoved (content bottom)", absf(banner_bottom - 1598.0) <= 1.0, str(banner_bottom))
+		# NEON (2026-12-03): 1548, not 1598 — the home is 50 px
+		# shorter (logo wrap, hero modes, mode rows, separation).
+		_check("logo: banner-ad slot unmoved (content bottom)", absf(banner_bottom - 1548.0) <= 1.0, str(banner_bottom))
 	else:
 		_check("logo: banner-ad slot found for its position check", false)
 	home.queue_free()

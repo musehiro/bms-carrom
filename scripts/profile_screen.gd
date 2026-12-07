@@ -169,8 +169,11 @@ var _tab := "info"
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	# v10.1: deep-red menu background (video profile screen), not flat brown.
-	add_child(UiKit.red_gradient_background())
+	# v10.4 NEON: navy background (the old deep-red menu bg is gone).
+	var bg := ColorRect.new()
+	bg.color = Color(0.031, 0.051, 0.106) # #080D1B navy
+	UiKit.full_rect(bg)
+	add_child(bg)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	UiKit.full_rect(scroll)
@@ -245,11 +248,11 @@ func _ready() -> void:
 	_xp_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_xp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var bg_style2 := StyleBoxFlat.new()
-	bg_style2.bg_color = Color(0.05, 0.05, 0.04, 0.9)
+	bg_style2.bg_color = Color(0.106, 0.153, 0.259) # #1B2742 (spec: XP bg)
 	bg_style2.set_corner_radius_all(8)
 	_xp_bar.add_theme_stylebox_override("background", bg_style2)
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = UiKit.GOLD
+	fill.bg_color = Color(0.086, 0.549, 1.0) # #168CFF (spec: XP fill)
 	fill.set_corner_radius_all(8)
 	_xp_bar.add_theme_stylebox_override("fill", fill)
 	xp_row.add_child(_xp_bar)
@@ -381,6 +384,7 @@ func _rebuild_content() -> void:
 		medals.add_child(_empty_card("Medals", "No medals yet"))
 		medals.add_child(_empty_card("Album Tokens", "No album tokens yet"))
 		_content.add_child(_total_winnings_row())
+		_content.add_child(_balance_row())
 		_content.add_child(_stats_block())
 
 func _on_pencil_pressed() -> void:
@@ -574,6 +578,33 @@ func _empty_card(title: String, empty_text: String) -> PanelContainer:
 	e.add_theme_color_override("font_color", UiKit.MUTED)
 	e.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(e)
+	return card
+
+## v10.4: the player's live balances — coins and gems, honestly
+## from Save. The gems economy lives here too, so the profile shows
+## both currencies side by side.
+func _balance_row() -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiKit.window_panel_style(14, 2))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var key := Label.new()
+	key.text = "Balance:"
+	key.add_theme_font_size_override("font_size", 22)
+	key.add_theme_color_override("font_color", UiKit.TEXT)
+	row.add_child(key)
+	var coins := Label.new()
+	coins.text = "◉ %d" % Save.coins
+	coins.add_theme_font_size_override("font_size", 22)
+	coins.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	row.add_child(coins)
+	var gems := Label.new()
+	gems.text = "◆ %d" % Save.gems
+	gems.add_theme_font_size_override("font_size", 22)
+	gems.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0)) # cyan #00E5FF
+	row.add_child(gems)
 	return card
 
 func _total_winnings_row() -> PanelContainer:

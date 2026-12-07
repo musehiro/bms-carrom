@@ -20,8 +20,8 @@ extends Node
 ##   * Bottom nav: 5 tabs, Home in solid gold, Friends badge, and
 ##     the nav is a FIXED footer (not scrolled content).
 ##   * Background: the user's own home art, fully visible, no blur
-##     overlay anywhere; no fakes (no gems, no CHEST text, no
-##     level-gated mode).
+##     overlay anywhere; no fakes (gems show the real Save.gems
+##     balance, no CHEST text, no level-gated mode).
 ## Run headless: godot --headless --path . res://tests/home_look_v101_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -255,17 +255,17 @@ func _test_modes_present_and_wired() -> void:
 func _test_video_style() -> void:
 	var home := _new_home()
 	await _frames(3)
-	# Colour-coded by meaning — the pinned palette, unchanged.
+	# Colour-coded by meaning — the NEON palette (2026-12-03).
 	var palette := {
 		"DISC POOL": UiKit.TILE_BLUE, "Carrom": UiKit.TILE_GREEN,
-		"Freestyle": UiKit.TILE_GOLD, "Friends": UiKit.TILE_BLUE,
-		"2v2": UiKit.TILE_TEAL, "WORLD TOUR": UiKit.TILE_ORANGE,
+		"Freestyle": UiKit.TILE_PURPLE, "Friends": UiKit.TILE_TEAL,
+		"2v2": UiKit.TILE_RED, "WORLD TOUR": UiKit.TILE_WOOD,
 		"SAME 2 PLAYER": UiKit.TILE_WOOD, "NEARBY": UiKit.TILE_WOOD,
 	}
 	var subs := {
-		"DISC POOL": "Pot all your pucks", "Carrom": "1 vs 1 — online",
+		"DISC POOL": "Pick all your pucks", "Carrom": "1 vs 1 — online",
 		"Freestyle": "Play with a bot", "Friends": "Invite & play",
-		"2v2": "Doubles — online", "WORLD TOUR": "Pick a stage to play",
+		"2v2": "Doubles — online", "WORLD TOUR": "Press to play now",
 		"SAME 2 PLAYER": "Same level only", "NEARBY": "Play nearby",
 	}
 	for needle in palette.keys():
@@ -280,30 +280,35 @@ func _test_video_style() -> void:
 		_check("style: %s bottom is its deep palette colour" % needle,
 			(btn.get("bottom_color") as Color).is_equal_approx(pair["bottom"]),
 			str(btn.get("bottom_color")))
-		_check("style: %s label is white" % needle,
-			(btn.get("text_color") as Color).is_equal_approx(Color.WHITE))
+		# NEON: WORLD TOUR's title is GOLD on the dark glass (the
+		# reference's black+gold); every other mode label is white.
+		var want_label: Color = UiKit.GOLD if needle == "WORLD TOUR" else Color.WHITE
+		_check("style: %s label is %s" % [needle, "gold" if needle == "WORLD TOUR" else "white"],
+			(btn.get("text_color") as Color).is_equal_approx(want_label))
 		_check("style: %s carries its yellow sub-label" % needle,
 			String(btn.get("sub_text")) == String(subs[needle]),
 			String(btn.get("sub_text")))
 		_check("style: %s is a chunky 3-D tile, not a pill" % needle,
 			btn is ThreeDButton and not (btn as ThreeDButton).pill)
-		_check("style: %s has the 3-D lip (own lip colour, 6 px)" % needle,
+		_check("style: %s has the 3-D lip (own lip colour, 9 px)" % needle,
 			not (btn.get("lip_color") as Color).is_equal_approx(btn.get("bottom_color") as Color)
-			and is_equal_approx(ThreeDButton.LIP_HEIGHT, 6.0))
-		_check("style: %s has gold corner brackets" % needle, bool(btn.get("corner_accent")))
+			and is_equal_approx(ThreeDButton.LIP_HEIGHT, 9.0))
+		# v10.4: NO corner brackets — the user says they read as stray
+		# line pieces on the phone ("ඉරි කෑලි වගේ"), so the mode
+		# buttons carry the strong gold frame only.
+		_check("style: %s has no corner brackets" % needle, not bool(btn.get("corner_accent")))
 		var edge: Color = btn.get("edge_color")
-		# 0.21, not 0.2: the stored float32 0.2 reads back a hair
-		# above the double literal 0.2 — same boundary the
-		# home-redesign suite's <= 0.2 pin relies on (its 0.18
-		# initial value sits well below the boundary, so it passes).
-		_check("style: %s frame is faint gold (alpha <= 0.2, warm)" % needle,
-			edge.a <= 0.21 and edge.r > edge.g and edge.g > edge.b, str(edge))
+		# v10.4: the reference frame is a thick bright gold border
+		# (alpha 0.85), not the old faint 0.2 — the user wants the
+		# buttons popping, and the faint frame read flat.
+		_check("style: %s frame is strong gold (alpha >= 0.8, warm)" % needle,
+			edge.a >= 0.8 and edge.r > edge.g and edge.g > edge.b, str(edge))
 	# Heroes: stacked single-column, blue first, tall, mini boards.
 	var disc := _find_button(home, "DISC POOL")
 	var carrom := _find_button(home, "Carrom")
 	var free := _find_button(home, "Freestyle")
 	if disc != null and carrom != null and free != null:
-		_check("style: heroes stack blue, then green, then gold",
+		_check("style: heroes stack blue, then green, then purple",
 			disc.get_global_rect().position.y < carrom.get_global_rect().position.y
 			and carrom.get_global_rect().position.y < free.get_global_rect().position.y)
 		_check("style: heroes are tall chunky buttons (>= 100 px)",
@@ -333,7 +338,7 @@ func _test_tile_row() -> void:
 		var tile := _find_tile_button(home, title)
 		_check("tiles: %s tile present" % title, tile != null)
 		if tile != null:
-			_check("tiles: %s is a brown/gold video tile" % title,
+			_check("tiles: %s is a dark glass neon tile" % title,
 				(tile.get("top_color") as Color).is_equal_approx(UiKit.TILE_WOOD["top"]),
 				str(tile.get("top_color")))
 			var edge: Color = tile.get("edge_color")
@@ -398,6 +403,22 @@ func _test_tile_row() -> void:
 func _test_top_bar_and_rail() -> void:
 	var home := _new_home()
 	await _frames(3)
+	# v10.4: tapping the NAME (not just the avatar) opens the
+	# profile — the name + level labels ignore the mouse, so the tap
+	# falls through to the id_box and fires profile_requested.
+	var prof_seen := {"fired": false}
+	home.profile_requested.connect(func() -> void: prof_seen["fired"] = true)
+	var name_lbl := _find_label(home, Save.player_name)
+	_check("topbar: player name label present", name_lbl != null)
+	if name_lbl != null:
+		var id_box := name_lbl.get_parent() as Control
+		_check("topbar: name sits in the id box", id_box != null)
+		if id_box != null:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = false
+			id_box.gui_input.emit(click)
+			_check("topbar: tapping the name opens the profile", bool(prof_seen["fired"]))
 	# Mail button: opens the invite box, closes it again.
 	var mail_btn := _find_button_with_icon_kind(home, "mail")
 	_check("topbar: mail button present", mail_btn != null)
@@ -543,7 +564,11 @@ func _test_background_no_blur() -> void:
 		if n is Label:
 			texts.append((n as Label).text)
 	var joined := " | ".join(texts)
-	_check("bg: no gems anywhere", not joined.contains("GEM"), joined)
+	# v10.4: gems are a REAL currency now (user 2026-12-05, like the
+	# reference video) — the pin flips: the gem pill must show the
+	# real Save.gems balance, never an invented number.
+	_check("bg: gem pill shows the real Save.gems balance",
+		home._gems_label.text == home._fmt(Save.gems), home._gems_label.text)
 	_check("bg: no chest text anywhere", not joined.contains("CHEST"), joined)
 	_check("bg: no level-gated mode anywhere",
 		not joined.contains("Locked: Lvl") and not joined.contains("Reach level"), joined)

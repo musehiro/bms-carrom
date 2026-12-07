@@ -1,16 +1,18 @@
 extends Node
 
 ## v9 native Google sign-in — Accounts / UI level (mock Supabase).
-## Drives the REAL Accounts autoload + the REAL AuthScreen and Main
+## Drives the REAL Accounts autoload + the REAL EntryScreen and Main
 ## link sheet against tests/mock_supabase.py (local GoTrue mock):
 ##   S1: native success wires through (chooser token -> session ->
 ##       Gmail linked, no wipe).
 ##   S2: native failure with the SHA-1-style message ([28444]) ends
 ##       as a VISIBLE google_finished(false) with that message — the
 ##       account is untouched, the button comes back.
-##   S3: auth screen — after that failure the error is VISIBLE on the
-##       screen and the NEXT Google tap goes to the BROWSER PKCE path
-##       (no second native call), with the "browser instead" note.
+##   S3: entry screen (the ONLY login screen since the 2026-12-06
+##       login rework — auth_screen.gd is deleted) — after that
+##       failure the error is VISIBLE on the screen and the NEXT
+##       Google tap goes to the BROWSER PKCE path (no second native
+##       call), with the "browser instead" note.
 ##   S4: timeout — a silent plugin resolves as a "timed out" failure
 ##       (still_waiting fired first) and a retry works right after.
 ##   S5: cancel-then-retry — cancelling a showing chooser and tapping
@@ -19,6 +21,9 @@ extends Node
 ##   S6: Main "Save your progress" sheet — a native link failure
 ##       arms the browser fallback for the next tap, with the hint
 ##       in the error label.
+##   S7: the same sheet — the Facebook button with the provider
+##       not configured reports the failure visibly (no dead
+##       button, no crash).
 ## Run headless: godot --headless --path . res://tests/v9_signin_mock_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 ## NOTE: the real on-device account sheet can ONLY be proven by the
@@ -44,6 +49,8 @@ var _last_finish_msg := ""
 var _link_finish_count := 0
 var _last_link_ok := false
 var _last_link_msg := ""
+var _fb_link_finish_count := 0
+var _last_fb_link_msg := ""
 var _still_waiting_count := 0
 
 ## Mock native Google plugin (v7 shape + v9 cancelSignIn). Modes:
@@ -239,10 +246,14 @@ func _run() -> void:
 	_check("v9 S2: native failure reports failure, not success", not _last_finish_ok)
 	_check("v9 S2: native failure keeps the real message", _last_finish_msg.contains("[28444]"), _last_finish_msg)
 	_check("v9 S2: native failure leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Accounts.is_verified())
-	# --- S3: auth screen shows the error and the NEXT tap goes browser ---
+	# --- S3: entry screen shows the error and the NEXT tap goes browser ---
+	# (Login rework 2026-12-06: the entry screen IS the login screen
+	# now — auth_screen.gd is deleted, and the entry screen carries
+	# the same native-failure behaviour: visible error, one-shot
+	# browser fallback, single-run double-tap guard.)
 	Accounts.cancel_pending_return()
-	var auth = load("res://scripts/auth_screen.gd").new()
-	add_child(auth)
+	var entry = load("res://scripts/entry_screen.gd").new()
+	add_child(entry)
 	await get_tree().create_timer(0.3).timeout
 	_finish_count = 0
 	var recorder3 := func(ok: bool, msg: String) -> void:
@@ -251,25 +262,25 @@ func _run() -> void:
 		_last_finish_msg = msg
 	Accounts.google_finished.connect(recorder3)
 	var calls_before := mock.calls
-	auth._on_google_pressed()
+	entry._on_google_pressed()
 	var fired3 := await _wait_for_condition(func() -> bool: return _finish_count > 0, 5.0)
-	_check("v9 S3: auth-screen tap finishes after a native failure", fired3)
-	_check("v9 S3: auth-screen tap reports the failure", not _last_finish_ok and _last_finish_msg.contains("[28444]"), _last_finish_msg)
-	_check("v9 S3: auth screen shows the error visibly", auth._error_label.visible and auth._error_label.text.contains("[28444]"), auth._error_label.text)
-	_check("v9 S3: auth screen arms the browser fallback", auth._native_failed_once)
-	_check("v9 S3: Google button is back enabled after the failure", not auth._google_button.disabled)
+	_check("v9 S3: entry-screen tap finishes after a native failure", fired3)
+	_check("v9 S3: entry-screen tap reports the failure", not _last_finish_ok and _last_finish_msg.contains("[28444]"), _last_finish_msg)
+	_check("v9 S3: entry screen shows the error visibly", entry._error_label.visible and entry._error_label.text.contains("[28444]"), entry._error_label.text)
+	_check("v9 S3: entry screen arms the browser fallback", entry._native_failed_once)
+	_check("v9 S3: Google button is back enabled after the failure", not entry._google_button.disabled)
 	# The NEXT tap must go to the browser PKCE path: no second native
 	# call, a browser return pending, and the "browser instead" note.
 	_finish_count = 0
-	auth._on_google_pressed()
+	entry._on_google_pressed()
 	await get_tree().create_timer(0.5).timeout
 	_check("v9 S3: next tap does NOT call the native plugin again", mock.calls == calls_before + 1, "calls=%d expected=%d" % [mock.calls, calls_before + 1])
 	_check("v9 S3: next tap starts a browser return", Accounts.is_return_pending() and Accounts._return_kind == "google", Accounts._return_kind)
-	_check("v9 S3: next tap says it is using the browser instead", auth._info_label.text.contains("browser"), auth._info_label.text)
+	_check("v9 S3: next tap says it is using the browser instead", entry._info_label.text.contains("browser"), entry._info_label.text)
 	_check("v9 S3: no native finish fired for the browser tap", _finish_count == 0)
 	Accounts.google_finished.disconnect(recorder3)
 	Accounts.cancel_pending_return()
-	auth._set_google_pending(false)
+	entry._set_google_pending(false)
 	# Double-tap guard on the screen: two presses while the chooser
 	# is showing start exactly one native run. The recorder is
 	# connected BEFORE the presses: the deferred mock answers fast
@@ -282,15 +293,15 @@ func _run() -> void:
 		_last_finish_ok = ok
 		_last_finish_msg = msg
 	Accounts.google_finished.connect(recorder_dd)
-	auth._on_google_pressed()
-	auth._on_google_pressed()
+	entry._on_google_pressed()
+	entry._on_google_pressed()
 	await get_tree().create_timer(0.5).timeout
 	_check("v9 S3: double-tap starts exactly one native run", mock.calls == 1, str(mock.calls))
 	var ddok := await _wait_for_condition(func() -> bool: return _finish_count > 0, 5.0)
 	_check("v9 S3: double-tapped run still finishes", ddok)
 	_check("v9 S3: double-tapped run succeeds", _last_finish_ok, _last_finish_msg)
 	Accounts.google_finished.disconnect(recorder_dd)
-	auth.queue_free()
+	entry.queue_free()
 	# --- S4: timeout resolves as a watchdog error, retry works ---
 	mock.mode = "silent"
 	Accounts._google_signin.result_timeout_sec = 0.6
@@ -369,4 +380,29 @@ func _run() -> void:
 			_check("v9 S6: no link finish fired for the browser tap", _link_finish_count == 0)
 			Accounts.google_link_finished.disconnect(recorder6)
 			Accounts.cancel_pending_return()
+	# --- S7: link sheet — Facebook button, not-configured error ---
+	main._close_link_sheet()
+	await get_tree().create_timer(0.3).timeout
+	main._show_link_sheet()
+	await get_tree().create_timer(0.3).timeout
+	var fb_sheet_btn := _find_button_containing(main._link_sheet, "Continue with Facebook")
+	_check("v9 S7: link sheet has its Facebook button", fb_sheet_btn != null)
+	if fb_sheet_btn != null:
+		# Member vars, not locals: a GDScript lambda captures a
+		# local int/String by value, so a local counter here would
+		# never move (the S6 recorder uses members for this reason).
+		_fb_link_finish_count = 0
+		_last_fb_link_msg = ""
+		var recorder7 := func(ok: bool, msg: String) -> void:
+			_fb_link_finish_count += 1
+			_last_fb_link_msg = msg
+		Accounts.facebook_link_finished.connect(recorder7)
+		fb_sheet_btn.pressed.emit()
+		var fired7 := await _wait_for_condition(func() -> bool: return _fb_link_finish_count > 0, 5.0)
+		_check("v9 S7: Facebook link finishes", fired7)
+		_check("v9 S7: Facebook link reports not configured", _last_fb_link_msg.contains("not configured"), _last_fb_link_msg)
+		var fb_err_label: Label = main._link_sheet_state["error"]
+		_check("v9 S7: link sheet shows the error visibly", fb_err_label.visible and fb_err_label.text.contains("not configured"), fb_err_label.text)
+		_check("v9 S7: Facebook button is back enabled after the failure", not fb_sheet_btn.disabled)
+		Accounts.facebook_link_finished.disconnect(recorder7)
 	_finish()

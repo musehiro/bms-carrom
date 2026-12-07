@@ -150,10 +150,11 @@ func _refresh_mode_labels() -> void:
 	if _tip_label != null and game_mode == "discpool":
 		_tip_label.text = DISCPOOL_TIP
 
-## v9 theme — our OWN generic stage badge: a code-drawn shield (gold
-## border, deep-red fill) with the stage name as plain text. No
-## landmark art of any kind — no arches, no towers, no pagodas — just
-## the shield shape + the name.
+## v10.4 NEON — our OWN generic stage badge: a code-drawn shield
+## (gold border, deep-navy fill, cyan inner line) with the stage name
+## as plain text. No landmark art of any kind — no arches, no towers,
+## no pagodas — just the shield shape + the name. (The old deep-red
+## fill is gone with the wood/red theme.)
 class StageBadge:
 	extends Control
 	var _name_label: Label = null
@@ -178,13 +179,13 @@ class StageBadge:
 			Vector2(6, 8), Vector2(w - 6, 8),
 			Vector2(w - 6, h * 0.55), Vector2(w * 0.5, h - 6),
 			Vector2(6, h * 0.55)])
-		draw_colored_polygon(pts, Color(0.35, 0.06, 0.10, 0.96))
+		draw_colored_polygon(pts, Color(0.063, 0.094, 0.169, 0.96)) # #10182B navy
 		draw_polyline(pts + PackedVector2Array([pts[0]]), UiKit.GOLD, 4.0)
 		var inner := PackedVector2Array([
 			Vector2(14, 15), Vector2(w - 14, 15),
 			Vector2(w - 14, h * 0.55), Vector2(w * 0.5, h - 14),
 			Vector2(14, h * 0.55)])
-		draw_polyline(inner + PackedVector2Array([inner[0]]), Color(0.91, 0.78, 0.40, 0.55), 1.5)
+		draw_polyline(inner + PackedVector2Array([inner[0]]), Color(0.0, 0.898, 1.0, 0.55), 1.5) # cyan #00E5FF
 
 ## Code-drawn avatar card: gold frame + initial (real player) or grey
 ## silhouette (searching placeholder). No photo, no copied face — a

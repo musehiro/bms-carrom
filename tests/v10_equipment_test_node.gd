@@ -103,10 +103,10 @@ func _find_button_text(node: Node, text: String) -> Button:
 
 func _test_catalog() -> void:
 	_check("equip catalog: 7 strikers", ShopData.STRIKERS.size() == 7)
-	_check("equip catalog: 5 puck finishes", EquipmentData.PUCKS.size() == 5)
+	_check("equip catalog: 6 puck sets", EquipmentData.PUCKS.size() == 6)
 	_check("equip catalog: 6 trails", EquipmentData.TRAILS.size() == 6)
 	_check("equip catalog: 5 pocket rims", EquipmentData.POCKETS.size() == 5)
-	_check("equip catalog: 23 items total", EquipmentData.total_items() == 23)
+	_check("equip catalog: 24 items total", EquipmentData.total_items() == 24)
 	_check("equip catalog: fresh save owns 4 (one per tab)",
 		EquipmentData.owned_count(["classic"], ["classic"], ["none"], ["classic"]) == 4)
 	var tiers := {}
@@ -148,8 +148,8 @@ func _test_forbidden_names() -> void:
 
 func _test_collection_label(screen: EquipmentScreen) -> void:
 	var label := _find_label_containing(screen, "Collection:")
-	_check("equip screen: collection label shows 4/23 on a fresh set",
-		label != null and label.text == "Collection: 4/23 owned",
+	_check("equip screen: collection label shows 4/24 on a fresh set",
+		label != null and label.text == "Collection: 4/24 owned",
 		"" if label == null else label.text)
 
 func _test_gating(screen: EquipmentScreen) -> void:
@@ -167,25 +167,25 @@ func _test_gating(screen: EquipmentScreen) -> void:
 	Save.save()
 	screen._set_tab("pucks")
 	await _frames(2)
-	screen._buy("pearl")
+	screen._buy("ember")
 	_check("equip gate: cannot buy with 0 coins",
-		not Save.owned_pucks.has("pearl") and Save.coins == 0)
-	screen._equip("pearl")
+		not Save.owned_pucks.has("ember") and Save.coins == 0)
+	screen._equip("ember")
 	_check("equip gate: cannot equip what is not owned",
 		Save.equipped_puck == "classic")
 	Save.coins = 10000
 	Save.save()
-	screen._buy("pearl")
-	_check("equip buy: exact price deducted (600)",
-		Save.coins == 9400, str(Save.coins))
+	screen._buy("ember")
+	_check("equip buy: exact price deducted (1500)",
+		Save.coins == 8500, str(Save.coins))
 	_check("equip buy: buying owns and equips",
-		Save.owned_pucks.has("pearl") and Save.equipped_puck == "pearl")
-	screen._buy("matte")
-	_check("equip buy: second buy equips the new finish",
-		Save.equipped_puck == "matte" and Save.coins == 8200, str(Save.coins))
-	screen._equip("pearl")
-	_check("equip: equipping another owned finish switches (unequip)",
-		Save.equipped_puck == "pearl")
+		Save.owned_pucks.has("ember") and Save.equipped_puck == "ember")
+	screen._buy("ocean")
+	_check("equip buy: second buy equips the new set",
+		Save.equipped_puck == "ocean" and Save.coins == 6000, str(Save.coins))
+	screen._equip("ember")
+	_check("equip: equipping another owned set switches (unequip)",
+		Save.equipped_puck == "ember")
 	screen._equip("classic")
 	_check("equip: equipping the default returns to classic",
 		Save.equipped_puck == "classic")
@@ -235,8 +235,8 @@ func _test_bar_effects() -> void:
 		EquipmentScreen._striker_effect_text(classic))
 
 func _test_persistence() -> void:
-	Save.owned_pucks = ["classic", "pearl"]
-	Save.equipped_puck = "pearl"
+	Save.owned_pucks = ["classic", "ember"]
+	Save.equipped_puck = "ember"
 	Save.owned_trails = ["none", "gold"]
 	Save.equipped_trail = "gold"
 	Save.owned_pockets = ["classic", "emerald"]
@@ -247,38 +247,65 @@ func _test_persistence() -> void:
 	var err := cfg.load(SAVE_PATH)
 	_check("equip persist: save file loads", err == OK)
 	_check("equip persist: equipped puck in the file",
-		String(cfg.get_value("equipment", "equipped_puck", "")) == "pearl")
+		String(cfg.get_value("equipment", "equipped_puck", "")) == "ember")
 	_check("equip persist: equipped trail in the file",
 		String(cfg.get_value("equipment", "equipped_trail", "")) == "gold")
 	_check("equip persist: equipped pocket in the file",
 		String(cfg.get_value("equipment", "equipped_pocket", "")) == "emerald")
 	_check("equip persist: owned pucks in the file",
-		(cfg.get_value("equipment", "owned_pucks", []) as Array).has("pearl"))
+		(cfg.get_value("equipment", "owned_pucks", []) as Array).has("ember"))
 	# Round-trip through load_save.
 	Save.equipped_puck = "classic"
 	Save.equipped_trail = "none"
 	Save.equipped_pocket = "classic"
 	Save.load_save()
 	_check("equip persist: load restores the equipped set",
-		Save.equipped_puck == "pearl" and Save.equipped_trail == "gold" and Save.equipped_pocket == "emerald")
+		Save.equipped_puck == "ember" and Save.equipped_trail == "gold" and Save.equipped_pocket == "emerald")
 	# Malformed saved ids are dropped; unknown equipped ids fall back.
 	var SaveScript: GDScript = load("res://scripts/save_data.gd")
-	var norm: Array = SaveScript._normalize_equipment_ids(["pearl", "bogus", "pearl"], EquipmentData.PUCKS, "classic")
+	var norm: Array = SaveScript._normalize_equipment_ids(["ember", "bogus", "ember"], EquipmentData.PUCKS, "classic")
 	_check("equip persist: malformed ids dropped, default kept first",
-		norm == ["classic", "pearl"], str(norm))
+		norm == ["classic", "ember"], str(norm))
 	_check("equip persist: unowned equipped id falls back to default",
-		String(SaveScript._normalize_equipped_id("matte", ["classic", "pearl"], "classic")) == "classic")
+		String(SaveScript._normalize_equipped_id("ocean", ["classic", "ember"], "classic")) == "classic")
 	_check("equip persist: owned equipped id is kept",
-		String(SaveScript._normalize_equipped_id("pearl", ["classic", "pearl"], "classic")) == "pearl")
+		String(SaveScript._normalize_equipped_id("ember", ["classic", "ember"], "classic")) == "ember")
 
 func _test_board_visuals() -> void:
 	var white: Dictionary = BoardView.piece_palette("white", "classic")
 	_check("equip board: white piece is still one colour only",
 		white.size() == 1 and not white.has("rim"), str(white))
-	_check("equip board: matte finish has zero gloss (shine only)",
-		is_equal_approx(float(EquipmentData.puck_by_id("matte")["gloss_mult"]), 0.0))
-	_check("equip board: mirror finish is the shiniest",
-		float(EquipmentData.puck_by_id("mirror")["gloss_mult"]) > float(EquipmentData.puck_by_id("pearl")["gloss_mult"]))
+	# Puck sets colour the pieces (boss, 2026-12-06): each set's
+	# light face + dark face, one solid colour per piece, queen
+	# stays red. Classic keeps the old white/black.
+	var ember: Dictionary = EquipmentData.puck_by_id("ember")
+	_check("equip board: ember set colours the light face red",
+		(ember["white"] as Color).r > 0.8 and (ember["white"] as Color).g < 0.3,
+		str(ember["white"]))
+	_check("equip board: ember set keeps the dark face near-black",
+		(ember["black"] as Color).r < 0.15 and (ember["black"] as Color).g < 0.15,
+		str(ember["black"]))
+	var classic_set: Dictionary = EquipmentData.puck_by_id("classic")
+	_check("equip board: classic set keeps white and black faces",
+		is_equal_approx((classic_set["white"] as Color).r, 0.97)
+		and is_equal_approx((classic_set["black"] as Color).r, 0.05),
+		"%s / %s" % [str(classic_set["white"]), str(classic_set["black"])])
+	var rose_set: Dictionary = EquipmentData.puck_by_id("rose")
+	# Bottom three sets (boss, 2026-12-06): the two pieces looked
+	# the same colour, so the dark face is black now — the new pair
+	# art is one coloured disc + one black disc, and the game
+	# colours match it.
+	_check("equip board: rose set keeps the dark face near-black",
+		(rose_set["black"] as Color).r < 0.15 and (rose_set["black"] as Color).g < 0.15,
+		str(rose_set["black"]))
+	var violet_set: Dictionary = EquipmentData.puck_by_id("neon")
+	_check("equip board: violet set keeps the dark face near-black",
+		(violet_set["black"] as Color).r < 0.15 and (violet_set["black"] as Color).g < 0.15,
+		str(violet_set["black"]))
+	var royal_set: Dictionary = EquipmentData.puck_by_id("royal_gold")
+	_check("equip board: royal gold set keeps the dark face near-black",
+		(royal_set["black"] as Color).r < 0.15 and (royal_set["black"] as Color).g < 0.15,
+		str(royal_set["black"]))
 	_check("equip board: gold trail colour is gold",
 		(EquipmentData.trail_by_id("gold")["color"] as Color).r > 0.9
 		and (EquipmentData.trail_by_id("gold")["color"] as Color).g > 0.7)
@@ -286,9 +313,9 @@ func _test_board_visuals() -> void:
 		(EquipmentData.pocket_by_id("emerald")["rim"] as Color).g > 0.5
 		and (EquipmentData.pocket_by_id("emerald")["rim"] as Color).r < 0.3)
 	var view := BoardView.new()
-	view.apply_equipment("pearl", "gold", "emerald")
+	view.apply_equipment("ember", "gold", "emerald")
 	_check("equip board: apply_equipment sets the board ids",
-		view.puck_id == "pearl" and view.trail_id == "gold" and view.pocket_id == "emerald")
+		view.puck_id == "ember" and view.trail_id == "gold" and view.pocket_id == "emerald")
 	view.apply_equipment("bogus", "bogus", "bogus")
 	_check("equip board: unknown ids fall back to the classic set",
 		view.puck_id == "classic" and view.trail_id == "none" and view.pocket_id == "classic")
@@ -317,14 +344,14 @@ func _find_piece_dict(pieces: Array, kind: String) -> Dictionary:
 	return {}
 
 func _test_profile_shows_set() -> void:
-	Save.equipped_puck = "pearl"
+	Save.equipped_puck = "ember"
 	Save.equipped_trail = "gold"
 	Save.equipped_pocket = "emerald"
 	var profile := ProfileScreen.new()
 	add_child(profile)
 	await _frames(2)
 	_check("equip profile: equipped set shows on the Profile screen",
-		_find_label_containing(profile, "Pearl Shine") != null
+		_find_label_containing(profile, "Ember Set") != null
 		and _find_label_containing(profile, "Gold Dust") != null
 		and _find_label_containing(profile, "Emerald Rim") != null)
 	profile.queue_free()

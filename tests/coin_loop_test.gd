@@ -25,6 +25,8 @@ func _initialize() -> void:
 	_test_ads_needed()
 	_test_recovery_plan()
 	_test_full_loop_via_save()
+	_test_gems_via_save()
+	_test_daily_rewards()
 	_test_splash_asset()
 	print("=== %d passed, %d failed ===" % [_passed, _failed])
 	for f in _failures:
@@ -138,6 +140,64 @@ func _test_full_loop_via_save() -> void:
 	save.ad_count_today = snap_count
 	save.ad_coins_today = snap_earned
 	save.ad_date = snap_date
+	save.save()
+
+# ------------------------------------------------------- gems via real Save
+# v10.4: gems are the premium currency (user 2026-12-05, like the
+# reference video). Same discipline as coins: add only through the
+# named earn paths, spend only through spend_gems, never negative.
+func _test_gems_via_save() -> void:
+	var save = get_root().get_node("Save")
+	var snap_gems: int = save.gems
+	_check("gems: starting balance is 20", Save.STARTING_GEMS == 20)
+	save.gems = 0
+	save.add_gems(10)
+	_check("gems: add grants (0 -> 10)", save.gems == 10, str(save.gems))
+	_check("gems: overspend fails and keeps the balance",
+		not save.spend_gems(25) and save.gems == 10, str(save.gems))
+	_check("gems: exact spend succeeds (10 -> 0)",
+		save.spend_gems(10) and save.gems == 0, str(save.gems))
+	save.add_gems(Save.STARTING_GEMS)
+	_check("gems: starting grant lands (0 -> 20)", save.gems == 20, str(save.gems))
+	# Restore the real save state (the test must not change it).
+	save.gems = snap_gems
+	save.save()
+
+# ------------------------------------------------------- daily rewards
+# v10.4: 7-day calendar — Day 5 pays 10 gems, other days pay coins
+# (200 + 50/day, capped 500 at day 7). The claim grants exactly the
+# table reward; a second claim the same day grants nothing.
+func _test_daily_rewards() -> void:
+	var save = get_root().get_node("Save")
+	var snap_streak: int = save.daily_streak
+	var snap_last: String = save.last_daily_claim
+	var snap_coins: int = save.coins
+	var snap_gems: int = save.gems
+	_check("daily: day 1 pays 200 coins", save.daily_reward_for_day(1) == {"coins": 200, "gems": 0})
+	_check("daily: day 4 pays 350 coins", save.daily_reward_for_day(4) == {"coins": 350, "gems": 0})
+	_check("daily: day 5 pays 10 gems, no coins", save.daily_reward_for_day(5) == {"coins": 0, "gems": 10})
+	_check("daily: day 7 pays 500 coins", save.daily_reward_for_day(7) == {"coins": 500, "gems": 0})
+	# Streak 4, last claim yesterday -> today is day 5 (the gem day).
+	# Yesterday's LOCAL date: calendar arithmetic on today_str().
+	# (Time.get_date_string_from_unix_time is UTC, so "now - 86400"
+	# is the day before yesterday between 00:00-05:30 Colombo.)
+	save.daily_streak = 4
+	var today_midnight := Time.get_unix_time_from_datetime_string(save.today_str() + "T00:00:00")
+	save.last_daily_claim = Time.get_date_string_from_unix_time(today_midnight - 86400)
+	_check("daily: today is day 5 after a 4-day streak", save.daily_today_day() == 5)
+	_check("daily: day-5 amount is +10 gems", save.daily_bonus_text() == "+10 ◆")
+	save.coins = 1000
+	save.gems = 0
+	var reward: Dictionary = save.claim_daily()
+	_check("daily: day-5 claim grants 10 gems", int(reward["gems"]) == 10 and int(reward["coins"]) == 0, str(reward))
+	_check("daily: gems land (0 -> 10)", save.gems == 10, str(save.gems))
+	_check("daily: coins untouched on the gem day", save.coins == 1000, str(save.coins))
+	_check("daily: second claim same day grants nothing", save.claim_daily() == {"coins": 0, "gems": 0})
+	# Restore the real save state (the test must not change it).
+	save.daily_streak = snap_streak
+	save.last_daily_claim = snap_last
+	save.coins = snap_coins
+	save.gems = snap_gems
 	save.save()
 
 # ------------------------------------------------------------ boot splash

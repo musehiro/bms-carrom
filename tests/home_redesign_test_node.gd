@@ -5,7 +5,7 @@ extends Node
 ## (avatar + level, coins + shop, settings gear), five big chunky
 ## mode buttons right on the home (no separate Play step), bottom
 ## nav (Friends / Leaderboard / Home / Equipment / Store). Our own
-## original art only; coins only (no gems), no chests.
+## original art only; coins + gems (real balances), no chests.
 ## Run headless: godot --headless --path . res://tests/home_redesign_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -192,7 +192,11 @@ func _run() -> void:
 	_check("t2: SAME 2 PLAYER reachable from home", bjoined.contains("SAME 2 PLAYER"), bjoined)
 	_check("t2: NEARBY reachable from home", bjoined.contains("NEARBY"), bjoined)
 	_check("t2: no standalone PLAY button step", not _has_exact_button(home, "PLAY") and not _has_exact_button(home, "▶  PLAY"), bjoined)
-	_check("t2: no gems currency anywhere", not alljoined.contains("GEM") and not alljoined.contains("💎"), alljoined)
+	# v10.4: gems are a REAL currency now (user 2026-12-05, like the
+	# reference video) — the pin flips: the gem pill must show the
+	# real Save.gems balance, never an invented number.
+	_check("t2: gem pill shows the real Save.gems balance",
+		home._gems_label.text == home._fmt(Save.gems), home._gems_label.text)
 	_check("t2: no chest slots anywhere", not alljoined.contains("CHEST"), alljoined)
 	# ---- T3: bottom nav ----
 	for tab in ["Friends", "Leaderboard", "Home", "Equipment", "Store"]:
@@ -244,18 +248,20 @@ func _run() -> void:
 			_check("t4: pressing the %s button emits its signal" % key, bool(seen[key]))
 	else:
 		_check("t4: home has the carrom_chosen signal", false)
-	# ---- T8: rich button colours (v4, user 2026-11-30: too much white) ----
-	# Every mode button carries its deep palette colour (read off the
-	# ThreeDButton's own top/bottom colours) — deep green Carrom, rich
-	# gold Freestyle, deep blue Friends, teal 2v2, orange-red Arena,
-	# deep wood for the second row — and NO button is cream/white:
+	# ---- T8: rich button colours (NEON, 2026-12-03 — supersedes the
+	# v4 deep palette) ----
+	# Every mode button carries its neon palette colour (read off the
+	# ThreeDButton's own top/bottom colours) — emerald Carrom, PURPLE
+	# Freestyle, Friends blue, RUBY RED 2v2, black+gold WORLD TOUR,
+	# dark glass for the second row — and NO button is cream/white:
 	# each top colour sits far from the old cream. Labels stay white
-	# on the deep colours (readable), and the white gloss edge is
-	# reduced so it cannot wash the colours out.
+	# on the deep colours (readable) — except WORLD TOUR, whose title
+	# is GOLD on the dark glass (the reference's black+gold) — and
+	# the white gloss edge is reduced so it cannot wash the colours out.
 	var palette := {
-		"Carrom": UiKit.TILE_GREEN, "Freestyle": UiKit.TILE_GOLD,
-		"Friends": UiKit.TILE_BLUE, "2v2": UiKit.TILE_TEAL,
-		"WORLD TOUR": UiKit.TILE_ORANGE,
+		"Carrom": UiKit.TILE_GREEN, "Freestyle": UiKit.TILE_PURPLE,
+		"Friends": UiKit.TILE_TEAL, "2v2": UiKit.TILE_RED,
+		"WORLD TOUR": UiKit.TILE_WOOD,
 		"SAME 2 PLAYER": UiKit.TILE_WOOD, "NEARBY": UiKit.TILE_WOOD,
 	}
 	var cream_top: Color = UiKit.TILE_CREAM["top"]
@@ -270,15 +276,19 @@ func _run() -> void:
 		_check("t8: %s top is its deep palette colour" % needle, top.is_equal_approx(pair["top"]), str(top))
 		_check("t8: %s bottom is its deep palette colour" % needle, bottom.is_equal_approx(pair["bottom"]), str(bottom))
 		_check("t8: %s is not cream (top far from the old cream)" % needle, _col_dist(top, cream_top) > 0.3, str(top))
-		_check("t8: %s label is white on the deep colour" % needle, (cbtn.get("text_color") as Color).is_equal_approx(Color.WHITE), str(cbtn.get("text_color")))
+		var want_label: Color = UiKit.GOLD if needle == "WORLD TOUR" else Color.WHITE
+		_check("t8: %s label is %s on the deep colour" % [needle, "gold" if needle == "WORLD TOUR" else "white"], (cbtn.get("text_color") as Color).is_equal_approx(want_label), str(cbtn.get("text_color")))
 		var border_sb = cbtn.get("_border_sb")
 		if border_sb != null:
-			_check("t8: %s white gloss edge is reduced (<= 0.2)" % needle, (border_sb as StyleBoxFlat).border_color.a <= 0.2, str((border_sb as StyleBoxFlat).border_color))
-	# The palette itself: the second-row wood is dark, and the five
+			# v10.4: the frame is the STRONG gold border (alpha 0.85),
+			# not the old faint 0.18 white gloss — the user wants the
+			# buttons popping. The check pins the gold frame itself.
+			_check("t8: %s has the strong gold frame" % needle, (border_sb as StyleBoxFlat).border_color.a >= 0.8 and (border_sb as StyleBoxFlat).border_color.r > (border_sb as StyleBoxFlat).border_color.g and (border_sb as StyleBoxFlat).border_color.g > (border_sb as StyleBoxFlat).border_color.b, str((border_sb as StyleBoxFlat).border_color))
+	# The palette itself: the second-row glass is dark, and the five
 	# mode colours are five distinct hues (no two tiles alike).
-	_check("t8: second-row wood tile is dark", (UiKit.TILE_WOOD["top"] as Color).get_luminance() < 0.45, str(UiKit.TILE_WOOD["top"]))
+	_check("t8: second-row glass tile is dark", (UiKit.TILE_WOOD["top"] as Color).get_luminance() < 0.45, str(UiKit.TILE_WOOD["top"]))
 	var tops: Array = []
-	for pair2 in [UiKit.TILE_GREEN, UiKit.TILE_GOLD, UiKit.TILE_BLUE, UiKit.TILE_TEAL, UiKit.TILE_ORANGE]:
+	for pair2 in [UiKit.TILE_GREEN, UiKit.TILE_PURPLE, UiKit.TILE_BLUE, UiKit.TILE_RED, UiKit.TILE_WOOD]:
 		tops.append(pair2["top"])
 	var distinct := true
 	for i in range(tops.size()):

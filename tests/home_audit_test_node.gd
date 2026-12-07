@@ -727,7 +727,7 @@ func _test_logo_board() -> void:
 			logo = n as PlayLogo
 		if n is TextureRect and n.name == "HomeArt":
 			art = n as TextureRect
-		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 300)):
+		if n is Control and n.get_parent() is CenterContainer and (n as Control).custom_minimum_size.is_equal_approx(Vector2(506, 320)):
 			spacer = n as Control
 	_check("audit logo: home art background present", art != null)
 	_check("audit logo: home art is the user's board art", art != null and art.texture != null and art.texture.resource_path == "res://art/bg_home_user.jpg", art.texture.resource_path if art != null and art.texture != null else "no art")
@@ -736,25 +736,24 @@ func _test_logo_board() -> void:
 	_check("audit logo: hero spacer present (old logo wrap's place)", spacer != null)
 	if spacer != null:
 		_check("audit logo: hero spacer does not eat taps", spacer.mouse_filter == Control.MOUSE_FILTER_IGNORE)
-	# The baked board's gold + ribbon, read off the art image itself.
-	var img := Image.new()
-	if img.load("res://art/bg_home_user.jpg") == OK:
+	# NEON (2026-12-03): the logo is a real transparent node
+	# (art/logo_neon.png), not baked into the background — so the
+	# crown/BMS gold + CARROM ribbon red are read off the LOGO image.
+	var logo_img := Image.new()
+	if logo_img.load("res://art/logo_neon.png") == OK:
 		var gold := 0
 		var red := 0
-		for y in range(100, 180):
-			for x in range(300, 420):
-				var c := img.get_pixel(x, y)
+		for y in range(0, 728):
+			for x in range(0, 790):
+				var c := logo_img.get_pixel(x, y)
 				if c.r > 0.7 and c.g > 0.43 and c.b < 0.55:
 					gold += 1
-		for y in range(330, 400):
-			for x in range(200, 520):
-				var c2 := img.get_pixel(x, y)
-				if c2.r > 0.47 and c2.g < 0.43 and c2.b < 0.43:
+				if c.r > 0.47 and c.g < 0.43 and c.b < 0.43:
 					red += 1
-		_check("audit logo: baked crown reads gold in the art", gold > 1000, str(gold))
-		_check("audit logo: baked ribbon reads red in the art", red > 2000, str(red))
+		_check("audit logo: crown + BMS read gold in the logo art", gold > 1000, str(gold))
+		_check("audit logo: CARROM ribbon reads red in the logo art", red > 2000, str(red))
 	else:
-		_check("audit logo: baked art image loads", false)
+		_check("audit logo: neon logo image loads", false)
 	var consts := (load("res://scripts/play_logo.gd") as GDScript).get_script_constant_map()
 	if consts.has("BMS_OUTLINE"):
 		var outline: Color = consts["BMS_OUTLINE"]

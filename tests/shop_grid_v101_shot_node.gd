@@ -5,8 +5,12 @@ extends Node
 ## at 720x1280 under Xvfb, to
 ## ~/workspace/carrom-prep/v101-renders/shopgrid/ for a human to
 ## compare against the video frame k_672.jpg:
-##   shop-boards.png    — Shop, Boards tab, 6 board cards (2 rows)
+##   shop-boards.png    — Shop, Boards tab, 7 board cards (3 rows)
 ##   shop-strikers.png  — Shop, Strikers tab, 7 striker cards (3 rows)
+##   shop-pucks.png     — Shop, Pucks tab, 6 puck sets (2 rows) +
+##                         Premium Puck Sets footer
+##   shop-currency.png  — Shop, COINS & GEMS tab: coin packs on top,
+##                        "BUY GEMS" heading, gem packs below (one page)
 ## Run: xvfb-run -a godot --resolution 720x1280 --path .
 ##      res://tests/shop_grid_v101_shot.tscn
 ## Exit 0 when both PNGs are written. The real save file is
@@ -77,6 +81,10 @@ func _run() -> void:
 	await _shot("shop-boards.png")
 	(shop as ShopScreen)._set_tab("strikers")
 	await _shot("shop-strikers.png")
+	(shop as ShopScreen)._set_tab("pucks")
+	await _shot("shop-pucks.png")
+	(shop as ShopScreen)._set_tab("currency")
+	await _shot("shop-currency.png")
 	shop.queue_free()
 	# Restore the real save.
 	Save.player_name = _orig["name"]

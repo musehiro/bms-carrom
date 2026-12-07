@@ -1,6 +1,17 @@
 class_name HomeScreen
 extends Control
 
+## NEON ROYAL ESPORTS ARENA (2026-12-03, user-confirmed — SUPERSEDES
+## the wood look and the v101 deep-red look): the home is rebuilt in
+## the neon theme ChatGPT designed and the user approved — dark
+## midnight-navy lounge background (art/bg_home_user.jpg, Flow),
+## the gold crown + BMS + red CARROM ribbon as a real transparent
+## logo node (art/logo_neon.png), neon mode colours (DISC POOL blue,
+## Carrom emerald, Freestyle PURPLE, Friends blue, 2v2 RUBY RED,
+## WORLD TOUR black+gold, second row dark glass), dark glass panels
+## and a navy nav bar with the gold Home tab. NO function changed —
+## every signal, value and flow is exactly as before; only the look.
+##
 ## Homepage (v12 home redesign, 2026-11-30, user request — match the
 ## earlier home look with OUR OWN original art): wooden
 ## background, top bar (avatar + level star, coins + shop, settings
@@ -28,16 +39,17 @@ extends Control
 ## a red "!" on the daily tile while the bonus is claimable, mode
 ## tiles with a main name + smaller gold sub-label (ThreeDButton
 ## .sub_text), and the avatar opens the profile screen.
-## Deliberately OMITTED: gems, chest slots (no such features exist
+## Deliberately OMITTED: chest slots (no such feature exists
 ## — never faked), level-gated modes (Arena/World Tour stay open to
 ## everyone as a MODE; v10-tourpass gates only the LATER World Tour
 ## STAGES, by tour wins + level, and says the requirement honestly
 ## on the locked card). The BMS Pass banner (v10-tourpass) is real:
 ## it opens the pass screen with live progress, never a fake.
 ##
-## Deliberately OMITTED from the reference (no fakes): gems (our game
-## has coins only — the v9 suite pins "no gems anywhere", and a gem
-## pill would invent an economy number) and level-gated modes
+## Gems (v10.4, user 2026-12-05 — like the reference video): the
+## premium currency, shown as a real balance in the top bar gem pill
+## (Save.gems, never invented). Deliberately OMITTED from the
+## reference (no fakes): level-gated modes
 ## (Arena/World Tour stay open to everyone as a MODE; v10-tourpass
 ## gates only the LATER World Tour STAGES, by tour wins + level, and
 ## says the requirement honestly on the locked card). The BMS Pass
@@ -74,7 +86,7 @@ extends Control
 
 ## P2-1: the game's version — ONE constant, the APK's real version
 ## (project.godot version/name "1.0", versionCode 2). Both footers
-## (here and AuthScreen) read HomeScreen.APP_VERSION; never hardcode
+## (here and EntryScreen) read HomeScreen.APP_VERSION; never hardcode
 ## a version string in a label again.
 const APP_VERSION := "1.0"
 
@@ -157,6 +169,7 @@ signal invite_send_chosen(player: Dictionary)
 signal group_invite_send_chosen(players: Array)
 
 var _coins_label: Label
+var _gems_label: Label # v10.4: top-bar gem pill shows the real Save.gems balance
 # v8 home audit: the content scrolls (see _ready) — the root VBox
 # keeps a viewport-height minimum so the hero still centres in the
 # slack on tall screens.
@@ -179,6 +192,7 @@ var _verify_box: PanelContainer
 var _verify_title: Label # v8.1: banner texts are dynamic (VERIFY GMAIL vs SAVE YOUR PROGRESS)
 var _verify_body: Label
 var _verify_btn: Button
+var _verify_play_icon: PlayIcon = null # v10.4: play triangle on SAVE WITH GOOGLE only (reference screenshot); hidden on VERIFY GMAIL
 var _ladder_box: VBoxContainer
 var _nav_friends_label: Label
 var _nav_friends_badge: Label = null # v9-home: red count badge, pending invites
@@ -213,17 +227,16 @@ var _selected_4p: Dictionary = {} # player id -> {id, name, level}
 func _ready() -> void:
 	UiKit.full_rect(self)
 	var bg := TextureRect.new()
-	# v8.5 home art: the background is the user's own home-page image
-	# (art/bg_home_user.jpg, 720x1280). It was built from his 830x1895
-	# mock with PIL: cover-cropped (y0=140, scale 0.8675) so nothing
-	# stretches, then every baked-in button / tile / ladder / nav /
-	# sign-in / banner region was blanked out with wood cloned from
-	# the image itself (donor band y 705-800, its caption text cleaned
-	# per-column) — the crown + BMS CARROM board, lantern and plant
-	# are the real art, kept. The live top bar, mode buttons, ladder,
-	# nav and banners sit on the plain wood exactly where they sat on
-	# bg_home_wood.jpg — the old wood stays the backdrop for the
-	# loading screen, matches and VS pairing.
+	# NEON ROYAL (2026-12-03, user-confirmed — supersedes the wood
+	# art): the background is the dark neon tournament lounge
+	# (art/bg_home_user.jpg, 720x1600, Flow Nano Banana 2.1) — midnight
+	# navy/purple walls, warm golden pendant lamps, golden trophies on
+	# dark shelves, green plants framing the sides, neon blue/purple LED
+	# strips, and the empty carrom board table in the centre. NO UI is
+	# baked in: the logo is a separate TextureRect (art/logo_neon.png,
+	# transparent) in the hero below, and every button, banner, nav and
+	# label is live code on top. The old wood art is backed up in
+	# workspace/carrom-prep/v104-backup/.
 	bg.name = "HomeArt"
 	bg.texture = preload("res://art/bg_home_user.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -231,11 +244,12 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(bg)
 	add_child(bg)
-	# v8.5 ambience (user request): the painted lantern flame flickers,
-	# the side leaves sway and two ants walk the wood below the board
-	# (HomeAmbient — code-drawn, one _draw, no textures or particles).
-	# It sits above the background and below every live control, and
-	# never eats taps.
+	# NEON (2026-12-03): the HomeAmbient layer stays (tests pin its
+	# presence + state), but it draws NOTHING on the neon home — the
+	# lounge photo carries its own light, and the old wood ambience
+	# (lantern flame, swaying leaves, ants) would read as dirt on the
+	# navy wall. It sits above the background and below every live
+	# control, and never eats taps.
 	var ambient := HomeAmbient.new()
 	ambient.name = "HomeAmbient"
 	UiKit.full_rect(ambient)
@@ -271,7 +285,9 @@ func _ready() -> void:
 	add_child(_scroll)
 	var root := VBoxContainer.new()
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 8)
+	# NEON fit (2026-12-03): 7 px, not 8 — the home must fit 1600 px
+	# without scrolling (see the fit note at _fit_root_height).
+	root.add_theme_constant_override("separation", 7)
 	_scroll.add_child(root)
 	_root = root
 	_fit_root_height()
@@ -286,7 +302,7 @@ func _ready() -> void:
 	avatar_wrap.custom_minimum_size = Vector2(64, 64)
 	top.add_child(avatar_wrap)
 	var avatar := PanelContainer.new()
-	avatar.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.83, 0.69, 0.22), Color(0.83, 0.69, 0.22), 28, 2))
+	avatar.add_theme_stylebox_override("panel", UiKit.panel_style(Color(1.0, 0.816, 0.267), Color(1.0, 0.816, 0.267), 28, 2))
 	var av_label := Label.new()
 	av_label.text = Save.player_name.substr(0, 1).to_upper()
 	av_label.add_theme_font_size_override("font_size", 28)
@@ -332,9 +348,9 @@ func _ready() -> void:
 	name_label.text = Save.player_name
 	name_label.add_theme_font_size_override("font_size", 24)
 	name_label.add_theme_color_override("font_color", UiKit.TEXT)
-	# Readability fix: the wood photo behind the top bar is light, so
-	# the white/gold name + level wash out — a dark shadow keeps them
-	# readable (same pattern as the match message banner).
+	# Readability: the name + level sit over the dark lounge photo —
+	# a dark shadow keeps the white/gold text readable (same pattern
+	# as the match message banner).
 	name_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	name_label.add_theme_constant_override("shadow_offset_x", 2)
 	name_label.add_theme_constant_override("shadow_offset_y", 2)
@@ -346,9 +362,48 @@ func _ready() -> void:
 	_level_label.add_theme_constant_override("shadow_offset_x", 2)
 	_level_label.add_theme_constant_override("shadow_offset_y", 2)
 	id_box.add_child(_level_label)
+	# v10.4: the name + level open the profile too, not just the
+	# avatar — the user taps the name. The labels ignore the mouse
+	# so the tap falls through to the id_box, which opens the
+	# profile on release (same as a button press).
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	id_box.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				profile_requested.emit())
 	top.add_child(id_box)
+	# Gems pill (v10.4, like the reference video top bar): a blue gem
+	# glyph + the real balance, then a green "+" that opens the shop.
+	var gems_pill := PanelContainer.new()
+	var gem_style := StyleBoxFlat.new()
+	gem_style.bg_color = Color(0.03, 0.08, 0.16, 0.95)
+	gem_style.border_color = Color(0.086, 0.549, 1.0) # #168CFF Friends blue
+	gem_style.set_border_width_all(2)
+	gem_style.set_corner_radius_all(24)
+	gems_pill.add_theme_stylebox_override("panel", gem_style)
+	gems_pill.custom_minimum_size = Vector2(0, 52)
+	top.add_child(gems_pill)
+	var gems_row := HBoxContainer.new()
+	gems_row.add_theme_constant_override("separation", 6)
+	gems_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	gems_pill.add_child(gems_row)
+	var gem_glyph := Label.new()
+	gem_glyph.text = "◆"
+	gem_glyph.add_theme_font_size_override("font_size", 22)
+	gem_glyph.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0)) # #00E5FF cyan
+	gems_row.add_child(gem_glyph)
+	_gems_label = Label.new()
+	_gems_label.add_theme_font_size_override("font_size", 24)
+	_gems_label.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0))
+	gems_row.add_child(_gems_label)
+	var gems_plus := UiKit.green_button("+", 30)
+	gems_plus.custom_minimum_size = Vector2(52, 52)
+	gems_plus.pressed.connect(func() -> void: open_shop.emit())
+	top.add_child(gems_plus)
 	# Coins pill: a coin glyph + the real balance, then a green "+"
-	# that opens the shop (reference top bar). No gems — coins only.
+	# that opens the shop (reference top bar).
 	var coins_pill := PanelContainer.new()
 	var pill_style := StyleBoxFlat.new()
 	pill_style.bg_color = Color(0.12, 0.07, 0.03, 0.95)
@@ -406,7 +461,7 @@ func _ready() -> void:
 	# save_progress_requested instead of opening the verify popup
 	# (see refresh()).
 	_verify_box = PanelContainer.new()
-	_verify_box.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.38, 0.26, 0.06, 0.97), UiKit.GOLD, 14, 2))
+	_verify_box.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, UiKit.GOLD, 14, 2)) # NEON: dark glass + gold (was brown-gold)
 	root.add_child(_verify_box)
 	var ver_v := VBoxContainer.new()
 	ver_v.add_theme_constant_override("separation", 4)
@@ -425,6 +480,11 @@ func _ready() -> void:
 	ver_btn.pressed.connect(_on_verify_button_pressed)
 	ver_v.add_child(ver_btn)
 	_verify_btn = ver_btn
+	# v10.4 home (reference screenshot): a play triangle left of the
+	# SAVE WITH GOOGLE label. The gold button keeps dark text, so the
+	# triangle is dark too; it shows only in the SAVE state (refresh()
+	# toggles it — VERIFY GMAIL has no icon).
+	_verify_play_icon = _attach_icon(ver_btn, "play", -1, 30.0, UiKit.DARK_TEXT)
 	# ---- OUT OF COINS banner (only at zero — points at the ad ladder) ----
 	_out_box = PanelContainer.new()
 	_out_box.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.45, 0.14, 0.12, 0.97), Color(0.95, 0.35, 0.25), 16, 2))
@@ -453,21 +513,18 @@ func _ready() -> void:
 	# The reference home has the big logo in the centre with icon
 	# buttons down both sides — gift + watch-ad on the left, aim
 	# assist + how to play on the right.
-	# v8.5 (user's own art): the crown + BMS CARROM board are BAKED
-	# INTO the background now (art/bg_home_user.jpg — the user's own
-	# home-page image, its baked-in buttons and dynamic text blanked
-	# out with wood cloned from the image itself). The code-drawn
-	# PlayLogo + HomeLogoBoard are gone from this screen — keeping
+	# NEON ROYAL (2026-12-03): the logo is a REAL node again — the
+	# Flow logo (gold crown + BMS + red CARROM ribbon, transparent
+	# PNG) in a 506x350 wrap, drawn at 380x350. It is NOT baked into
+	# the background (the v8.5 baked board is gone with the wood art),
+	# so the crown can never hide behind a banner. The code-drawn
+	# PlayLogo + HomeLogoBoard are still not on this screen — keeping
 	# them would double the logo — but the classes stay: PlayLogo is
 	# still used by the play menu, and HomeLogoBoard's geometry is
 	# still pinned by the test runner's pure checks.
-	# The centre of the hero is now an EMPTY 506x300 wrap, exactly
-	# the size the old logo wrap was: the baked board sits behind it
-	# in the background, and the hero height, the mode buttons and
-	# the bottom nav do not move (the home_logo_board pins measure
-	# them). The wrap stays mouse-transparent so taps pass through
-	# to nothing — the side icon columns are the only live controls
-	# in the hero row.
+	# The wrap stays mouse-transparent so taps pass through to
+	# nothing — the side icon columns are the only live controls in
+	# the hero row.
 	# The hero takes leftover height on tall screens, so the logo
 	# centres in the slack instead of leaving empty space below.
 	var hero := HBoxContainer.new()
@@ -478,7 +535,7 @@ func _ready() -> void:
 	left_col.add_theme_constant_override("separation", 8)
 	left_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	hero.add_child(left_col)
-	_daily_button = _icon_tile("gift", UiKit.TILE_GOLD, UiKit.DARK_TEXT)
+	_daily_button = _icon_tile("calendar", UiKit.TILE_GOLD, UiKit.DARK_TEXT)
 	_daily_button.pressed.connect(func() -> void: watch_ad_daily.emit())
 	left_col.add_child(_daily_button)
 	# v9-home: a red "!" on the daily tile while the bonus is ready
@@ -498,12 +555,32 @@ func _ready() -> void:
 	logo_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(logo_center)
 	var logo_wrap := Control.new()
-	# Empty spacer, exactly the old logo wrap's size (506x300): the
-	# baked board in the background fills this space, and the hero
-	# keeps its height so nothing below moves.
-	logo_wrap.custom_minimum_size = Vector2(506, 300)
+	# NEON ROYAL (2026-12-03): the logo is a REAL node now, not baked
+	# into the background — the Flow logo (gold crown + BMS + red
+	# CARROM ribbon, transparent PNG, 790x728) sits in this wrap, so
+	# the crown can never hide behind a banner again (the v10.4 crown
+	# bug was the baked board). The wrap is 506x320: the logo draws at
+	# 347x320 (its own aspect), centred. The hero keeps its height so
+	# nothing below moves. (320, not 350: the home must fit 1600 px
+	# without scrolling — see the fit note at _fit_root_height.)
+	logo_wrap.custom_minimum_size = Vector2(506, 320)
 	logo_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	logo_center.add_child(logo_wrap)
+	var logo_tex := TextureRect.new()
+	logo_tex.name = "NeonLogo"
+	logo_tex.texture = preload("res://art/logo_neon.png")
+	logo_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo_tex.anchor_left = 0.5
+	logo_tex.anchor_right = 0.5
+	logo_tex.anchor_top = 0.5
+	logo_tex.anchor_bottom = 0.5
+	logo_tex.offset_left = -173.5
+	logo_tex.offset_right = 173.5
+	logo_tex.offset_top = -160.0
+	logo_tex.offset_bottom = 160.0
+	logo_wrap.add_child(logo_tex)
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -534,9 +611,8 @@ func _ready() -> void:
 	var tiles := HBoxContainer.new()
 	tiles.add_theme_constant_override("separation", 12)
 	root.add_child(tiles)
-	# v101-home: the reference tile row is brown/gold wood tiles
-	# with a small icon, white title and yellow live value — the
-	# old purple/blue/teal tiles are gone, the values and signals
+	# NEON: the reference tile row is dark glass tiles with a small
+	# icon, white title and yellow live value — the values and signals
 	# are exactly the same.
 	var tile_rewards := _info_tile(tiles, "rewards", "Free Rewards", UiKit.TILE_WOOD, "gift")
 	tile_rewards.pressed.connect(func() -> void: watch_ad_daily.emit())
@@ -583,9 +659,9 @@ func _ready() -> void:
 	# longer a second line of the main label.
 	# v10 Disc Pool: the blue main-mode tile — pot all your pucks,
 	# no queen. No edge icons: the mini board owns the right end.
-	hero_col.add_child(_mode_tile("discpool", "DISC POOL", "Pot all your pucks", UiKit.TILE_BLUE, "", "", 28, false, Color.WHITE, 108, "discpool"))
-	hero_col.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "", "", 28, false, Color.WHITE, 108, "carrom"))
-	hero_col.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_GOLD, "", "", 28, false, Color.WHITE, 108, "freestyle"))
+	hero_col.add_child(_mode_tile("discpool", "DISC POOL", "Pick all your pucks", UiKit.TILE_BLUE, "", "", 28, false, Color.WHITE, 100, "discpool"))
+	hero_col.add_child(_mode_tile("carrom", "Carrom", "1 vs 1 — online", UiKit.TILE_GREEN, "", "", 28, false, Color.WHITE, 100, "carrom"))
+	hero_col.add_child(_mode_tile("freestyle", "Freestyle", "Play with a bot", UiKit.TILE_PURPLE, "", "", 28, false, Color.WHITE, 100, "freestyle"))
 	# v101-home: the reference home's right edge — SPIN wheel +
 	# victory chest, stacked beside the heroes. SPIN opens the real
 	# Lucky Shot spin; the chest opens the real chests screen and
@@ -620,19 +696,24 @@ func _ready() -> void:
 	var mode_row2 := HBoxContainer.new()
 	mode_row2.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row2)
-	mode_row2.add_child(_mode_tile("friends", "Friends", "Invite & play", UiKit.TILE_BLUE, "group", ""))
-	mode_row2.add_child(_mode_tile("doubles", "2v2", "Doubles — online", UiKit.TILE_TEAL, "people", "group"))
+	mode_row2.add_child(_mode_tile("friends", "Friends", "Invite & play", UiKit.TILE_TEAL, "group", ""))
+	mode_row2.add_child(_mode_tile("doubles", "2v2", "Doubles — online", UiKit.TILE_RED, "people", "group"))
 	var mode_row3 := HBoxContainer.new()
 	mode_row3.add_theme_constant_override("separation", 12)
 	mode_row3.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(mode_row3)
-	var arena := _mode_tile("arena", "WORLD TOUR", "Pick a stage to play", UiKit.TILE_ORANGE, "trophy", "")
+	var arena := _mode_tile("arena", "WORLD TOUR", "Press to play now", UiKit.TILE_WOOD, "trophy", "")
 	arena.custom_minimum_size = Vector2(380, 96)
 	arena.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	# NEON: WORLD TOUR is black+gold in the reference (dark glass face,
+	# gold frame, GOLD title) — the tile_button default is white text,
+	# so re-set the colours with a gold label (set_colors redraws).
+	if arena is ThreeDButton:
+		(arena as ThreeDButton).set_colors(UiKit.TILE_WOOD["top"], UiKit.TILE_WOOD["bottom"], UiKit.TILE_WOOD["lip"], UiKit.GOLD)
 	mode_row3.add_child(arena)
-	# ---- Second row: same-level + nearby (deep wood, not cream —
+	# ---- Second row: same-level + nearby (dark glass, not cream —
 	# user 2026-11-30: the cream pills were too light; white text
-	# + gold star on the dark wood now) ----
+	# + gold star on the dark glass now) ----
 	var mode_row4 := HBoxContainer.new()
 	mode_row4.add_theme_constant_override("separation", 12)
 	root.add_child(mode_row4)
@@ -642,7 +723,7 @@ func _ready() -> void:
 	# The daily bonus + free coins used to share a row here; they now
 	# live as icon tiles flanking the logo (hero row above).
 	var ladder_panel := PanelContainer.new()
-	ladder_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.10, 0.06, 0.97), UiKit.GOLD, 14, 1))
+	ladder_panel.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, UiKit.GOLD, 14, 1))
 	root.add_child(ladder_panel)
 	_ladder_box = VBoxContainer.new()
 	_ladder_box.add_theme_constant_override("separation", 6)
@@ -654,7 +735,7 @@ func _ready() -> void:
 	_xp_bar.show_percentage = false
 	_xp_bar.custom_minimum_size = Vector2(0, 14)
 	var bg_style := StyleBoxFlat.new()
-	bg_style.bg_color = Color(0.03, 0.22, 0.24, 0.9)
+	bg_style.bg_color = Color(0.106, 0.153, 0.259, 0.9) # NEON #1B2742 (was teal)
 	bg_style.set_corner_radius_all(7)
 	_xp_bar.add_theme_stylebox_override("background", bg_style)
 	var fill := StyleBoxFlat.new()
@@ -702,7 +783,7 @@ func _ready() -> void:
 	add_child(footer)
 	# ---- Banner-ad slot (bottom; the native banner covers it on Android) ----
 	var banner_slot := PanelContainer.new()
-	banner_slot.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.80, 0.86, 0.84, 0.4), 10, 1))
+	banner_slot.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(1.0, 0.788, 0.290, 0.4), 10, 1))
 	banner_slot.custom_minimum_size = Vector2(0, 96)
 	banner_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	footer.add_child(banner_slot)
@@ -723,8 +804,8 @@ func _ready() -> void:
 	# HBox gives every tab the same height.)
 	var nav_bar := PanelContainer.new()
 	var nav_bar_style := StyleBoxFlat.new()
-	nav_bar_style.bg_color = Color(0.20, 0.05, 0.08, 0.97)
-	nav_bar_style.border_color = Color(0.83, 0.69, 0.22, 0.6)
+	nav_bar_style.bg_color = Color(0.063, 0.094, 0.169, 0.97) # NEON #10182B (was deep-red)
+	nav_bar_style.border_color = Color(1.0, 0.788, 0.290, 0.6) # NEON gold #FFC94A
 	nav_bar_style.set_border_width_all(1)
 	nav_bar_style.set_corner_radius_all(16)
 	nav_bar_style.content_margin_left = 4
@@ -781,6 +862,13 @@ func _fit_root_height() -> void:
 	# root minimum is the viewport minus 216 — the hero still grows
 	# into the slack on tall screens, and when the banners push the
 	# content taller the ScrollContainer takes over.
+	# NEON fit (2026-12-03): the linked home (no SAVE banner) must fit
+	# 1384 px without scrolling, like the reference — the first neon
+	# render overflowed by 71 px (XP bar + version row below the
+	# fold). The budget is held by: logo wrap 320 (not 350), hero
+	# modes 100 (not 108), mode rows 90 (not 96), root separation 7
+	# (not 8). If a future change pushes the content past 1384, the
+	# home scrolls — re-check the render, don't just accept it.
 	_root.custom_minimum_size = Vector2(0, maxf(0.0, vp.get_visible_rect().size.y - 216.0))
 
 func refresh() -> void:
@@ -788,6 +876,7 @@ func refresh() -> void:
 	# the rollover; no-op when the season is already current).
 	BmsPass.ensure_season()
 	_coins_label.text = _fmt(Save.coins)
+	_gems_label.text = _fmt(Save.gems)
 	_level_label.text = "Lv %d · %s" % [Save.level(), Save.rank_name()]
 	_level_star_label.text = str(Save.level())
 	_xp_bar.value = Save.xp_into_level()
@@ -830,6 +919,9 @@ func refresh() -> void:
 		_verify_box.visible = true
 	else:
 		_verify_box.visible = false
+	# v10.4: the play triangle shows only on SAVE WITH GOOGLE.
+	if _verify_play_icon != null:
+		_verify_play_icon.visible = _verify_box.visible and _verify_btn.text == "SAVE WITH GOOGLE"
 	# v8.2: footer pill follows the account — SIGN IN with no
 	# account, SIGN OUT with one. Never both, never neither. An
 	# anonymous guest never sees SIGN OUT (there is nothing to sign
@@ -840,7 +932,7 @@ func refresh() -> void:
 	if Save.can_claim_daily():
 		_daily_button.visible = true
 		_daily_label.visible = true
-		_daily_label.text = "DAILY +%d" % Save.daily_bonus_amount()
+		_daily_label.text = "DAILY %s" % Save.daily_bonus_text()
 	else:
 		_daily_button.visible = false
 		_daily_label.visible = false
@@ -880,7 +972,7 @@ func _update_tile_values() -> void:
 	var rewards_label: Label = _tile_value_labels.get("rewards")
 	if rewards_label != null:
 		if Save.can_claim_daily():
-			rewards_label.text = "Collect now! +%d" % Save.daily_bonus_amount()
+			rewards_label.text = "Collect now! %s" % Save.daily_bonus_text()
 		else:
 			rewards_label.text = "Next in %s" % format_countdown(seconds_until_next_daily(Time.get_datetime_dict_from_system()))
 	var coins_label: Label = _tile_value_labels.get("coins")
@@ -1143,7 +1235,7 @@ func _refresh_invite_box() -> void:
 	else:
 		for inv in incoming:
 			var card := PanelContainer.new()
-			card.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, UiKit.GOLD, 12, 1))
+			card.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.106, 0.153, 0.259), Color(0.086, 0.549, 1.0), 12, 2))
 			body.add_child(card)
 			var vb := VBoxContainer.new()
 			vb.add_theme_constant_override("separation", 6)
@@ -1174,7 +1266,9 @@ func _refresh_invite_box() -> void:
 	# each person shows ✓ accepted or • still waiting, and one CANCEL
 	# button abandons the whole group (Friends.cancel_invite).
 	if not Friends.outgoing.is_empty():
-		body.add_child(UiKit.muted_label("WAITING FOR…", 17))
+		var waiting := UiKit.muted_label("WAITING FOR…", 17)
+		waiting.add_theme_color_override("font_color", UiKit.GOLD_LIGHT) # pending badge gold
+		body.add_child(waiting)
 		var sent_groups := {}
 		var sent_order: Array = []
 		for inv in Friends.outgoing:
@@ -1220,7 +1314,7 @@ func _refresh_invite_box() -> void:
 	# the player opened this tab.
 	for req in Friends.friend_requests_incoming:
 		var rcard := PanelContainer.new()
-		rcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, UiKit.GOLD, 12, 1))
+		rcard.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.106, 0.153, 0.259), Color(0.086, 0.549, 1.0), 12, 2))
 		body.add_child(rcard)
 		var rvb := VBoxContainer.new()
 		rvb.add_theme_constant_override("separation", 6)
@@ -1261,7 +1355,7 @@ func _refresh_invite_box() -> void:
 	else:
 		for f in shown_friends:
 			var fcard := PanelContainer.new()
-			fcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.83, 0.69, 0.22, 0.35), 12, 1))
+			fcard.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.106, 0.153, 0.259), Color(0.086, 0.549, 1.0), 12, 2))
 			body.add_child(fcard)
 			var frow := HBoxContainer.new()
 			frow.add_theme_constant_override("separation", 10)
@@ -1281,7 +1375,9 @@ func _refresh_invite_box() -> void:
 			frow.add_child(finv)
 	# Sent friend requests still waiting for an answer.
 	if not Friends.friend_requests_outgoing.is_empty():
-		body.add_child(UiKit.muted_label("FRIEND REQUESTS SENT — WAITING…", 17))
+		var sent_head := UiKit.muted_label("FRIEND REQUESTS SENT — WAITING…", 17)
+		sent_head.add_theme_color_override("font_color", UiKit.GOLD_LIGHT) # pending badge gold
+		body.add_child(sent_head)
 		for req in Friends.friend_requests_outgoing:
 			var wrow := HBoxContainer.new()
 			wrow.add_theme_constant_override("separation", 10)
@@ -1324,7 +1420,7 @@ func _refresh_invite_box() -> void:
 		body.add_child(search_err)
 	for player in _search_results:
 		var pcard := PanelContainer.new()
-		pcard.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.PANEL, Color(0.83, 0.69, 0.22, 0.35), 12, 1))
+		pcard.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.106, 0.153, 0.259), Color(0.086, 0.549, 1.0), 12, 2))
 		body.add_child(pcard)
 		var prow := HBoxContainer.new()
 		prow.add_theme_constant_override("separation", 10)
@@ -1457,7 +1553,7 @@ func _build_ladder() -> void:
 		if capped or i + 1 < current:
 			# Done: dimmed, ticked.
 			style.bg_color = Color(0.10, 0.28, 0.30)
-			style.border_color = Color(0.83, 0.69, 0.22, 0.25)
+			style.border_color = Color(1.0, 0.816, 0.267, 0.25)
 			style.set_border_width_all(1)
 			label.text = "✓ " + chip_text
 			label.add_theme_color_override("font_color", UiKit.MUTED)
@@ -1503,7 +1599,7 @@ func _on_sign_out_pressed() -> void:
 ## edge of a button, vertically centred (same pattern as the play
 ## menu's _attach_icon, plus the centred case for icon-only tiles).
 ## Icons are mouse-transparent so taps still hit the button.
-func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = Color.WHITE) -> void:
+func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = Color.WHITE) -> PlayIcon:
 	var ic := PlayIcon.new()
 	ic.kind = kind
 	ic.icon_color = col
@@ -1528,6 +1624,7 @@ func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = 
 		ic.offset_left = -px * 0.5
 		ic.offset_right = px * 0.5
 	btn.add_child(ic)
+	return ic
 
 ## v9-home: one tile of the row above the modes — a chunky 3D tile
 ## with an empty text (ThreeDButton draws nothing for it) and a
@@ -1539,7 +1636,7 @@ func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = 
 ## button text stays empty on purpose: the existing suites join
 ## button texts to find mode/nav buttons, and a tile titled "Free
 ## Coins" must never be mistaken for the hero's free-coins tile.
-## v101-home: the tile row is the reference's brown/gold wood tiles
+## NEON: the tile row is the reference's dark glass tiles
 ## with a strong gold frame (the mode buttons keep their faint gold
 ## edge — the home-redesign suite pins it — but the tiles are not
 ## pinned there, so they take the full gold frame). Tiles are 84 px
@@ -1549,7 +1646,7 @@ func _attach_icon(btn: Button, kind: String, side: int, px: float, col: Color = 
 func _info_tile(parent: Control, tile_id: String, title: String, pair: Dictionary, icon_kind: String = "") -> Button:
 	var b := UiKit.tile_button("", 18, pair)
 	if b is ThreeDButton:
-		(b as ThreeDButton).edge_color = Color(0.83, 0.69, 0.22, 0.85)
+		(b as ThreeDButton).edge_color = Color(1.0, 0.816, 0.267, 0.85)
 		(b as ThreeDButton).edge_width = 3.0
 	b.custom_minimum_size = Vector2(0, 84)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1559,6 +1656,12 @@ func _info_tile(parent: Control, tile_id: String, title: String, pair: Dictionar
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(vb)
+	# NEON fit (2026-12-03): the button's 9 px lip eats the bottom of
+	# the face — the value line was clipped by it (parent's own eyes
+	# on the neon render). Shift the content up 5 px so it centres in
+	# the FACE (75 px), not the whole button (84 px).
+	vb.offset_top = -5.0
+	vb.offset_bottom = -5.0
 	b.add_child(vb)
 	if icon_kind != "":
 		var ic := PlayIcon.new()
@@ -1649,20 +1752,21 @@ func _side_label() -> Label:
 ## v101-home: `height` is the tile height (heroes are 108, the rest
 ## 96) and `mini_board` ("discpool" / "carrom" / "freestyle") pins
 ## a small tilted board illustration to the tile's right end — the
-## reference home's signature detail. Every mode tile gets the
-## reference's gold corner brackets + a faint gold frame (the frame
-## stays at alpha 0.2: the home-redesign suite pins the mode
-## buttons' edge alpha <= 0.2).
-func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE, height: int = 96, mini_board: String = "") -> Button:
+## reference home's signature detail. Every mode tile gets a STRONG
+## gold frame (v10.4: alpha 0.85 — the reference frame is a thick
+## bright gold border). The gold corner brackets are OFF (user
+## 2026-12-03: on the phone they read as stray line pieces on the
+## buttons — "ඉරි කෑලි වගේ"), so the face stays clean gloss only.
+func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary, icon_left: String, icon_right: String, font_size: int = 24, dark_text: bool = false, icon_col: Color = Color.WHITE, height: int = 90, mini_board: String = "") -> Button:
 	var b: Button
 	if dark_text:
 		b = UiKit.cream_tile(title, font_size)
 	else:
 		b = UiKit.tile_button(title, font_size, pair)
 	if b is ThreeDButton:
-		(b as ThreeDButton).corner_accent = true
-		(b as ThreeDButton).edge_color = Color(0.83, 0.69, 0.22, 0.2)
-		(b as ThreeDButton).edge_width = 2.0
+		(b as ThreeDButton).corner_accent = false
+		(b as ThreeDButton).edge_color = Color(1.0, 0.816, 0.267, 0.85)
+		(b as ThreeDButton).edge_width = 3.5
 	if sub != "" and b is ThreeDButton:
 		(b as ThreeDButton).sub_text = sub
 	b.custom_minimum_size = Vector2(0, height)
@@ -1671,7 +1775,7 @@ func _mode_tile(button_id: String, title: String, sub: String, pair: Dictionary,
 	if icon_left != "":
 		_attach_icon(b, icon_left, -1, 52.0, icon_col)
 	if icon_right != "":
-		# The same-level star stays gold even on the dark wood tile.
+		# The same-level star stays gold even on the dark glass tile.
 		var rc := Color(1.0, 0.85, 0.40) if icon_right == "star" else icon_col
 		_attach_icon(b, icon_right, 1, 52.0, rc)
 	if mini_board != "":
@@ -1787,14 +1891,26 @@ func _open_settings_popup() -> void:
 	# Look pass (v10.1): 420 px tall left ~85 px of dead space under
 	# the credit line — the content (ribbon + 3 x 68 px buttons +
 	# footer + gaps + margins) is ~335 px. 350 fits with slack.
-	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 350))
+	# v10.4 NEON (reference settings.png): dim #030610 at 75%.
+	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 350), Color(0.012, 0.024, 0.063, 0.75))
 	add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sound_btn := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 22)
 	sound_btn.custom_minimum_size = Vector2(0, 68)
+	# Neon toggle (spec): ON is blue, OFF is grey #39445A.
+	var style_sound := func() -> void:
+		var tb := sound_btn as ThreeDButton
+		if tb == null:
+			return
+		if Save.sound_on:
+			tb.set_colors(UiKit.TILE_BLUE["top"], UiKit.TILE_BLUE["bottom"], UiKit.TILE_BLUE["lip"], Color.WHITE)
+		else:
+			tb.set_colors(Color(0.224, 0.267, 0.353), Color(0.180, 0.216, 0.282), Color(0.137, 0.169, 0.220), Color.WHITE)
+	style_sound.call()
 	sound_btn.pressed.connect(func() -> void:
 		_on_sound_pressed()
-		sound_btn.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF")
+		sound_btn.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF"
+		style_sound.call())
 	box.add_child(sound_btn)
 	var howto := UiKit.gold_button("HOW TO PLAY", 22)
 	howto.custom_minimum_size = Vector2(0, 68)

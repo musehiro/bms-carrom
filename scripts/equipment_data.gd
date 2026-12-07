@@ -11,12 +11,13 @@ extends RefCounted
 ##    the turn timer in solo/tour matches (online turns stay fixed
 ##    at 20 s for fairness — see MatchScreen._shot_time). The bars
 ##    on the Equipment screen show exactly those numbers.
-##  * Pucks / Trails / Pockets: COSMETIC ONLY, labelled so on every
-##    card. Pucks change only the SHINE (gloss) on the pieces — the
-##    pieces stay white / black / red, per Buddhika's 2026-11-27
-##    one-colour rule, which BoardView.piece_palette pins in tests.
-##    Trails draw a fading trail behind a moving striker. Pockets
-##    change the pocket rim colour. None of them touches gameplay.
+##  * Pucks: COSMETIC ONLY, labelled so on every card. A puck SET
+##    colours both pieces (light face + dark face, art/puck_*.png)
+##    — each piece stays one solid colour, and the queen stays red
+##    whatever the set (BoardView.piece_palette pins the Classic
+##    set's colours in tests). Trails draw a fading trail behind a
+##    moving striker. Pockets change the pocket rim colour. None of
+##    them touches gameplay.
 ## Unlock: coins only, through Save.spend_coins. No real money,
 ## no second currency, no chest gating (chests pay coins — see
 ## Chests — so a chest win can fund an unlock, but no item is
@@ -51,17 +52,34 @@ static func striker_rarity(striker_id: String) -> String:
 ## Puck finishes. gloss_mult scales the gloss patch alpha, spec_mult
 ## scales the specular dot alpha, gloss_rad_mult scales the gloss
 ## patch radius. Base piece colours NEVER change (see the header).
+## Puck SETS (boss, 2026-12-06 08:33 — discs get the same
+## what-you-see-is-what-you-buy treatment as boards/strikers).
+## Each set colours BOTH pieces: "white" is the set's light face,
+## "black" is the set's dark face. Each piece stays ONE solid
+## colour (the 2026-11-27 one-colour rule still holds per piece —
+## no two-tone pieces); the queen stays red whatever the set.
+## The shop's PUCKS tab sells these sets; the art (art/puck_*.png)
+## shows the pair, and BoardView draws the same colours in-game.
+## gloss_mult stays 1.0: shine is the same on every set.
 const PUCKS := [
-	{"id": "classic", "name": "Classic Gloss", "desc": "The standard shine on white and black pieces.", "price": 0, "rarity": "Classic",
+	{"id": "classic", "name": "Classic Set", "desc": "The standard white and black pieces.", "price": 0, "level": 1, "rarity": "Classic",
+		"white": Color(0.97, 0.97, 0.95), "black": Color(0.05, 0.05, 0.06),
 		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
-	{"id": "pearl", "name": "Pearl Shine", "desc": "A brighter, wider shine. Same white and black pieces.", "price": 600, "rarity": "Rare",
-		"gloss_mult": 1.6, "spec_mult": 1.4, "gloss_rad_mult": 1.3},
-	{"id": "matte", "name": "Matte Club", "desc": "Almost no shine — flat, quiet pieces. Same colours.", "price": 1200, "rarity": "Rare",
-		"gloss_mult": 0.0, "spec_mult": 0.35, "gloss_rad_mult": 1.0},
-	{"id": "mirror", "name": "Mirror Polish", "desc": "Maximum shine and sparkle. Same white and black pieces.", "price": 3000, "rarity": "Elite",
-		"gloss_mult": 2.0, "spec_mult": 1.8, "gloss_rad_mult": 1.4},
-	{"id": "vintage", "name": "Vintage Soft", "desc": "A soft, muted shine, like an old club set.", "price": 6000, "rarity": "Elite",
-		"gloss_mult": 0.5, "spec_mult": 0.6, "gloss_rad_mult": 0.9},
+	{"id": "ember", "name": "Ember Set", "desc": "Burning red pieces, dark as coal.", "price": 1500, "level": 1, "rarity": "Rare",
+		"white": Color(0.92, 0.16, 0.16), "black": Color(0.07, 0.06, 0.06),
+		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
+	{"id": "ocean", "name": "Ocean Set", "desc": "Deep blue pieces, dark as the sea.", "price": 2500, "level": 1, "rarity": "Rare",
+		"white": Color(0.20, 0.50, 1.0), "black": Color(0.06, 0.06, 0.08),
+		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
+	{"id": "neon", "name": "Violet Set", "desc": "Glowing violet pieces, dark as night.", "price": 5000, "level": 1, "rarity": "Elite",
+		"white": Color(0.55, 0.25, 0.95), "black": Color(0.05, 0.05, 0.06),
+		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
+	{"id": "royal_gold", "name": "Royal Gold Set", "desc": "Bright gold pieces, dark as night.", "price": 9000, "level": 1, "rarity": "Elite",
+		"white": Color(1.0, 0.80, 0.30), "black": Color(0.05, 0.05, 0.06),
+		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
+	{"id": "rose", "name": "Rose Set", "desc": "Soft pink pieces, dark as night.", "price": 12000, "level": 1, "rarity": "Elite",
+		"white": Color(1.0, 0.70, 0.80), "black": Color(0.05, 0.05, 0.06),
+		"gloss_mult": 1.0, "spec_mult": 1.0, "gloss_rad_mult": 1.0},
 ]
 
 ## Striker trails. "none" is the default (no trail drawn).

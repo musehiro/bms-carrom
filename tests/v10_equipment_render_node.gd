@@ -6,7 +6,7 @@ extends Node
 ## ~/workspace/carrom-prep/v10-renders/equipment/ :
 ##   equipment-strikers.png — Equipment screen, Strikers tab
 ##   match-board-equipped.png — board with the equipped set
-##     (golden striker, pearl finish, gold trail mid-slide,
+##     (golden striker, ember puck set, gold trail mid-slide,
 ##     gold-rim pockets) + aim guide
 ##   profile-equipped-set.png — Profile screen, equipped set row
 ## Run: xvfb-run -a godot --resolution 720x1280 --path .
@@ -22,8 +22,8 @@ func _ready() -> void:
 	Save.coins = 5000
 	Save.owned_strikers = ["classic", "golden"]
 	Save.equipped_striker = "golden"
-	Save.owned_pucks = ["classic", "pearl"]
-	Save.equipped_puck = "pearl"
+	Save.owned_pucks = ["classic", "ember"]
+	Save.equipped_puck = "ember"
 	Save.owned_trails = ["none", "gold"]
 	Save.equipped_trail = "gold"
 	Save.owned_pockets = ["classic", "gold"]
