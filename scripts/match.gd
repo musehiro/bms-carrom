@@ -2234,6 +2234,9 @@ func _cancel_unstarted_match() -> void:
 	var box: VBoxContainer = pop["box"]
 	box.add_child(UiKit.body_label("\n".join(lines), 24))
 	var home := UiKit.dark_button("HOME", 26)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	home.custom_minimum_size = Vector2(420, 96)
 	box.add_child(home)
 	pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
 	home.pressed.connect(func() -> void: exit_to_home.emit())
@@ -2467,6 +2470,11 @@ func _show_result() -> void:
 		box.add_child(UiKit.body_label("\n".join(lines), 24))
 		var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
 		var home := UiKit.dark_button("HOME", 26)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		again.custom_minimum_size = Vector2(420, 96)
+		home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		home.custom_minimum_size = Vector2(420, 96)
 		box.add_child(again)
 		box.add_child(home)
 		pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
@@ -2774,6 +2782,11 @@ func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, 
 	box.add_child(brand_l)
 	var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
 	var home := UiKit.dark_button("HOME", 26)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	again.custom_minimum_size = Vector2(420, 96)
+	home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	home.custom_minimum_size = Vector2(420, 96)
 	box.add_child(again)
 	box.add_child(home)
 	pop["close"].pressed.connect(func() -> void: _exit_result_home())
@@ -3814,6 +3827,13 @@ func _on_pause_pressed() -> void:
 	var resume := UiKit.gold_button("RESUME", 28)
 	var sound := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 24)
 	var forfeit := UiKit.dark_button("FORFEIT MATCH", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	resume.custom_minimum_size = Vector2(420, 96)
+	sound.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	sound.custom_minimum_size = Vector2(420, 96)
+	forfeit.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	forfeit.custom_minimum_size = Vector2(420, 96)
 	box.add_child(resume)
 	box.add_child(sound)
 	box.add_child(forfeit)

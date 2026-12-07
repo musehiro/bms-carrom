@@ -367,16 +367,16 @@ func _test_entry_spacer_and_google_sub() -> void:
 		root != null and root.get_child_count() > 0 and (root.get_child(0) is Control)
 		and (root.get_child(0) as Control).size_flags_vertical & Control.SIZE_EXPAND_FILL != 0)
 
-## (h) Settings: the popup is 350 px tall (content ~335 px), not
-## 420 px with ~85 px of dead space underneath.
+## (h) Settings: the popup is 440 px tall (v10.7: the 3 buttons are
+## now 96 tall, content ~425 px), not 350 px with the buttons cut off.
 func _test_settings_size() -> void:
 	var home := HomeScreen.new()
 	_stage.add_child(home)
 	await _frames(2)
 	home._open_settings_popup()
 	await _frames(2)
-	var win := _find_panel_with_min_size(home, Vector2(560, 350))
-	_check("lookpass: settings popup is 350 px tall", win != null)
+	var win := _find_panel_with_min_size(home, Vector2(560, 440))
+	_check("lookpass: settings popup is 440 px tall", win != null)
 
 ## (l) Profile: the avatar keeps its 110x110 square (SHRINK_CENTER
 ## in the row) instead of stretching to the row height.

@@ -2043,6 +2043,22 @@ func _test_perf_fixes() -> void:
 	# (ads are registration-only) and read it as a dead button —
 	# the failure toast now says plainly to link Google.
 	_check("guest ad: failed solo/double ad tells guest to link Google", main_src.contains("Link Google to earn coins from ads"))
+	# v10.7 (Dec 7, boss): every other thin long button gets the same
+	# Disc Pool size — centred, 420 wide, 96 tall. Pin the count so a
+	# future thin button stands out: main 22, match 8, home 9,
+	# entry 5, bms_pass 1.
+	_check("buttons v10.7: main has 22 centred 420x96 buttons", main_src.count("custom_minimum_size = Vector2(420, 96)") == 22)
+	_check("buttons v10.7: match has 8 centred 420x96 buttons", _read_text_file("res://scripts/match.gd").count("custom_minimum_size = Vector2(420, 96)") == 8)
+	_check("buttons v10.7: home has 9 centred 420x96 buttons", _read_text_file("res://scripts/home.gd").count("custom_minimum_size = Vector2(420, 96)") == 9)
+	_check("buttons v10.7: entry has 5 centred 420x96 buttons", _read_text_file("res://scripts/entry_screen.gd").count("custom_minimum_size = Vector2(420, 96)") == 5)
+	_check("buttons v10.7: bms pass back is centred 420x96", _read_text_file("res://scripts/bms_pass_screen.gd").contains("back.custom_minimum_size = Vector2(420, 96)"))
+	# v10.7: popups that grew taller buttons grew taller too, so the
+	# bottom button is never cut off.
+	_check("buttons v10.7: settings popup is 440 tall", _read_text_file("res://scripts/home.gd").contains("popup_window(\"SETTINGS\", Vector2(560, 440)"))
+	_check("buttons v10.7: aim-assist popup is 580 tall", main_src.contains("popup_window(\"AIM-ASSIST — EASY MODE\", Vector2(580, 580))"))
+	_check("buttons v10.7: free-coins popup is 700 tall", main_src.contains("popup_window(\"FREE COINS\", Vector2(580, 700))"))
+	_check("buttons v10.7: daily-rewards popup is 500 tall", main_src.contains("popup_window(\"DAILY REWARDS\", Vector2(600, 500))"))
+	_check("buttons v10.7: match-lobby popup is 680 tall", main_src.contains("popup_window(\"MATCH LOBBY\", Vector2(560, 680))"))
 	# F12: low-end GPU classifier (pure function — real assertions).
 	# Adapter strings use the real GL_RENDERER form ("Adreno (TM) 710").
 	_check("perf: Adreno 710 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 710"))

@@ -125,7 +125,9 @@ func _ready() -> void:
 	_status_line.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	root.add_child(_status_line)
 	var back := UiKit.dark_button("←  BACK", 24)
-	back.custom_minimum_size = Vector2(0, 64)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.custom_minimum_size = Vector2(420, 96)
 	back.pressed.connect(func() -> void: go_back.emit())
 	root.add_child(back)
 	refresh()

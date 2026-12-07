@@ -742,21 +742,33 @@ func _show_link_sheet() -> void:
 	err.visible = false
 	box.add_child(err)
 	var google_btn := UiKit.gold_button("Continue with Google", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	google_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	google_btn.custom_minimum_size = Vector2(420, 96)
 	google_btn.pressed.connect(_on_link_google_pressed)
 	box.add_child(google_btn)
 	# v10.4: the Facebook link — same sheet, browser-only (Facebook
 	# has no native chooser). The sheet grows by one button row
 	# (~60 px); label + 3 buttons still fit the 420 px popup.
 	var facebook_btn := UiKit.gold_button("Continue with Facebook", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	facebook_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	facebook_btn.custom_minimum_size = Vector2(420, 96)
 	facebook_btn.pressed.connect(_on_link_facebook_pressed)
 	box.add_child(facebook_btn)
 	var signin_btn := UiKit.dark_button("Sign in instead", 22)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	signin_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	signin_btn.custom_minimum_size = Vector2(420, 96)
 	signin_btn.visible = false
 	signin_btn.pressed.connect(func() -> void:
 		_close_link_sheet()
 		_on_sign_in_requested())
 	box.add_child(signin_btn)
 	var cancel_btn := UiKit.dark_button("Cancel", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	cancel_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cancel_btn.custom_minimum_size = Vector2(420, 96)
 	cancel_btn.pressed.connect(_close_link_sheet)
 	box.add_child(cancel_btn)
 	(pop["close"] as Button).pressed.connect(_close_link_sheet)
@@ -1356,6 +1368,9 @@ func _join_invite_room(group_id: String, mode: String, stake: int, is_inviter: b
 	box.add_child(UiKit.body_label("Your stake ◉ %d — it is only taken when the match starts." % stake, 18))
 	_search_bot_button = null # no BOT fallback for a friend invite
 	var cancel := UiKit.dark_button("CANCEL", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cancel.custom_minimum_size = Vector2(420, 96)
 	cancel.pressed.connect(_cancel_search)
 	box.add_child(cancel)
 	pop["close"].pressed.connect(_cancel_search)
@@ -1935,6 +1950,9 @@ func _show_broke_panel(return_to: String) -> void:
 	box.add_child(UiKit.muted_label("Free practice vs a random bot — no coins needed. The win screen lets you watch an ad to earn coins.", 16))
 	if bool(plan.get("via_daily_bonus", false)):
 		var daily := UiKit.gold_button("DAILY BONUS %s — WATCH AD" % Save.daily_bonus_text(), 24)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		daily.custom_minimum_size = Vector2(420, 96)
 		daily.pressed.connect(func() -> void:
 			pop["dim"].queue_free()
 			_coin_loop_return = return_to
@@ -1943,6 +1961,9 @@ func _show_broke_panel(return_to: String) -> void:
 	elif bool(plan.get("can_recover_today", false)):
 		var reward := CoinLoop.next_ad_reward(Save.ad_count_today, Save.ad_coins_today)
 		var watch := UiKit.gold_button("WATCH AD  (+%d COINS)" % reward, 24)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		watch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		watch.custom_minimum_size = Vector2(420, 96)
 		watch.pressed.connect(func() -> void:
 			pop["dim"].queue_free()
 			_coin_loop_return = return_to
@@ -1950,6 +1971,9 @@ func _show_broke_panel(return_to: String) -> void:
 		box.add_child(watch)
 		box.add_child(UiKit.muted_label("Today: ◉ %d / %d coins from ads" % [Save.ad_coins_today, Save.DAILY_AD_COIN_CAP], 18))
 	var friendly := UiKit.dark_button("FRIENDLY MATCH — 0 STAKE", 22)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	friendly.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	friendly.custom_minimum_size = Vector2(420, 96)
 	friendly.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		_show_online_players(0))
@@ -2093,6 +2117,9 @@ func _start_lan_host(stake: int) -> void:
 	box.add_child(UiKit.muted_label("Both phones must be on the same Wi-Fi.", 17))
 	_search_bot_button = null # no BOT fallback while hosting
 	var cancel := UiKit.dark_button("CANCEL", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cancel.custom_minimum_size = Vector2(420, 96)
 	cancel.pressed.connect(_cancel_search)
 	box.add_child(cancel)
 	pop["close"].pressed.connect(_cancel_search)
@@ -2198,7 +2225,9 @@ func _open_howto() -> void:
 
 func _open_aim_assist() -> void:
 	var parent: Control = _home if _home else self
-	var pop: Dictionary = UiKit.popup_window("AIM-ASSIST — EASY MODE", Vector2(580, 520))
+	# Dec 7 (boss): buttons now 96 tall (was 72/68), so the popup grows
+	# 520 -> 580 to fit them.
+	var pop: Dictionary = UiKit.popup_window("AIM-ASSIST — EASY MODE", Vector2(580, 580))
 	parent.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	if Save.aim_assist_active():
@@ -2207,7 +2236,9 @@ func _open_aim_assist() -> void:
 	else:
 		box.add_child(UiKit.body_label("For 1 hour: a longer, exact aim line (with 1 cushion bounce), a glowing pocket when lined up, and +5 s per shot. It never auto-aims — you still take the shot.", 22))
 	var buy := UiKit.gold_button("BUY 1 HOUR — ◉ 2,000", 24)
-	buy.custom_minimum_size = Vector2(0, 72)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	buy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	buy.custom_minimum_size = Vector2(420, 96)
 	buy.pressed.connect(func() -> void:
 		if Save.spend_coins(AdsConfig.AIM_ASSIST_COINS_PRICE):
 			Save.grant_aim_assist(1.0)
@@ -2218,7 +2249,9 @@ func _open_aim_assist() -> void:
 			_toast("Not enough coins — win matches or watch ads."))
 	box.add_child(buy)
 	var ads := UiKit.dark_button("WATCH 2 ADS — 1 HOUR  (%d/2 watched)" % Save.aim_assist_ads_progress, 22)
-	ads.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	ads.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ads.custom_minimum_size = Vector2(420, 96)
 	ads.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		Ads.show_rewarded("aim_assist"))
@@ -2316,10 +2349,16 @@ func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2
 		var stake_label := UiKit.body_label("Your stake ◉ %d — winning TEAM splits the pot (all four stakes)." % stake, 18) if players == 4 else UiKit.body_label("Your stake ◉ %d — winner takes the pot (your stake + opponent's stake)." % stake, 18)
 		box.add_child(stake_label)
 		_search_bot_button = UiKit.dark_button("NO OPPONENT? PLAY vs COMPUTER INSTEAD", 20)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		_search_bot_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_search_bot_button.custom_minimum_size = Vector2(420, 96)
 		_search_bot_button.visible = false
 		_search_bot_button.pressed.connect(_on_play_bot_from_search)
 		box.add_child(_search_bot_button)
 		var cancel := UiKit.dark_button("CANCEL", 24)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		cancel.custom_minimum_size = Vector2(420, 96)
 		cancel.pressed.connect(_cancel_search)
 		box.add_child(cancel)
 		pop["close"].pressed.connect(_cancel_search)
@@ -2656,7 +2695,9 @@ func _open_lobby(data: Dictionary) -> void:
 	dim.color = Color(0, 0, 0, 0.75)
 	UiKit.full_rect(dim)
 	_lobby_panel.add_child(dim)
-	var pop: Dictionary = UiKit.popup_window("MATCH LOBBY", Vector2(560, 620))
+	# Dec 7 (boss): READY + CANCEL are now 96 tall (was ~72), so the
+	# popup grows 620 -> 680 to fit them.
+	var pop: Dictionary = UiKit.popup_window("MATCH LOBBY", Vector2(560, 680))
 	_lobby_panel.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	box.add_child(UiKit.body_label("A random match was found — check the players, then tap READY. The match starts when everyone is ready.", 20))
@@ -2677,9 +2718,15 @@ func _open_lobby(data: Dictionary) -> void:
 	_lobby_countdown = UiKit.body_label("", 18)
 	box.add_child(_lobby_countdown)
 	_lobby_ready_button = UiKit.gold_button("I'M READY", 28)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	_lobby_ready_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_lobby_ready_button.custom_minimum_size = Vector2(420, 96)
 	_lobby_ready_button.pressed.connect(_on_lobby_ready_pressed)
 	box.add_child(_lobby_ready_button)
 	var cancel := UiKit.dark_button("CANCEL", 24)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cancel.custom_minimum_size = Vector2(420, 96)
 	cancel.pressed.connect(_cancel_lobby)
 	box.add_child(cancel)
 	pop["close"].pressed.connect(_cancel_lobby)
@@ -3003,7 +3050,9 @@ func _on_watch_ad_coins() -> void:
 
 func _show_ladder_panel() -> void:
 	var parent: Control = _home if _home else self
-	var pop: Dictionary = UiKit.popup_window("FREE COINS", Vector2(580, 640))
+	# Dec 7 (boss): buttons now 96 tall (was 72/64), so the popup grows
+	# 640 -> 700 to fit them.
+	var pop: Dictionary = UiKit.popup_window("FREE COINS", Vector2(580, 700))
 	parent.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sub := UiKit.body_label("Watch a short video ad to earn free coins!", 20)
@@ -3054,7 +3103,9 @@ func _show_ladder_panel() -> void:
 		else:
 			watch_text = "WATCH %d %s — +%d COINS" % [remaining, "AD" if remaining == 1 else "ADS", amount]
 	var watch := UiKit.green_button(watch_text, 24)
-	watch.custom_minimum_size = Vector2(0, 72)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	watch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	watch.custom_minimum_size = Vector2(420, 96)
 	if capped:
 		watch.disabled = true
 	watch.pressed.connect(func() -> void:
@@ -3062,7 +3113,9 @@ func _show_ladder_panel() -> void:
 		Ads.show_rewarded("coins"))
 	box.add_child(watch)
 	var cancel := UiKit.dark_button("Cancel", 24)
-	cancel.custom_minimum_size = Vector2(0, 64)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cancel.custom_minimum_size = Vector2(420, 96)
 	cancel.pressed.connect(func() -> void: pop["dim"].queue_free())
 	box.add_child(cancel)
 	box.add_child(UiKit.body_label("Ads are the main way to earn coins — solo practice pays none, online matches pay the pot.", 16))
@@ -3080,7 +3133,9 @@ func _on_watch_ad_daily() -> void:
 
 func _show_daily_rewards() -> void:
 	var parent: Control = _home if _home else self
-	var pop: Dictionary = UiKit.popup_window("DAILY REWARDS", Vector2(600, 460))
+	# Dec 7 (boss): the claim/done button is now 96 tall (was 64/72),
+	# so the popup grows 460 -> 500 to fit it.
+	var pop: Dictionary = UiKit.popup_window("DAILY REWARDS", Vector2(600, 500))
 	parent.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sub := UiKit.body_label("Login every day and collect amazing rewards!", 20)
@@ -3162,13 +3217,17 @@ func _show_daily_rewards() -> void:
 	tbox.add_child(tlabel)
 	if claimed:
 		var done := UiKit.dark_button("CLAIMED ✓", 22)
-		done.custom_minimum_size = Vector2(0, 64)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		done.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		done.custom_minimum_size = Vector2(420, 96)
 		done.disabled = true
 		tbox.add_child(done)
 		tbox.add_child(UiKit.muted_label("Come back tomorrow!", 16))
 	else:
 		var claim := UiKit.green_button("Claim Reward", 24)
-		claim.custom_minimum_size = Vector2(0, 72)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		claim.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		claim.custom_minimum_size = Vector2(420, 96)
 		claim.pressed.connect(func() -> void:
 			pop["dim"].queue_free()
 			Ads.show_rewarded("daily_bonus"))

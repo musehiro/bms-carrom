@@ -170,12 +170,16 @@ func _ready() -> void:
 	# sign-in has been pending too long, or after a failure the
 	# Google button itself is the retry) ----
 	_retry_button = UiKit.gold_button("↻  RETRY GOOGLE SIGN-IN", 26)
-	_retry_button.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	_retry_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_retry_button.custom_minimum_size = Vector2(420, 96)
 	_retry_button.visible = false
 	_retry_button.pressed.connect(_on_google_retry_pressed)
 	root.add_child(_retry_button)
 	_cancel_button = UiKit.dark_button("✕  CANCEL GOOGLE SIGN-IN", 22)
-	_cancel_button.custom_minimum_size = Vector2(0, 60)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	_cancel_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_cancel_button.custom_minimum_size = Vector2(420, 96)
 	_cancel_button.visible = false
 	_cancel_button.pressed.connect(_on_google_cancel_pressed)
 	root.add_child(_cancel_button)
@@ -272,7 +276,9 @@ func show_notice(text: String) -> void:
 func _make_guest_button() -> Button:
 	var b := ThreeDButton.new()
 	b.text = "Play as Guest"
-	b.custom_minimum_size = Vector2(0, 88)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.custom_minimum_size = Vector2(420, 96)
 	b.add_theme_font_size_override("font_size", 26)
 	b.set_colors(Color("#852CFF"), Color("#6420C7"), Color("#321078"), Color.WHITE)
 	b.sub_text = "Choose your nickname • Play right away"
@@ -287,7 +293,9 @@ func _make_guest_button() -> Button:
 func _make_facebook_button() -> Button:
 	var b := ThreeDButton.new()
 	b.text = "Continue with Facebook"
-	b.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.custom_minimum_size = Vector2(420, 96)
 	b.add_theme_font_size_override("font_size", 22)
 	b.set_colors(
 		Color("#398BFF"),
@@ -349,7 +357,9 @@ func _on_facebook_finished(ok: bool, message: String) -> void:
 func _make_google_button() -> Button:
 	var b := ThreeDButton.new()
 	b.text = "Continue with Google"
-	b.custom_minimum_size = Vector2(0, 88)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.custom_minimum_size = Vector2(420, 96)
 	b.add_theme_font_size_override("font_size", 26)
 	b.set_colors(Color.WHITE, Color(0.87, 0.88, 0.90), Color(0.62, 0.63, 0.66), Color(0.12, 0.12, 0.12))
 	b.pill = true

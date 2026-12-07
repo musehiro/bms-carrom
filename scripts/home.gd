@@ -483,7 +483,9 @@ func _ready() -> void:
 	ver_v.add_child(ver_body)
 	_verify_body = ver_body
 	var ver_btn := UiKit.gold_button("VERIFY GMAIL", 22)
-	ver_btn.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	ver_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ver_btn.custom_minimum_size = Vector2(420, 96)
 	ver_btn.pressed.connect(_on_verify_button_pressed)
 	ver_v.add_child(ver_btn)
 	_verify_btn = ver_btn
@@ -507,13 +509,17 @@ func _ready() -> void:
 	out_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	out_v.add_child(out_body)
 	var out_ad := UiKit.gold_button("WATCH AD — EARN COINS", 22)
-	out_ad.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	out_ad.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	out_ad.custom_minimum_size = Vector2(420, 96)
 	out_ad.pressed.connect(func() -> void: watch_ad_coins.emit())
 	out_v.add_child(out_ad)
 	# v11 coin loop: broke-state entry point — free bot match, same
 	# banner as the ad, so the player is never stuck with one option.
 	var out_bot := UiKit.dark_button("PLAY vs BOT — FREE", 22)
-	out_bot.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	out_bot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	out_bot.custom_minimum_size = Vector2(420, 96)
 	out_bot.pressed.connect(func() -> void: play_broke_bot.emit())
 	out_v.add_child(out_bot)
 	# ---- Hero: crown logo flanked by the reward / help icons ----
@@ -1113,7 +1119,9 @@ func _open_verify_popup() -> void:
 	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(err)
 	var send := UiKit.dark_button("SEND CODE", 22)
-	send.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	send.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	send.custom_minimum_size = Vector2(420, 96)
 	send.pressed.connect(func() -> void:
 		var res := await Accounts.request_login_code(Save.account_gmail)
 		if not bool(res.get("ok", false)):
@@ -1123,7 +1131,9 @@ func _open_verify_popup() -> void:
 			code_edit.grab_focus())
 	box.add_child(send)
 	var verify := UiKit.gold_button("VERIFY", 24)
-	verify.custom_minimum_size = Vector2(0, 72)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	verify.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	verify.custom_minimum_size = Vector2(420, 96)
 	verify.pressed.connect(func() -> void:
 		var res := await Accounts.verify_code_and_login(Save.account_gmail, code_edit.text, true)
 		if not bool(res.get("ok", false)):
@@ -1460,7 +1470,9 @@ func _refresh_invite_box() -> void:
 		# rejects a 2-pick group as well (defence in depth).
 		var picked_n := _selected_4p.size()
 		var send4 := UiKit.gold_button("SEND 4-PLAYER INVITE (%d)" % picked_n, 20)
-		send4.custom_minimum_size = Vector2(0, 64)
+		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+		send4.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		send4.custom_minimum_size = Vector2(420, 96)
 		if picked_n == 2:
 			send4.disabled = true
 			send4.text = "PICK 1 MORE FRIEND (OR REMOVE 1)"
@@ -1899,11 +1911,15 @@ func _open_settings_popup() -> void:
 	# the credit line — the content (ribbon + 3 x 68 px buttons +
 	# footer + gaps + margins) is ~335 px. 350 fits with slack.
 	# v10.4 NEON (reference settings.png): dim #030610 at 75%.
-	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 350), Color(0.012, 0.024, 0.063, 0.75))
+	# Dec 7 (boss): the 3 buttons are now 96 tall (was 68), so the popup
+	# grows 350 -> 440 to fit them.
+	var pop: Dictionary = UiKit.popup_window("SETTINGS", Vector2(560, 440), Color(0.012, 0.024, 0.063, 0.75))
 	add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var sound_btn := UiKit.dark_button("SOUND: ON" if Save.sound_on else "SOUND: OFF", 22)
-	sound_btn.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	sound_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	sound_btn.custom_minimum_size = Vector2(420, 96)
 	# Neon toggle (spec): ON is blue, OFF is grey #39445A.
 	var style_sound := func() -> void:
 		var tb := sound_btn as ThreeDButton
@@ -1920,13 +1936,17 @@ func _open_settings_popup() -> void:
 		style_sound.call())
 	box.add_child(sound_btn)
 	var howto := UiKit.gold_button("HOW TO PLAY", 22)
-	howto.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	howto.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	howto.custom_minimum_size = Vector2(420, 96)
 	howto.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		open_howto.emit())
 	box.add_child(howto)
 	var ach := UiKit.dark_button("ACHIEVEMENTS", 22)
-	ach.custom_minimum_size = Vector2(0, 68)
+	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
+	ach.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ach.custom_minimum_size = Vector2(420, 96)
 	ach.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		achievements_chosen.emit())
