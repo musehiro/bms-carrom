@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://resultbtnsdiag"]
+
+[ext_resource type="Script" path="res://tests/result_buttons_diag.gd" id="1"]
+
+[node name="ResultButtonsDiag" type="Node"]
+script = ExtResource("1")

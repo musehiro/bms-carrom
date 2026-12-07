@@ -2030,6 +2030,19 @@ func _test_perf_fixes() -> void:
 	_check("top drop: entry scroll drops 30", entry_top_src.contains("scroll.offset_top = 54"))
 	var shop_top_src := _read_text_file("res://scripts/shop.gd")
 	_check("top drop: shop page drops 30", shop_top_src.contains("return Vector2((size.x - 720.0 * s) * 0.5, 30.0)"))
+	# v10.6 (Dec 7, boss): shop BACK looked cramped against the
+	# balance pill (8 px) — the item pill narrows to 238 (ends 565,
+	# still covering the drawn "20" at 537-565), leaving 20 px to
+	# the drawn BACK at ~585.
+	_check("shop: item balance pill is 238 wide (20px from BACK)", shop_top_src.contains("OV_ITEM_BALANCE_RECT := Rect2(327, 21, 238, 59)"))
+	# v10.6 (Dec 7, boss): the Disc Pool mode buttons were too long
+	# (full-width) and too thin — centred, 420 wide, 96 tall.
+	_check("discpool popup: PLAY ONLINE is centred 420x96", main_src.contains("online.size_flags_horizontal = Control.SIZE_SHRINK_CENTER") and main_src.contains("online.custom_minimum_size = Vector2(420, 96)"))
+	_check("discpool popup: PRACTICE VS BOT is centred 420x96", main_src.contains("bot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER") and main_src.contains("bot.custom_minimum_size = Vector2(420, 96)"))
+	# v10.6 (Dec 7, boss): a Guest tapping WATCH 1 AD saw nothing
+	# (ads are registration-only) and read it as a dead button —
+	# the failure toast now says plainly to link Google.
+	_check("guest ad: failed solo/double ad tells guest to link Google", main_src.contains("Link Google to earn coins from ads"))
 	# F12: low-end GPU classifier (pure function — real assertions).
 	# Adapter strings use the real GL_RENDERER form ("Adreno (TM) 710").
 	_check("perf: Adreno 710 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 710"))

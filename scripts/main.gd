@@ -1752,12 +1752,18 @@ func _on_discpool_chosen() -> void:
 	var box: VBoxContainer = pop["box"]
 	box.add_child(UiKit.body_label("Pot all your pucks to win — no queen. 4 pucks a side in 1 vs 1.", 20))
 	var online := UiKit.gold_button("PLAY ONLINE", 24)
+	# User 2026-12-07: the mode buttons were too long (full-width) and
+	# too thin — shorter (centred, 420 wide) and thicker (96 tall).
+	online.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	online.custom_minimum_size = Vector2(420, 96)
 	online.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		_start_discpool_online())
 	box.add_child(online)
 	box.add_child(UiKit.muted_label("Staked match — winner takes the pot.", 16))
 	var bot := UiKit.dark_button("PRACTICE VS BOT — FREE", 22)
+	bot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	bot.custom_minimum_size = Vector2(420, 96)
 	bot.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		_start_solo_discpool_direct())
@@ -1918,6 +1924,10 @@ func _show_broke_panel(return_to: String) -> void:
 	if not bool(plan.get("can_recover_today", false)):
 		box.add_child(UiKit.body_label(String(plan.get("blocked_reason", "")), 18))
 	var bot := UiKit.gold_button("PLAY vs BOT — FREE", 24)
+	# Same as the Disc Pool popup (user 2026-12-07): shorter
+	# (centred, 420 wide) and thicker (96 tall), not full-width.
+	bot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	bot.custom_minimum_size = Vector2(420, 96)
 	bot.pressed.connect(func() -> void:
 		pop["dim"].queue_free()
 		_start_solo_direct())
@@ -3294,6 +3304,13 @@ func _on_rewarded_failed(reason: String) -> void:
 		# on_solo_win_ad_failed) the button is re-enabled.
 		if _match.has_method("on_double_ad_failed"):
 			Callable(_match, "on_double_ad_failed").call()
+	# User 2026-12-07: a Guest tapping WATCH 1 AD saw nothing happen
+	# (ads are registration-only, so show_rewarded fails instantly)
+	# and read it as "the button is dead". Say plainly that ad coins
+	# need a linked Google account — not "didn't load".
+	if (reason == "solo_win" or reason == "double_win") and not Accounts.has_account():
+		_toast("Link Google to earn coins from ads — guests can't watch ads yet.")
+		return
 	_toast("Ad didn't load — no reward. Try again later.")
 
 # --------------------------------------------------------------------- toast

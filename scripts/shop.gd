@@ -146,7 +146,11 @@ const OV_BALANCE_RECT := Rect2(327, 21, 209, 59)
 ## button starts at ~585, so 8 px of arena stays between them.
 ## The currency page keeps the 209 pill — 5443's drawn pill ends
 ## at 536 and was verified identical.
-const OV_ITEM_BALANCE_RECT := Rect2(327, 21, 250, 59)
+## User 2026-12-07: the BACK button still looked cramped/stuck
+## against the pill (only 8 px) — narrow the item pill to 238
+## (ends 565, still covering the drawn "20" at 537-565 exactly),
+## so 20 px of arena separates it from the drawn BACK at ~585.
+const OV_ITEM_BALANCE_RECT := Rect2(327, 21, 238, 59)
 
 ## Item image pages — live card rects in game coords (720x1280),
 ## measured Dec 7 off the boss's images (5454 boards 941x1672,
