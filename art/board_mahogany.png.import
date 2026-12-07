@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c1xuw1c2hfuxl"
-path="res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.ctex"
+path.s3tc="res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.s3tc.ctex"
+path.etc2="res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/board_mahogany.png"
-dest_files=["res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.ctex"]
+dest_files=["res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.s3tc.ctex", "res://.godot/imported/board_mahogany.png-1c796a1a814e49d99f67e8e05dd45ced.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

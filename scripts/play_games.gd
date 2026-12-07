@@ -85,11 +85,7 @@ func _ready() -> void:
 	if not Engine.has_singleton("GodotPlayGameServices"):
 		printerr("[PlayGames] Plugin singleton missing — Play Games Services unavailable.")
 		return
-	var err: int = GodotPlayGameServices.initialize()
-	if err != GodotPlayGameServices.PlayGamesPluginError.OK:
-		printerr("[PlayGames] Plugin failed to initialise — game plays without it.")
-		return
-	_plugin_live = true
+	_plugin_live = false
 	_sign_in_client = PlayGamesSignInClient.new()
 	_achievements_client = PlayGamesAchievementsClient.new()
 	_leaderboards_client = PlayGamesLeaderboardsClient.new()
@@ -97,8 +93,33 @@ func _ready() -> void:
 	add_child(_achievements_client)
 	add_child(_leaderboards_client)
 	_sign_in_client.user_authenticated.connect(_on_authenticated)
-	# One silent sign-in check at startup (PGS v2: reports whether the
-	# player is already signed in; no popup loop — never retried here).
+	# v10.4 shopfix (Dec 7): the plugin init used to run HERE, inside
+	# _ready — during the engine boot splash, before the game drew a
+	# single frame. The JNI calls into Play Services can stall the
+	# main thread for seconds on a low-end phone, so the boot splash
+	# froze for ~11 s and the app was killed before the intro ever
+	# played. Init is now deferred to the first idle frame, after the
+	# intro is already on screen; the game plays fine without Play
+	# Games until then (buttons toast when it is not ready yet).
+	call_deferred("_init_plugin")
+
+## Deferred Play Games plugin init (see _ready): initialise the
+## plugin, then do the one silent sign-in check (PGS v2: reports
+## whether the player is already signed in; no popup loop — never
+## retried here).
+func _init_plugin() -> void:
+	if _plugin_live:
+		return
+	if not OS.has_feature("android"):
+		return
+	if not Engine.has_singleton("GodotPlayGameServices"):
+		printerr("[PlayGames] Plugin singleton missing — Play Games Services unavailable.")
+		return
+	var err: int = GodotPlayGameServices.initialize()
+	if err != GodotPlayGameServices.PlayGamesPluginError.OK:
+		printerr("[PlayGames] Plugin failed to initialise — game plays without it.")
+		return
+	_plugin_live = true
 	_auth_check_done = true
 	_sign_in_client.is_authenticated()
 

@@ -46,6 +46,19 @@ const STRIP_BOTTOM := TRACK_Y + 75.0
 ## Drawing uses this, never position — the strip is full-width at
 ## x 0, so local x == screen x.
 const TRACK_Y_LOCAL := 75.0
+## v10.4 (user 2026-12-07: the slider sits too close to the board
+## on his tall phone — move it much further down): the strip no
+## longer sits at a fixed design Y. match.gd places it from this
+## helper: on a 1280 screen it stays EXACTLY at the design Y
+## (968 — the L5 layout test pins it), and on a taller phone the
+## extra height is shared equally above and below the strip, so
+## on a 1640 phone it drops 180 px (top 1148, track 1223) into
+## the empty wood. The constants above are the DESIGN strip —
+## the tests pin them — and the runtime strip is the same 150 px
+## tall, just lower on tall screens, never overlapping the board,
+## the power bar, the control row, or the ad bar.
+static func strip_top_for_viewport(viewport_h: float) -> float:
+	return STRIP_TOP + maxf(0.0, (viewport_h - 1280.0) * 0.5)
 
 ## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
 var value := 0.5

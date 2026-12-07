@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dci2wn1jrjxv7"
-path="res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.ctex"
+path.s3tc="res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.s3tc.ctex"
+path.etc2="res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/coin_stack.png"
-dest_files=["res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.ctex"]
+dest_files=["res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.s3tc.ctex", "res://.godot/imported/coin_stack.png-6f1c01bbb310174f0cb1ab57c1788820.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

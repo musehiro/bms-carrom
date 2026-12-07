@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://63w4m05iuq7g"
-path="res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.ctex"
+path.s3tc="res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.s3tc.ctex"
+path.etc2="res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/coin_pack_1000.png"
-dest_files=["res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.ctex"]
+dest_files=["res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.s3tc.ctex", "res://.godot/imported/coin_pack_1000.png-5a421b3125facb00c206d65e4c4a61d8.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

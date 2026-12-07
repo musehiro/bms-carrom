@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://oxw40wy84dki"
-path="res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.ctex"
+path.s3tc="res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.s3tc.ctex"
+path.etc2="res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/striker_shadow.png"
-dest_files=["res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.ctex"]
+dest_files=["res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.s3tc.ctex", "res://.godot/imported/striker_shadow.png-20316ac59e7f13770fd32b4d6d840322.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

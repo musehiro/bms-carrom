@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbcbbruj6rywr"
-path="res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.ctex"
+path.s3tc="res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.s3tc.ctex"
+path.etc2="res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/shop_currency_page.jpg"
-dest_files=["res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.ctex"]
+dest_files=["res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.s3tc.ctex", "res://.godot/imported/shop_currency_page.jpg-6abe899c0bd1148c8b40561adf2bd097.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://coukm0t07533g"
-path="res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.ctex"
+path.s3tc="res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.s3tc.ctex"
+path.etc2="res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/bg_shop_arena.jpg"
-dest_files=["res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.ctex"]
+dest_files=["res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.s3tc.ctex", "res://.godot/imported/bg_shop_arena.jpg-b683c1816da274c7899043c4f6eb2381.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

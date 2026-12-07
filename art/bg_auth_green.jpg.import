@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bjysi4l0cqtra"
-path="res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.ctex"
+path.s3tc="res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.s3tc.ctex"
+path.etc2="res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/bg_auth_green.jpg"
-dest_files=["res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.ctex"]
+dest_files=["res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.s3tc.ctex", "res://.godot/imported/bg_auth_green.jpg-ce3462dda14b26cdad5edc393fa08914.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

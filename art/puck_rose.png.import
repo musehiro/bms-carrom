@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://j28t1kqpn8ik"
-path="res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.ctex"
+path.s3tc="res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.s3tc.ctex"
+path.etc2="res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/puck_rose.png"
-dest_files=["res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.ctex"]
+dest_files=["res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.s3tc.ctex", "res://.godot/imported/puck_rose.png-a3ca255629d3d7bc4e530ce800d77511.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

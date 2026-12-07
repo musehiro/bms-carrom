@@ -1975,7 +1975,12 @@ func _test_perf_fixes() -> void:
 	_check("perf: play logo is 800 wide", _image_size("res://art/logo_carrom_play.png").x == 800)
 	_check("perf: unreferenced welcome logo is gone", not FileAccess.file_exists("res://art/logo_carrom_welcome.png"))
 	for f in ["art/bg_auth_green.jpg.import", "art/bg_home_wood.jpg.import", "art/bg_home_user.jpg.import", "art/logo_carrom_loading.png.import", "art/logo_carrom_play.png.import"]:
-		_check("perf: lossy import: " + f, _read_text_file("res://" + f).contains("compress/mode=1"))
+		# v10.4 shopfix (Dec 7): these big images are now VRAM-compressed
+		# (compress/mode=2, ETC2) instead of lossy (mode=1) — the rule is
+		# "compressed, never lossless (mode=0)": VRAM cuts runtime memory
+		# ~4x on top of the smaller file, which is what small phones need.
+		var imp := _read_text_file("res://" + f)
+		_check("perf: compressed import: " + f, imp.contains("compress/mode=1") or imp.contains("compress/mode=2"))
 	# F4/F5: export exclusions.
 	_check("perf: export excludes tests", preset.contains("tests/*"))
 	_check("perf: export excludes admob samples", preset.contains("addons/admob/gdscript/sample/*") and preset.contains("addons/admob/csharp/sample/*"))
@@ -1991,7 +1996,13 @@ func _test_perf_fixes() -> void:
 	_check("perf: ads init is idempotent", ads_src.contains("_sdk_initialized"))
 	_check("perf: MobileAds.initialize runs once, in initialize_sdk", ads_src.count("MobileAds.initialize()") == 1)
 	var main_src := _read_text_file("res://scripts/main.gd")
-	_check("perf: main inits ads after the loading screen shows", main_src.contains("Ads.initialize_sdk()"))
+	# v10.4 shopfix (Dec 7): the AdMob init moved further out — it used
+	# to run in the loading phase (a sync main-thread call that froze
+	# the screen on the intro's last frame and got the app killed on a
+	# low-end phone). Now _show_home defers it to after home's first
+	# frame via warm_up; the rule stays "never before the player sees
+	# a screen", only the mechanism is later and safer.
+	_check("perf: main warms up ads only after home's first frame", main_src.contains("Ads.call_deferred(\"warm_up\")") and not main_src.contains("\n\tAds.initialize_sdk()\n"))
 	# F12: low-end GPU classifier (pure function — real assertions).
 	# Adapter strings use the real GL_RENDERER form ("Adreno (TM) 710").
 	_check("perf: Adreno 710 is low-end", BoardView.is_low_end_gpu_name("Adreno (TM) 710"))
@@ -2146,6 +2157,16 @@ func _test_striker_slider() -> void:
 	_check("slider: track middle -> 0.5", _approx(s._value_at_x(360.0), 0.5))
 	_check("slider: track sits under the board frame (968 > 930)", StrikerSlider.STRIP_TOP > 930.0)
 	_check("slider: track clears the power bar (1118 < 1126)", StrikerSlider.STRIP_BOTTOM < 1126.0)
+	# v10.4 (user 2026-12-07: the slider sits too close to the
+	# board on his tall phone — move it much further down): the
+	# strip centres in the free band between the board and the
+	# power bar. On a 1280 screen it stays exactly at the design
+	# Y (top 968, track 1043); on his 1640 phone it drops 180 px
+	# (top 1148, track 1223) and still clears the power bar.
+	_check("slider: 1280 screen strip top stays 968", _approx(StrikerSlider.strip_top_for_viewport(1280.0), 968.0, 0.01))
+	_check("slider: 1640 phone strip drops to 1148", _approx(StrikerSlider.strip_top_for_viewport(1640.0), 1148.0, 0.01))
+	_check("slider: 1640 strip bottom (1298) clears power bar top (1486)", StrikerSlider.strip_top_for_viewport(1640.0) + 150.0 < 1640.0 - 154.0)
+	_check("slider: 1640 track (1223) sits well below board shadow (967)", StrikerSlider.strip_top_for_viewport(1640.0) + StrikerSlider.TRACK_Y_LOCAL > 967.0 + 150.0)
 	s.free()
 
 ## v9-home / v9-match / v9-motion scene suites (merge wiring — the

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://yi300rv8v5u0"
-path="res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.ctex"
+path.s3tc="res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.s3tc.ctex"
+path.etc2="res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/board_signature.png"
-dest_files=["res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.ctex"]
+dest_files=["res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.s3tc.ctex", "res://.godot/imported/board_signature.png-6d5255bbc454e9ee4765cf185fe4171b.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

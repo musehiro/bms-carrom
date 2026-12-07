@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cdywr1xs8cgut"
-path="res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.ctex"
+path.s3tc="res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.s3tc.ctex"
+path.etc2="res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/bg_home_wood.jpg"
-dest_files=["res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.ctex"]
+dest_files=["res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.s3tc.ctex", "res://.godot/imported/bg_home_wood.jpg-07dcd42c9829dfd2b5076cef63c348c1.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://rhommp5pxxx5"
-path="res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.ctex"
+path.s3tc="res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.s3tc.ctex"
+path.etc2="res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/striker_classic.png"
-dest_files=["res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.ctex"]
+dest_files=["res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.s3tc.ctex", "res://.godot/imported/striker_classic.png-36ff8f8c8dd02dfd6aad3b25afca5d2c.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

@@ -201,10 +201,17 @@ func _ready() -> void:
 	# before home — never a half bar.
 	_show_loading("LOADING GAME", "Starting…")
 	_loading.set_progress(0.0)
-	# F9: the loading screen is visible now — safe to start the
-	# AdMob SDK init here (off the pre-first-frame path); the bar
-	# animates while the native SDK warms up in the background.
-	Ads.initialize_sdk()
+	_log_launch("loading shown")
+	# v10.4 shopfix (Dec 7): the AdMob SDK init used to run HERE — the
+	# comment below used to say the bar animates "while the native SDK
+	# warms up in the background", but MobileAds.initialize() is a
+	# SYNCHRONOUS main-thread call into Play Services, so the screen
+	# froze on the intro's last frame for seconds and the app was
+	# killed before the loading screen ever drew. The init now happens
+	# in _show_home, deferred to after home's first frame (see the
+	# F9 backstop there) — home is visible first, the SDK warms up
+	# after. No ads are shown before registration either way (the
+	# v9 ad gate in ads.gd still applies).
 	if Save.session_refresh_token != "":
 		# A saved session exists: restore it FIRST (refresh token) —
 		# Friends uses the Auth uid for Realtime and presence, and
@@ -471,6 +478,7 @@ func _show_entry() -> void:
 		return
 	_entry = EntryScreen.new()
 	add_child(_entry)
+	_log_launch("entry shown")
 	# v10.1: the entry screen is the fresh-install gate — if it
 	# did not mount with its Guest button (a build that cannot show
 	# it), never leave the player on a dead loading screen: fall
@@ -1033,6 +1041,7 @@ func _show_home() -> void:
 	_clear()
 	_home = HomeScreen.new()
 	add_child(_home)
+	_log_launch("home shown")
 	# v12 home redesign: the five big mode buttons go straight into
 	# their flows — no Play step. Same handlers the play menu uses.
 	_home.carrom_chosen.connect(_on_play_two_players)
@@ -1094,14 +1103,21 @@ func _show_home() -> void:
 	# shot mode, or a future flow), initialise the SDK here — still
 	# after login, never before registration. Idempotent no-op if the
 	# loading path already ran it.
-	Ads.initialize_sdk()
+	# v10.4 shopfix (Dec 7): DEFERRED — Ads.call_deferred("warm_up")
+	# runs after home's first frame renders. A direct initialize_sdk()
+	# here would block the main thread on the Play Services bind
+	# BEFORE home ever drew, freezing the launch on a low-end phone
+	# (the Dec 7 crash: intro frozen, app killed). warm_up() itself
+	# calls initialize_sdk() first, then preloads the interstitial,
+	# so this one deferred call covers both.
+	Ads.call_deferred("warm_up")
 	# v10 ads: no banner ads anywhere (policy) — the home screen shows
 	# no banner; rewarded + interstitial only, as wired in ads.gd.
 	# §11 presence: back on home = "online" (heartbeat goes out now).
 	Friends.set_presence_status("online")
 	# v9: ads warm up only now (after login, on the home screen) — never
 	# before registration.
-	Ads.warm_up()
+	# (warm_up is the deferred call above — not a second call here.)
 	# Keep the cloud profile up to date (coins/XP change after matches
 	# and ads). Silent no-op when there is no session yet.
 	Accounts.sync_to_cloud()

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bg7gtuo2kr6up"
-path="res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.ctex"
+path.s3tc="res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.s3tc.ctex"
+path.etc2="res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/logo_carrom_loading.png"
-dest_files=["res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.ctex"]
+dest_files=["res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.s3tc.ctex", "res://.godot/imported/logo_carrom_loading.png-4c6d40752dfcd5ffe8c5dab7a0791e89.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

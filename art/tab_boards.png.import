@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://f0gf0dthc6p5"
-path="res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.ctex"
+path.s3tc="res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.s3tc.ctex"
+path.etc2="res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/tab_boards.png"
-dest_files=["res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.ctex"]
+dest_files=["res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.s3tc.ctex", "res://.godot/imported/tab_boards.png-9088c098f3370f98d01eb1055da8bece.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

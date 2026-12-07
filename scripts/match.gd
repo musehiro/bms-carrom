@@ -3562,13 +3562,19 @@ func _build_hud() -> void:
 	# It sits in the free band between the board frame and the power
 	# bar, so it never overlaps the board, the power bar, the
 	# control row, or the ad bar at the bottom.
+	# v10.4 (user 2026-12-07: the slider sits too close to the
+	# board on his tall phone — move it much further down): centre
+	# the strip in the free band, so on a 1280 screen it stays
+	# where it was and on a tall phone it drops into the empty
+	# wood below the board.
+	var strip_top := StrikerSlider.strip_top_for_viewport(get_viewport_rect().size.y)
 	_striker_slider = StrikerSlider.new()
 	_striker_slider.name = "StrikerSlider"
 	_striker_slider.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_striker_slider.offset_left = 0
 	_striker_slider.offset_right = 0
-	_striker_slider.offset_top = StrikerSlider.STRIP_TOP
-	_striker_slider.offset_bottom = StrikerSlider.STRIP_BOTTOM
+	_striker_slider.offset_top = strip_top
+	_striker_slider.offset_bottom = strip_top + (StrikerSlider.STRIP_BOTTOM - StrikerSlider.STRIP_TOP)
 	_striker_slider.value_changed.connect(_on_slider_value)
 	root.add_child(_striker_slider)
 	_refresh_slider_state()
@@ -4160,7 +4166,10 @@ func _tick_tutorial(delta: float) -> void:
 	if _tutorial_step == 1:
 		# Finger rides the slider track (v10.1: track centre moved
 		# to StrikerSlider.TRACK_Y — the finger sits just above it).
-		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, StrikerSlider.TRACK_Y - 54.0)
+		# v10.4: the strip moves down on tall phones, so the finger
+		# follows the slider's ACTUAL track, not the design Y.
+		var track_y := _striker_slider.offset_top + StrikerSlider.TRACK_Y_LOCAL if _striker_slider != null else StrikerSlider.TRACK_Y
+		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, track_y - 54.0)
 		_tutorial_finger.visible = true
 	elif _tutorial_step == 2 and _striker != null:
 		var sp: Vector2 = _striker["pos"]
