@@ -3,7 +3,7 @@ extends Control
 signal closed
 var tab := 0
 var _content: Control
-const TABS := ["Strikers", "Pucks", "Trails", "Pockets"]
+const TABS := ["Strikers", "Powers", "Pucks", "Trails", "Pockets"]
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	size = get_viewport_rect().size
@@ -16,13 +16,13 @@ func _ready() -> void:
 	_text("Equipment", Vector2(size.x*0.5, 70), 54, Color(1,0.9,0.4))
 	var back := _btn("◀", Rect2(16,36,80,80), func() -> void: emit_signal("closed"))
 	back.add_theme_font_size_override("font_size", 52)
-	for i in range(4):
+	for i in range(5):
 		var img := TextureRect.new()
 		img.texture = load("res://art/equipment_dec12/button-%d.png" % i)
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_SCALE
-		img.position = Vector2(16 + i*(size.x-32)/4.0, 120)
-		img.size = Vector2((size.x-32)/4.0 - 8, 84)
+		img.position = Vector2(16 + i*(size.x-32)/5.0, 120)
+		img.size = Vector2((size.x-32)/5.0 - 8, 84)
 		img.modulate = Color.WHITE if i == tab else Color(0.6,0.6,0.65)
 		add_child(img)
 		var b := _btn(TABS[i], Rect2(img.position, img.size), func() -> void: tab = i; _rebuild())
@@ -40,9 +40,12 @@ func _rebuild() -> void:
 		for i in range(ShopData.STRIKERS.size()):
 			items.append(ShopData.STRIKERS[i]); icons.append("striker-%d" % i)
 	elif tab == 1:
+		for i in range(6):
+			items.append({"name":["Freeze","Force","Precision","Time","Shield","Magnet"][i],"price":50000*(i+1)}); icons.append("trail-%d" % mini(i,4))
+	elif tab == 2:
 		for i in range(EquipmentData.PUCKS.size()):
 			items.append(EquipmentData.PUCKS[i]); icons.append("puck-%d" % i)
-	elif tab == 2:
+	elif tab == 3:
 		for i in range(EquipmentData.TRAILS.size()):
 			items.append(EquipmentData.TRAILS[i]); icons.append("trail-%d" % mini(i,4))
 	else:
