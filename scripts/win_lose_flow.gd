@@ -16,6 +16,7 @@ var opponent_name := "Opponent"
 var player_avatar: Texture2D = null
 var opponent_avatar: Texture2D = null
 var _pct := 30
+var _in_ads_break := false
 var _pct_dir := 1
 var _amount_label: Label
 var _pct_label: Label
@@ -157,7 +158,7 @@ func show_coin_rewards() -> void:
 	var w := s.x * 0.86
 	var panel := _img("res://art/winlose_dec12/coin-rewards-panel.png",
 		Rect2(s.x * 0.5 - w * 0.5, s.y * 0.16, w, w * 1.09))
-	_bob(panel)
+	# no panel bob: text is separate, must move WITH image or not at all
 	_sparkles(Vector2(s.x * 0.5, s.y * 0.16 + w * 0.42), Vector2(w * 0.32, w * 0.16))
 	_text("Coin Rewards", Vector2(s.x * 0.5, s.y * 0.16 + w * 0.10), 52, Color.WHITE)
 	_amount_label = _text("", Vector2(s.x * 0.5, s.y * 0.16 + w * 0.56), 60, Color(1, 0.9, 0.4))
@@ -166,6 +167,7 @@ func show_coin_rewards() -> void:
 		Vector2(s.x * 0.5, s.y * 0.16 + w * 0.76), 27, Color(0.95, 0.9, 0.8))
 	_button("Collect  ▶ AD", Rect2(s.x * 0.5 - 170, s.y * 0.16 + w * 0.845, 340, 72),
 		func() -> void: show_ads_break("bonus" if won else "refund"))
+	_button("✕", Rect2(s.x - 96, 36, 72, 72), func() -> void: show_chest())
 	_update_amount()
 
 func _base_amount() -> int:
@@ -190,6 +192,7 @@ func _process(delta: float) -> void:
 		_update_amount()
 
 func show_ads_break(kind: String) -> void:
+	_in_ads_break = true
 	_amount_label = null
 	_clear()
 	_bg()
@@ -199,9 +202,17 @@ func show_ads_break(kind: String) -> void:
 		Rect2(s.x * 0.5 - w * 0.5, s.y * 0.2, w, w * 1.09))
 	_text("Ads Break", Vector2(s.x * 0.5, s.y * 0.2 + w * 0.72), 52)
 	_text("Please wait while an ad is being set up", Vector2(s.x * 0.5, s.y * 0.2 + w * 0.84), 32)
+	_button("✕", Rect2(s.x - 96, 36, 72, 72), func() -> void: ad_finished())
 	emit_signal("ad_requested", kind)
+	# never get stuck: if ad never returns, move on after 10s
+	get_tree().create_timer(10.0).timeout.connect(func() -> void:
+		if is_instance_valid(self) and _in_ads_break:
+			ad_finished())
 
 func ad_finished() -> void:
+	if not _in_ads_break:
+		return
+	_in_ads_break = false
 	show_chest()
 
 func show_chest() -> void:

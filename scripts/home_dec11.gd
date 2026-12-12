@@ -82,14 +82,17 @@ func _ready() -> void:
 	_zone(Rect2(260, 120, 90, 140), "mail_chosen")
 	_zone(Rect2(420, 130, 190, 110), "open_shop_currency")
 	_zone(Rect2(620, 130, 200, 110), "open_shop_currency")
+	_zone(Rect2(655, 637, 188, 300), "lucky_shot_chosen")
+	_zone(Rect2(655, 950, 188, 300), "chests_chosen")
+	_zone(Rect2(655, 1260, 188, 260), "adfree_chosen")
 	# bottom nav zones
 	var nav := ["nav_home", "nav_friends", "nav_equipment", "pass_requested", "nav_store"]
 	for i in range(5):
 		if true:
 			_zone(Rect2(5 + i * 166, 1680, 166, 168), nav[i])
 	# live value labels over pills
-	coins_label = _label(Rect2(660, 150, 150, 60), "100,000")
-	gems_label = _label(Rect2(460, 150, 140, 60), "0")
+	coins_label = _label(Rect2(648, 155, 118, 55), "100,000")
+	gems_label = _label(Rect2(452, 155, 108, 55), "0")
 	level_label = _label(Rect2(95, 215, 60, 50), "1")
 	refresh()
 
@@ -138,7 +141,7 @@ func _label(r: Rect2, text: String) -> Label:
 	l.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
 	l.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", int(44 * sc.x))
+	l.add_theme_font_size_override("font_size", int(38 * sc.x))
 	l.add_theme_color_override("font_color", Color.WHITE)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	l.add_theme_constant_override("shadow_offset_x", 2)

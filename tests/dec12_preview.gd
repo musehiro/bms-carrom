@@ -47,4 +47,8 @@ func _run() -> void:
 	flow.show_coin_rewards()
 	await _frames(10)
 	await _shot("05-refund")
+	var eq = preload("res://scripts/equipment_dec12.gd").new()
+	add_child(eq)
+	await _shot("06-equipment")
+	eq.queue_free()
 	get_tree().quit()

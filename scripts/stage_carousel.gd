@@ -7,18 +7,18 @@ signal stage_chosen(stage_id, entry_fee, reward)
 signal closed
 
 const STAGES := [
-	["kandy", "Kandy Royal", 5000, 9000],
-	["galle", "Galle Fort", 10000, 18000],
-	["negombo", "Negombo Beach", 15000, 27000],
-	["ella", "Ella Hills", 25000, 45000],
-	["sigiriya", "Sigiriya Rock", 40000, 72000],
-	["colombo", "Colombo Arena", 55000, 100000],
-	["jaffna", "Jaffna Palm", 80000, 145000],
-	["paris", "Paris Lights", 110000, 200000],
-	["london", "London Bridge", 140000, 250000],
-	["tokyo", "Tokyo Neon", 170000, 300000],
-	["singapore", "Singapore Marina", 280000, 500000],
-	["newyork", "New York Crown", 550000, 1000000],
+	["kandy", "Kandy Royal", 500, 900],
+	["galle", "Galle Fort", 1000, 1800],
+	["negombo", "Negombo Beach", 2500, 4500],
+	["ella", "Ella Hills", 5000, 9000],
+	["sigiriya", "Sigiriya Rock", 10000, 18000],
+	["colombo", "Colombo Arena", 25000, 45000],
+	["jaffna", "Jaffna Palm", 50000, 90000],
+	["paris", "Paris Lights", 80000, 145000],
+	["london", "London Bridge", 110000, 200000],
+	["tokyo", "Tokyo Neon", 140000, 250000],
+	["singapore", "Singapore Marina", 200000, 360000],
+	["newyork", "New York Crown", 300000, 550000],
 ]
 
 var mode_name := "Carrom"
@@ -34,6 +34,8 @@ func _ready() -> void:
 	var bg := ColorRect.new()
 	bg.color = Color(0.25, 0.02, 0.05)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(bg)
 	for i in range(STAGES.size()):
 		var card := TextureRect.new()
@@ -113,7 +115,7 @@ func _layout() -> void:
 	var top := s.y * 0.5 - ch * 0.5
 	_overlay(_fmt(st[3]), Vector2(cx + 70, top + ch * 0.545), 46, Color(1, 0.9, 0.4))
 	_overlay("Entry fee: " + _fmt(st[2]), Vector2(cx, top + ch * 0.765), 38, Color.WHITE)
-	_overlay(str(pieces) + " pieces • " + mode_name, Vector2(cx, top + ch * 0.865), 28, Color(0.35, 0.18, 0.02))
+	_overlay(str(pieces) + " pieces • " + mode_name, Vector2(cx, top + ch * 0.862), 32, Color(0.30, 0.15, 0.0), 0)
 	_dots.text = ""
 	for i in range(STAGES.size()):
 		_dots.text += "●" if i == index else "○"
@@ -123,10 +125,31 @@ func _layout() -> void:
 			c.size = Vector2(90, 120)
 			c.position = Vector2(6 if side < 0 else s.x - 96, s.y * 0.5 - 60)
 			c.z_index = 30
-	_dots.position = Vector2(0, s.y * 0.5 + ch * 0.5 + 30)
+	var play := Button.new()
+	play.text = "▶  PLAY"
+	play.set_meta("overlay", true)
+	play.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	play.add_theme_font_size_override("font_size", 48)
+	play.add_theme_color_override("font_color", Color.WHITE)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.1, 0.65, 0.2)
+	psb.border_color = Color(1, 0.85, 0.3)
+	psb.set_border_width_all(5)
+	psb.set_corner_radius_all(36)
+	play.add_theme_stylebox_override("normal", psb)
+	play.add_theme_stylebox_override("hover", psb)
+	play.add_theme_stylebox_override("pressed", psb)
+	play.size = Vector2(340, 96)
+	play.position = Vector2(cx - 170, top + ch + 24)
+	play.z_index = 25
+	add_child(play)
+	play.pressed.connect(func() -> void:
+		var st2 = STAGES[index]
+		emit_signal("stage_chosen", st2[0], st2[2], st2[3]))
+	_dots.position = Vector2(0, s.y * 0.5 + ch * 0.5 + 140)
 	_dots.size = Vector2(s.x, 50)
 
-func _overlay(text: String, centre: Vector2, fs: int, col: Color) -> void:
+func _overlay(text: String, centre: Vector2, fs: int, col: Color, outline: int = 10) -> void:
 	var l := Label.new()
 	l.text = text
 	l.set_meta("overlay", true)
@@ -136,7 +159,7 @@ func _overlay(text: String, centre: Vector2, fs: int, col: Color) -> void:
 	l.add_theme_color_override("font_color", col)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	l.add_theme_color_override("font_outline_color", Color(0.2, 0.08, 0.02))
-	l.add_theme_constant_override("outline_size", 10)
+	l.add_theme_constant_override("outline_size", outline)
 	l.add_theme_constant_override("shadow_offset_x", 2)
 	l.add_theme_constant_override("shadow_offset_y", 2)
 	l.size = Vector2(600, 60)

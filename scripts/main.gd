@@ -1131,6 +1131,7 @@ func _show_home() -> void:
 	# v101-home: the chest icon on the home's right edge opens the
 	# victory-chest screen on demand.
 	_home.chests_chosen.connect(_show_chests)
+	_home.adfree_chosen.connect(func() -> void: _toast("Ad-free pass: 100,000 coins for 1 hour (once per 2 days)"))
 	# v11 re-sign-in entry: sign out (saved session cleared) and show
 	# the entry screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
@@ -1769,7 +1770,7 @@ func _show_stage_carousel(mode: String) -> void:
 	car.closed.connect(_show_home)
 	car.stage_chosen.connect(func(_id, entry_fee, _reward) -> void:
 		if Save.coins < entry_fee:
-			_toast("Not enough coins for this stage")
+			_show_not_enough_coins(entry_fee)
 			return
 		if mode == "freestyle":
 			_clear()
@@ -2280,7 +2281,7 @@ func _open_shop_at(tab: String) -> void:
 ## v10: the Equipment screen (Strikers / Pucks / Trails / Pockets).
 func _open_equipment() -> void:
 	_clear()
-	_equipment = EquipmentScreen.new()
+	_equipment = preload("res://scripts/equipment_dec12.gd").new()
 	add_child(_equipment)
 	_equipment.closed.connect(_show_home)
 
