@@ -1662,8 +1662,9 @@ class LoadingScreen:
 ## is 7 s (6 s clip + 1 s margin) so a stalled video can never
 ## block launch either.
 func _show_intro() -> void:
+	# Boss Dec 12: animated logo image + loading, NO video (video hung black on phone)
 	var video_intro = LaunchIntroVideoScript.new()
-	if video_intro.usable():
+	if false and video_intro.usable():
 		add_child(video_intro)
 		var video_deadline := Time.get_ticks_msec() + 7000
 		while is_instance_valid(video_intro) and not video_intro.is_finished() and Time.get_ticks_msec() < video_deadline:
