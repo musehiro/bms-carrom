@@ -45,13 +45,14 @@ func _ready() -> void:
 			# COVER full screen (boss Dec 12: no empty top/bottom):
 			# scale to viewport height, centre, sides crop evenly.
 			var h := vp.y
-			var w := 1080.0 * h / 1920.0
+			var w := 720.0 * h / 1280.0
 			if w < vp.x:
 				w = vp.x
-				h = 1920.0 * w / 1080.0
+				h = 1280.0 * w / 720.0
 			_player.position = Vector2((vp.x - w) * 0.5, (vp.y - h) * 0.5)
 			_player.size = Vector2(w, h)
 		_player.play()
+		get_tree().create_timer(8.0).timeout.connect(finish)
 
 func _gui_input(event: InputEvent) -> void:
 	if _finished:
