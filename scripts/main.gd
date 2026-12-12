@@ -13,7 +13,7 @@ const LaunchIntroVideoScript := preload("res://scripts/launch_intro_video.gd")
 
 var _home: Control = null  # Dec 12 home (home_dec11.gd)
 var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
-var _equipment: EquipmentScreen = null # v10: the equipment screen — null when not showing
+var _equipment: Control = null # v10: the equipment screen — null when not showing
 var _mode: PlayMenuScreen = null
 var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
