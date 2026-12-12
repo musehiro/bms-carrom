@@ -74,6 +74,10 @@ static func needs_entry_screen() -> bool:
 
 func _ready() -> void:
 	UiKit.full_rect(self)
+	# slide up from bottom (boss: යට ඉඳන් උඩට එන විදිහට)
+	position.y = get_viewport_rect().size.y
+	var tw := create_tween()
+	tw.tween_property(self, "position:y", 0.0, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	# v10.1: full-screen deep-red gradient (the login-screen shape
 	# from the reference: deep red, logo, benefit heading, three
 	# chunky buttons) — the green foliage background is gone, so
