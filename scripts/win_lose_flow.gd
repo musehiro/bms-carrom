@@ -184,9 +184,9 @@ func _process(delta: float) -> void:
 	if _amount_label == null or not is_instance_valid(_amount_label):
 		return
 	_t += delta
-	if _t > 0.45:
+	if _t > 0.18:
 		_t = 0.0
-		var steps := [30, 50, 75, 100, 75, 50]
+		var steps := [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 90, 80, 70, 60, 50, 40, 30, 20]
 		var i := steps.find(_pct)
 		_pct = steps[(i + 1) % steps.size()]
 		_update_amount()

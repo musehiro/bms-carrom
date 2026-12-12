@@ -78,7 +78,7 @@ func _rebuild() -> void:
 		var label := "USING" if equipped else ("USE" if owned else ("FREE" if price==0 else _fmt(price)+" coins"))
 		var b := _btn(label, Rect2(x+36,y+222,card.size.x-72,64), func() -> void: _tap(it))
 		b.add_theme_font_size_override("font_size", 30)
-		_content.add_child(b)
+		b.reparent(_content)
 func _owned(id: String) -> bool:
 	var sv = get_node_or_null("/root/Save")
 	if sv == null: return id in ["classic","none","golden_sun"]
@@ -99,6 +99,9 @@ func _tap(it: Dictionary) -> void:
 	var sv = get_node_or_null("/root/Save")
 	if sv == null: return
 	var id := str(it["id"])
+	if not _owned(id) and int(it.get("price",0)) > 0:
+		_confirm_buy(it)
+		return
 	if not _owned(id):
 		var price := int(it.get("price",0))
 		if price > 0 and not sv.spend_coins(price): return
@@ -144,3 +147,62 @@ func _btn(t:String, r:Rect2, cb:Callable) -> Button:
 	b.pressed.connect(cb)
 	add_child(b)
 	return b
+
+func _confirm_buy(it: Dictionary) -> void:
+	var sv = get_node_or_null("/root/Save")
+	var price := int(it.get("price",0))
+	var dim := ColorRect.new()
+	dim.color = Color(0,0,0,0.65)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var panel := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.22,0.04,0.07)
+	sb.border_color = Color(1,0.8,0.3)
+	sb.set_border_width_all(5)
+	sb.set_corner_radius_all(32)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.size = Vector2(size.x*0.84, 430)
+	panel.position = Vector2(size.x*0.08, size.y*0.5-215)
+	panel.pivot_offset = panel.size*0.5
+	panel.scale = Vector2(0.8,0.8)
+	add_child(panel)
+	create_tween().tween_property(panel,"scale",Vector2.ONE,0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var bal := int(sv.coins)
+	var txt := str(it["name"]) + "\n\nPrice: " + _fmt(price) + " coins\nYour coins: " + _fmt(bal) + "\nAfter buying: " + _fmt(bal-price) + " coins"
+	if bal < price:
+		txt += "\n\nNot enough coins!"
+	var l := Label.new()
+	l.text = txt
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_size_override("font_size", 36)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.size = Vector2(panel.size.x-40, 260)
+	l.position = panel.position + Vector2(20,30)
+	add_child(l)
+	var buy := _btn("BUY", Rect2(panel.position+Vector2(40,320), Vector2(220,76)), func() -> void:
+		dim.queue_free(); panel.queue_free(); l.queue_free()
+		_do_buy(it))
+	buy.add_theme_font_size_override("font_size", 38)
+	var cancel := _btn("CANCEL", Rect2(panel.position+Vector2(panel.size.x-260,320), Vector2(220,76)), func() -> void:
+		dim.queue_free(); panel.queue_free(); l.queue_free(); buy.queue_free())
+	cancel.add_theme_font_size_override("font_size", 38)
+	buy.pressed.connect(func() -> void: cancel.queue_free())
+func _do_buy(it: Dictionary) -> void:
+	var sv = get_node_or_null("/root/Save")
+	var id := str(it["id"])
+	var price := int(it.get("price",0))
+	if price > 0 and not sv.spend_coins(price): return
+	match tab:
+		0: sv.owned_strikers.append(id)
+		1: sv.owned_pucks.append(id)
+		2: sv.owned_trails.append(id)
+		_: sv.owned_pockets.append(id)
+	match tab:
+		0: sv.equipped_striker = id
+		1: sv.equipped_puck = id
+		2: sv.equipped_trail = id
+		_: sv.equipped_pocket = id
+	sv.save_now()
+	_rebuild()
