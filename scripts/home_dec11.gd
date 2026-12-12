@@ -67,7 +67,6 @@ func _ready() -> void:
 	# name, rect(x,y,w,h in design), signal, anim kind
 	_add("top_bar", Rect2(12, 112, 818, 158), "", "none")
 	_add("chip_free", Rect2(23, 277, 275, 116), "watch_ad_daily", "bob")
-	_add("chip_lucky", Rect2(301, 277, 252, 117), "lucky_shot_chosen", "bob")
 	_add("chip_leader", Rect2(555, 277, 277, 116), "nav_leaderboard", "bob")
 	_add("collect", Rect2(64, 384, 712, 224), "watch_ad_daily", "shine")
 	_add("btn_discpool", Rect2(24, 633, 639, 249), "discpool_chosen", "glow")
@@ -82,7 +81,7 @@ func _ready() -> void:
 	_zone(Rect2(260, 120, 90, 140), "mail_chosen")
 	_zone(Rect2(420, 130, 190, 110), "open_shop_currency")
 	_zone(Rect2(620, 130, 200, 110), "open_shop_currency")
-	_zone(Rect2(655, 637, 188, 300), "lucky_shot_chosen")
+	_zone(Rect2(655, 637, 188, 300), "chests_chosen")
 	_zone(Rect2(655, 950, 188, 300), "chests_chosen")
 	_zone(Rect2(655, 1260, 188, 260), "adfree_chosen")
 	# bottom nav zones

@@ -125,27 +125,6 @@ func _layout() -> void:
 			c.size = Vector2(90, 120)
 			c.position = Vector2(6 if side < 0 else s.x - 96, s.y * 0.5 - 60)
 			c.z_index = 30
-	var play := Button.new()
-	play.text = "▶  PLAY"
-	play.set_meta("overlay", true)
-	play.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
-	play.add_theme_font_size_override("font_size", 48)
-	play.add_theme_color_override("font_color", Color.WHITE)
-	var psb := StyleBoxFlat.new()
-	psb.bg_color = Color(0.1, 0.65, 0.2)
-	psb.border_color = Color(1, 0.85, 0.3)
-	psb.set_border_width_all(5)
-	psb.set_corner_radius_all(36)
-	play.add_theme_stylebox_override("normal", psb)
-	play.add_theme_stylebox_override("hover", psb)
-	play.add_theme_stylebox_override("pressed", psb)
-	play.size = Vector2(340, 96)
-	play.position = Vector2(cx - 170, top + ch + 24)
-	play.z_index = 25
-	add_child(play)
-	play.pressed.connect(func() -> void:
-		var st2 = STAGES[index]
-		emit_signal("stage_chosen", st2[0], st2[2], st2[3]))
 	_dots.position = Vector2(0, s.y * 0.5 + ch * 0.5 + 140)
 	_dots.size = Vector2(s.x, 50)
 
@@ -179,6 +158,6 @@ func _gui_input(event: InputEvent) -> void:
 		elif dx > 60 and index > 0:
 			index -= 1
 			_layout()
-		elif abs(dx) <= 10:
+		elif abs(dx) <= 25:
 			var st = STAGES[index]
 			emit_signal("stage_chosen", st[0], st[2], st[3])

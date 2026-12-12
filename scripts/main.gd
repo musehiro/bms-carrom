@@ -1001,6 +1001,7 @@ func _show_lucky_shot() -> void:
 	add_child(_lucky_shot)
 	_lucky_shot.setup()
 	_lucky_shot.closed.connect(_on_lucky_shot_closed)
+	_lucky_shot.ad_requested.connect(func() -> void: Ads.maybe_show_interstitial())
 
 func _on_lucky_shot_closed() -> void:
 	_lucky_shot = null
@@ -1131,7 +1132,7 @@ func _show_home() -> void:
 	# v101-home: the chest icon on the home's right edge opens the
 	# victory-chest screen on demand.
 	_home.chests_chosen.connect(_show_chests)
-	_home.adfree_chosen.connect(func() -> void: _toast("Ad-free pass: 100,000 coins for 1 hour (once per 2 days)"))
+	_home.adfree_chosen.connect(_show_adfree_popup)
 	# v11 re-sign-in entry: sign out (saved session cleared) and show
 	# the entry screen again, so the player can sign in again — with
 	# the same Gmail (cloud profile restores) or a different one.
@@ -2274,7 +2275,7 @@ func _join_lan_host(ip: String) -> void:
 
 func _open_shop_at(tab: String) -> void:
 	_clear()
-	var shop := ShopScreen.new()
+	var shop = preload("res://scripts/shop_dec12.gd").new()
 	shop.start_tab = tab
 	add_child(shop)
 	shop.closed.connect(_show_home)
@@ -3853,3 +3854,75 @@ func _capture() -> void:
 	var err := img.save_png(path)
 	print("SHOT_SAVED ", path, " err=", err, " size=", img.get_size())
 	get_tree().quit()
+
+func _show_adfree_popup() -> void:
+	var s := get_viewport_rect().size
+	var dim := ColorRect.new()
+	dim.color = Color(0,0,0,0.65)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.z_index = 90
+	add_child(dim)
+	var panel := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.35,0.05,0.08)
+	sb.border_color = Color(1,0.8,0.25)
+	sb.set_border_width_all(6)
+	sb.set_corner_radius_all(36)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.size = Vector2(s.x*0.86, 520)
+	panel.position = Vector2(s.x*0.07, s.y*0.5-260)
+	panel.z_index = 91
+	panel.pivot_offset = panel.size*0.5
+	panel.scale = Vector2(0.8,0.8)
+	add_child(panel)
+	create_tween().tween_property(panel,"scale",Vector2.ONE,0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var bal := int(Save.coins)
+	var l := Label.new()
+	l.text = "NO ADS!\n\nAd-free for 1 hour\nPrice: 100,000 coins\nYour coins: " + str(bal)
+	if bal < 100000:
+		l.text += "\n\nNot enough coins"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_size_override("font_size", 40)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.size = Vector2(panel.size.x-40, 300)
+	l.position = panel.position + Vector2(20,40)
+	l.z_index = 92
+	add_child(l)
+	var close := func() -> void:
+		dim.queue_free(); panel.queue_free(); l.queue_free()
+	var mk := func(t: String, x: float, col: Color, dis: bool, fn: Callable) -> Button:
+		var b := Button.new()
+		b.text = t
+		b.disabled = dis
+		b.modulate = Color(0.55,0.55,0.55) if dis else Color.WHITE
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = col
+		bs.border_color = Color(1,0.85,0.35)
+		bs.set_border_width_all(4)
+		bs.set_corner_radius_all(24)
+		b.add_theme_stylebox_override("normal", bs)
+		b.add_theme_stylebox_override("disabled", bs)
+		b.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+		b.add_theme_font_size_override("font_size", 36)
+		b.add_theme_color_override("font_color", Color.WHITE)
+		b.size = Vector2(230, 84)
+		b.position = panel.position + Vector2(x, 390)
+		b.z_index = 92
+		add_child(b)
+		b.pressed.connect(fn)
+		return b
+	var buy_btn: Button
+	var cancel_btn: Button
+	var x_btn: Button
+	var close_all := func() -> void:
+		close.call(); buy_btn.queue_free(); cancel_btn.queue_free(); x_btn.queue_free()
+	buy_btn = mk.call("AD-FREE 1H", 40, Color(0.1,0.65,0.2), bal < 100000, func() -> void:
+		if Save.spend_coins(100000):
+			Save.save_now()
+			_toast("Ad-free for 1 hour!")
+		close_all.call())
+	cancel_btn = mk.call("CANCEL", panel.size.x-270, Color(0.75,0.12,0.12), false, close_all)
+	x_btn = mk.call("✕", panel.size.x-90, Color(0.75,0.12,0.12), false, close_all)
+	x_btn.size = Vector2(70,70)
+	x_btn.position = panel.position + Vector2(panel.size.x-90, 16)

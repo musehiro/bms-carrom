@@ -71,6 +71,7 @@ func _button(t: String, rect: Rect2, fn: Callable) -> Button:
 	b.add_theme_color_override("font_pressed_color", Color(1, 0.95, 0.8))
 	b.add_theme_color_override("font_outline_color", Color(0.1, 0.3, 0.05))
 	b.add_theme_constant_override("outline_size", 8)
+	b.z_index = 50
 	b.position = rect.position
 	b.size = rect.size
 	b.add_theme_font_size_override("font_size", 40)
@@ -227,7 +228,9 @@ func show_chest() -> void:
 	_text("Victory Chest" if won else "Support Chest", Vector2(s.x * 0.5, s.y * 0.14), 56, Color(1, 0.9, 0.4))
 	_play("chest")
 	_button("Watch  ▶ AD", Rect2(s.x * 0.5 - 170, s.y * 0.18 + w + 30, 340, 84),
-		func() -> void: emit_signal("ad_requested", "chest" if won else "support"))
+		func() -> void:
+			emit_signal("ad_requested", "chest" if won else "support")
+			get_tree().create_timer(6.0).timeout.connect(func() -> void: show_vs()))
 	_button("✕", Rect2(s.x - 110, 60, 80, 80), show_vs)
 
 func _avatar(centre: Vector2, is_player: bool) -> void:

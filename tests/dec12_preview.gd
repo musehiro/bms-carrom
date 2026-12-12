@@ -51,4 +51,7 @@ func _run() -> void:
 	add_child(eq)
 	await _shot("06-equipment")
 	eq.queue_free()
+	var shop = preload("res://scripts/shop_dec12.gd").new()
+	add_child(shop)
+	await _shot("07-shop")
 	get_tree().quit()

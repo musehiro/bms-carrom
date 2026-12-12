@@ -25,6 +25,7 @@ extends Control
 ## gold pointer, gold SPIN button.
 
 signal closed
+signal ad_requested
 
 # Our own reward table: one prize per wedge, {"coins": n, "gems": m}.
 # Never the reference's numbers. Gems are the scarce free earn — 5 or
@@ -335,6 +336,8 @@ func _land_on(index: int) -> void:
 		result_label.text = "+◉ %d coins!" % granted_coins
 		status_label.text = "You won ◉ %d coins!" % granted_coins
 	balance_label.text = "Balance: ◉ %d · ◆ %d" % [Save.coins, Save.gems]
+	_celebrate()
+	emit_signal("ad_requested")
 	spin_button.disabled = true
 	spin_button.text = "SPIN TOMORROW"
 	back_button.disabled = false
@@ -364,3 +367,26 @@ func _on_back_pressed() -> void:
 		return
 	closed.emit()
 	queue_free()
+
+func _celebrate() -> void:
+	var s := get_viewport_rect().size
+	for side in [0.08, 0.92]:
+		var p := CPUParticles2D.new()
+		p.position = Vector2(s.x*side, s.y*0.95)
+		p.amount = 90
+		p.lifetime = 2.2
+		p.one_shot = true
+		p.explosiveness = 0.9
+		p.direction = Vector2(0.35 if side < 0.5 else -0.35, -1)
+		p.spread = 28.0
+		p.initial_velocity_min = 650.0
+		p.initial_velocity_max = 950.0
+		p.gravity = Vector2(0, 700)
+		p.scale_amount_min = 4.0
+		p.scale_amount_max = 8.0
+		p.color = Color(1, 0.85, 0.25)
+		p.z_index = 99
+		add_child(p)
+		p.emitting = true
+	var sfx = get_node_or_null("/root/Sfx")
+	if sfx: sfx.play("win")
