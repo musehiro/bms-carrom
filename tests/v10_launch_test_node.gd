@@ -28,6 +28,7 @@ extends Node
 ## The local Save file is backed up and restored at the end.
 
 const LaunchIntroScript := preload("res://scripts/launch_intro.gd")
+const LaunchIntroVideoScript := preload("res://scripts/launch_intro_video.gd")
 const BmsBrand := preload("res://scripts/bms_brand.gd")
 const SAVE_PATH := "user://bms_carrom_save.cfg"
 
@@ -120,7 +121,9 @@ func _has_intro_child() -> bool:
 	if _main == null:
 		return false
 	for c in _main.get_children():
-		if c.get_script() == LaunchIntroScript:
+		# v10.8: the intro is the boss's video first (LaunchIntroVideoScript)
+		# with the code-drawn intro as fallback — either one counts.
+		if c.get_script() == LaunchIntroScript or c.get_script() == LaunchIntroVideoScript:
 			return true
 	return false
 

@@ -97,10 +97,10 @@ func _collect_texts(node: Node, out: Array) -> void:
 func _test_lucky_math() -> void:
 	# v10.4: mixed table — coins and gems (50 coins / 5 gems / 150
 	# coins / 10 gems / 400 coins). Gems are the scarce free earn.
-	_check("lucky: reward table is 50c/5g/150c/10g/400c", LuckyShot.REWARDS == [{"coins": 50, "gems": 0}, {"coins": 0, "gems": 5}, {"coins": 150, "gems": 0}, {"coins": 0, "gems": 10}, {"coins": 400, "gems": 0}])
+	_check("lucky: reward table is 5000c/5g/15000c/10g/40000c", LuckyShot.REWARDS == [{"coins": 5000, "gems": 0}, {"coins": 0, "gems": 5}, {"coins": 15000, "gems": 0}, {"coins": 0, "gems": 10}, {"coins": 40000, "gems": 0}])
 	_check("lucky: cooldown is 24 h", LuckyShot.COOLDOWN_SECONDS == 86400)
-	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == {"coins": 50, "gems": 0} and LuckyShot.reward_for_index(1) == {"coins": 0, "gems": 5} and LuckyShot.reward_for_index(2) == {"coins": 150, "gems": 0} and LuckyShot.reward_for_index(3) == {"coins": 0, "gems": 10} and LuckyShot.reward_for_index(4) == {"coins": 400, "gems": 0})
-	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == {"coins": 50, "gems": 0} and LuckyShot.reward_for_index(99) == {"coins": 400, "gems": 0})
+	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == {"coins": 5000, "gems": 0} and LuckyShot.reward_for_index(1) == {"coins": 0, "gems": 5} and LuckyShot.reward_for_index(2) == {"coins": 15000, "gems": 0} and LuckyShot.reward_for_index(3) == {"coins": 0, "gems": 10} and LuckyShot.reward_for_index(4) == {"coins": 40000, "gems": 0})
+	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == {"coins": 5000, "gems": 0} and LuckyShot.reward_for_index(99) == {"coins": 40000, "gems": 0})
 	_check("lucky: prize text shows coins and gems", LuckyShot.prize_text({"coins": 150, "gems": 0}) == "◉ 150" and LuckyShot.prize_text({"coins": 0, "gems": 5}) == "◆ 5")
 	_check("lucky: never spun is ready", LuckyShot.is_ready_at(0, 1700000000))
 	_check("lucky: just spun is not ready", not LuckyShot.is_ready_at(1700000000, 1700000000))
@@ -122,19 +122,19 @@ func _test_lucky_claim() -> void:
 	Save.coins = 1000
 	Save.gems = 20
 	var granted: Dictionary = LuckyShot.claim(2)
-	_check("claim: first claim grants the table value", granted == {"coins": 150, "gems": 0} and Save.coins == 1150, "granted=%s coins=%d" % [str(granted), Save.coins])
+	_check("claim: first claim grants the table value", granted == {"coins": 15000, "gems": 0} and Save.coins == 16000, "granted=%s coins=%d" % [str(granted), Save.coins])
 	_check("claim: spin is recorded", Save.lucky_spins_claimed == 1 and Save.last_lucky_spin_at >= now - 2 and Save.last_lucky_spin_at <= now + 2)
-	_check("claim: second claim in the cooldown pays 0", LuckyShot.claim(4) == {"coins": 0, "gems": 0} and Save.coins == 1150 and Save.lucky_spins_claimed == 1)
+	_check("claim: second claim in the cooldown pays 0", LuckyShot.claim(4) == {"coins": 0, "gems": 0} and Save.coins == 16000 and Save.lucky_spins_claimed == 1)
 	_check("claim: not ready after claiming", not LuckyShot.is_ready())
 	_check("claim: cooldown is honest after claiming", LuckyShot.seconds_left() > 0 and LuckyShot.seconds_left() <= 86400)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
 	Save.gems = 20
-	_check("claim: bad index still pays a table value", LuckyShot.claim(-1) == {"coins": 50, "gems": 0} and Save.coins == 1050)
+	_check("claim: bad index still pays a table value", LuckyShot.claim(-1) == {"coins": 5000, "gems": 0} and Save.coins == 6000)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
 	Save.gems = 20
-	_check("claim: top wedge pays 400", LuckyShot.claim(4) == {"coins": 400, "gems": 0} and Save.coins == 1400)
+	_check("claim: top wedge pays 40000", LuckyShot.claim(4) == {"coins": 40000, "gems": 0} and Save.coins == 41000)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
 	Save.gems = 20

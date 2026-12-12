@@ -122,7 +122,7 @@ func _test_stage_data() -> void:
 		names.append(String(s.get("name", "")))
 		fees.append(int(s.get("fee", 0)))
 	_check("stages: our own names", names == ["Sunset Court", "Harbour Lights", "Palm Garden", "Mountain Lodge"], str(names))
-	_check("stages: our own fees 150/400/1200/3000", fees == [150, 400, 1200, 3000], str(fees))
+	_check("stages: our own fees 15000/40000/120000/300000", fees == [15000, 40000, 120000, 300000], str(fees))
 	var forbidden_names := ["Paris", "Delhi", "London", "Tokyo"]
 	var forbidden_fees := [200, 500, 2600, 4000]
 	var clean := true
@@ -162,11 +162,11 @@ func _test_unlock_rules() -> void:
 func _test_entry_check() -> void:
 	var s1 := TourStages.stage_by_id("sunset-court")
 	var s2 := TourStages.stage_by_id("harbour-lights")
-	var ok := TourStages.entry_check(s1, 1, 0, 1000)
-	_check("entry: unlocked + affordable passes", bool(ok.get("ok", false)) and int(ok.get("fee", 0)) == 150 and int(ok.get("pot", 0)) == 300, str(ok))
+	var ok := TourStages.entry_check(s1, 1, 0, 100000)
+	_check("entry: unlocked + affordable passes", bool(ok.get("ok", false)) and int(ok.get("fee", 0)) == 15000 and int(ok.get("pot", 0)) == 30000, str(ok))
 	var locked := TourStages.entry_check(s2, 1, 0, 1000)
 	_check("entry: locked stage refuses", not bool(locked.get("ok", true)) and String(locked.get("reason", "")).contains("Locked"), str(locked))
-	var broke := TourStages.entry_check(s1, 1, 0, 100)
+	var broke := TourStages.entry_check(s1, 1, 0, 10000)
 	_check("entry: broke player refuses", not bool(broke.get("ok", true)) and String(broke.get("reason", "")).contains("Not enough coins"), str(broke))
 	var unknown := TourStages.entry_check({}, 1, 0, 1000)
 	_check("entry: unknown stage refuses", not bool(unknown.get("ok", true)))
@@ -179,34 +179,34 @@ func _test_entry_check() -> void:
 
 # ------------------------------------------- fee deduction + pot pooling
 func _test_entry_fee_deduction() -> void:
-	Save.coins = 1000
+	Save.coins = 100000
 	Save.pending_stake = 0
 	Save.save()
 	# The REAL deduction path: a tour MatchScreen setup with the
 	# stage fee as the stake locks (deducts) it at match start.
 	var m := MatchScreen.new()
-	m.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 150, 150, false)
-	_check("fee: setup deducts the 150 entry fee", Save.coins == 850, str(Save.coins))
-	_check("fee: pending stake holds the fee", Save.pending_stake == 150, str(Save.pending_stake))
-	_check("fee: match stakes are 150 + 150", m.your_stake == 150 and m.opp_stake == 150)
-	_check("fee: bot mirrors the stake", WorldTour.mirror_stake(150) == 150)
-	_check("fee: pot pools both stakes (300)", Stakes.pot(m.your_stake, m.opp_stake) == 300)
-	_check("fee: win pays the whole pot", Stakes.payout(150, 150, "win") == 300)
-	_check("fee: draw refunds the fee", Stakes.payout(150, 150, "draw") == 150)
-	_check("fee: loss pays nothing", Stakes.payout(150, 150, "loss") == 0)
+	m.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 15000, 15000, false)
+	_check("fee: setup deducts the 15000 entry fee", Save.coins == 85000, str(Save.coins))
+	_check("fee: pending stake holds the fee", Save.pending_stake == 15000, str(Save.pending_stake))
+	_check("fee: match stakes are 15000 + 15000", m.your_stake == 15000 and m.opp_stake == 15000)
+	_check("fee: bot mirrors the stake", WorldTour.mirror_stake(15000) == 15000)
+	_check("fee: pot pools both stakes (30000)", Stakes.pot(m.your_stake, m.opp_stake) == 30000)
+	_check("fee: win pays the whole pot", Stakes.payout(15000, 15000, "win") == 30000)
+	_check("fee: draw refunds the fee", Stakes.payout(15000, 15000, "draw") == 15000)
+	_check("fee: loss pays nothing", Stakes.payout(15000, 15000, "loss") == 0)
 	# Equal-stake matchmaking still applies (the online random guard).
-	_check("fee: equal stakes agree", Stakes.random_match_stakes_agree([{"stake": 150}, {"stake": 150}], 150))
-	_check("fee: mismatched stakes refuse", not Stakes.random_match_stakes_agree([{"stake": 150}, {"stake": 400}], 150))
+	_check("fee: equal stakes agree", Stakes.random_match_stakes_agree([{"stake": 15000}, {"stake": 15000}], 15000))
+	_check("fee: mismatched stakes refuse", not Stakes.random_match_stakes_agree([{"stake": 15000}, {"stake": 40000}], 15000))
 	# Winner screen names the stage (and the pot).
 	m.set_tour_stage("sunset-court")
 	_check("fee: winner screen names the stage", m._stage_name().contains("Sunset Court"), m._stage_name())
-	_check("fee: winner screen shows the pot", m._stage_name().contains("300"), m._stage_name())
+	_check("fee: winner screen shows the pot", m._stage_name().contains("30000"), m._stage_name())
 	_check("fee: mode label names the stage", m._mode_label_text().contains("Sunset Court"), m._mode_label_text())
 	var plain := MatchScreen.new()
-	plain.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 150, 150, false)
+	plain.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 15000, 15000, false)
 	_check("fee: stage-less tour keeps plain stage name", plain._stage_name() == "World Tour", plain._stage_name())
 	Save.pending_stake = 0
-	Save.coins = 1000
+	Save.coins = 100000
 	Save.save()
 	m.free()
 	plain.free()
@@ -354,7 +354,7 @@ func _test_season_math() -> void:
 func _test_stage_select_ui() -> void:
 	Save.xp = 0 # level 1
 	Save.tour_wins = 0
-	Save.coins = 1000
+	Save.coins = 100000
 	Save.save()
 	var scr := TourStageSelectScreen.new()
 	add_child(scr)

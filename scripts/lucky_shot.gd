@@ -29,12 +29,14 @@ signal closed
 # Our own reward table: one prize per wedge, {"coins": n, "gems": m}.
 # Never the reference's numbers. Gems are the scarce free earn — 5 or
 # 10 a day from the wheel, matching the v10.4 gems economy.
+# Dec 12 (boss): free gems 15-20/month. Gem wedge (3 gems) lands
+# ~1 spin in 5, daily spin => ~18 gems/month. Coins small, sure.
 const REWARDS := [
-	{"coins": 50, "gems": 0},
-	{"coins": 0, "gems": 5},
-	{"coins": 150, "gems": 0},
-	{"coins": 0, "gems": 10},
-	{"coins": 400, "gems": 0},
+	{"coins": 2000, "gems": 0},
+	{"coins": 0, "gems": 2},
+	{"coins": 5000, "gems": 0},
+	{"coins": 8000, "gems": 0},
+	{"coins": 12000, "gems": 0},
 ]
 const COOLDOWN_SECONDS := 86400 # one free shot per 24 h
 const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge

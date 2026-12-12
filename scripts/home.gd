@@ -962,9 +962,13 @@ func refresh() -> void:
 		# The first line names the tile (the auth-flow ladder test
 		# finds it by "FREE COINS" — the tile is an icon + caption,
 		# not a text button, since the redesign).
+		# v10.8 x100: the amount is now 15,000+ so the full number
+		# ("+40000 · 6 ads") is 81 px at 12 px — over the 80 px the
+		# side column allows. The compact "15k" form fits and reads
+		# the same at a glance.
 		var amount := Save.ad_claim_amount()
 		var remaining := Save.ad_ads_remaining()
-		_free_coins_label.text = "FREE COINS\n+%d · %d %s" % [amount, remaining, "ad" if remaining == 1 else "ads"]
+		_free_coins_label.text = "FREE COINS\n+%s · %d %s" % [_compact_coins(amount), remaining, "ad" if remaining == 1 else "ads"]
 		_free_coins_button.disabled = false
 	if Save.aim_assist_active():
 		var left := Save.aim_assist_remaining_sec()
@@ -1749,6 +1753,14 @@ func _icon_tile(kind: String, pair: Dictionary, icon_col: Color) -> Button:
 ## into "AIM-" / "ASSIST" and the free-coins line into three ragged
 ## lines. 12 px fits every caption on its line (the free-coins line
 ## is shortened in _refresh to match).
+## Compact coin amount for the narrow side captions (12 px, ~80 px
+## wide): 15,000 -> "15k", 40,000 -> "40k", 250,000 -> "250k".
+## Under 1,000 the full number fits, so it is shown as-is.
+static func _compact_coins(n: int) -> String:
+	if n >= 1000 and n % 1000 == 0:
+		return "%dk" % (n / 1000)
+	return str(n)
+
 func _side_label() -> Label:
 	var l := Label.new()
 	l.add_theme_font_size_override("font_size", 12)

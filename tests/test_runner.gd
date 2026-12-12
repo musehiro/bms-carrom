@@ -916,10 +916,10 @@ func _test_stakes() -> void:
 ## online stakes are the only sources; solo pays zero; no free grants.
 func _test_economy_v5_consts() -> void:
 	var SaveScript: GDScript = load("res://scripts/save_data.gd")
-	_check("econ: ladder tiers 150/200/250/300/400", SaveScript.AD_LADDER == [150, 200, 250, 300, 400])
-	_check("econ: daily ad cap 2500", SaveScript.DAILY_AD_COIN_CAP == 2500)
-	_check("econ: cap is exactly 8 ads (150+200+250+300+400x4)", 150 + 200 + 250 + 300 + 400 * 4 == SaveScript.DAILY_AD_COIN_CAP)
-	_check("econ: starting balance stays 1000", SaveScript.STARTING_COINS == 1000)
+	_check("econ: ladder tiers 15000/20000/25000/30000/40000", SaveScript.AD_LADDER == [15000, 20000, 25000, 30000, 40000])
+	_check("econ: daily ad cap 250000", SaveScript.DAILY_AD_COIN_CAP == 250000)
+	_check("econ: cap is exactly 8 ads (15000+20000+25000+30000+40000x4)", 15000 + 20000 + 25000 + 30000 + 40000 * 4 == SaveScript.DAILY_AD_COIN_CAP)
+	_check("econ: starting balance stays 100000", SaveScript.STARTING_COINS == 100000)
 
 func _test_supabase_pkce() -> void:
 	# RFC 7636 Appendix B test vector.
@@ -1032,11 +1032,11 @@ func _test_three_d_button() -> void:
 func _test_save_ad_reward_at() -> void:
 	var SaveScript: GDScript = load("res://scripts/save_data.gd")
 	var s = SaveScript.new()
-	_check("v10 save: ladder step 0 is 150", s.ad_reward_at(0) == 150)
-	_check("v10 save: ladder step 1 is 200", s.ad_reward_at(1) == 200)
-	_check("v10 save: ladder step 4 is 400", s.ad_reward_at(4) == 400)
-	_check("v10 save: ladder clamps past the last step", s.ad_reward_at(99) == 400)
-	_check("v10 save: negative count clamps to the first step", s.ad_reward_at(-3) == 150)
+	_check("v10 save: ladder step 0 is 15000", s.ad_reward_at(0) == 15000)
+	_check("v10 save: ladder step 1 is 20000", s.ad_reward_at(1) == 20000)
+	_check("v10 save: ladder step 4 is 40000", s.ad_reward_at(4) == 40000)
+	_check("v10 save: ladder clamps past the last step", s.ad_reward_at(99) == 40000)
+	_check("v10 save: negative count clamps to the first step", s.ad_reward_at(-3) == 15000)
 	s.queue_free()
 
 ## One colour per piece (2026-11-27, Buddhika's rule: "white means
@@ -1103,17 +1103,17 @@ func _test_ad_ladder_multi_ad() -> void:
 	_check("ladder: tier 5 needs 6 ads", s.ad_ads_needed() == 6)
 	s.ad_count_today = 99
 	_check("ladder: past the last tier still needs 6 ads", s.ad_ads_needed() == 6)
-	# Tier 1 claim flow: 2 ads, exactly +150, nothing after the first.
+	# Tier 1 claim flow: 2 ads, exactly +15,000, nothing after the first.
 	s.ad_count_today = 0
 	s.ad_coins_today = 0
 	s.ad_tier_progress = 0
 	s.ad_progress_tier = 0
-	_check("ladder: tier 1 claim amount is 150", s.ad_claim_amount() == 150)
+	_check("ladder: tier 1 claim amount is 15000", s.ad_claim_amount() == 15000)
 	_check("ladder: fresh progress is 0", s.ad_progress() == 0)
 	_check("ladder: 2 ads remaining at the start", s.ad_ads_remaining() == 2)
 	var p1: int = s.record_ladder_ad_progress()
 	_check("ladder: first ad counts as progress 1", p1 == 1 and s.ad_progress() == 1)
-	_check("ladder: claim amount still 150 mid-tier", s.ad_claim_amount() == 150)
+	_check("ladder: claim amount still 15000 mid-tier", s.ad_claim_amount() == 15000)
 	_check("ladder: 1 ad remaining after the first", s.ad_ads_remaining() == 1)
 	var p2: int = s.record_ladder_ad_progress()
 	_check("ladder: second ad completes the tier", p2 == 2 and s.ad_ads_remaining() == 0)
@@ -1121,11 +1121,11 @@ func _test_ad_ladder_multi_ad() -> void:
 	s.add_coins(amount)
 	s.record_ad_reward(amount)
 	s.reset_ladder_progress()
-	_check("ladder: tier 1 grants exactly 150", amount == 150 and s.coins == coins0 + 150, str(s.coins - coins0))
-	_check("ladder: tier advances after the claim", s.ad_count_today == 1 and s.ad_coins_today == 150)
+	_check("ladder: tier 1 grants exactly 15000", amount == 15000 and s.coins == coins0 + 15000, str(s.coins - coins0))
+	_check("ladder: tier advances after the claim", s.ad_count_today == 1 and s.ad_coins_today == 15000)
 	_check("ladder: progress resets after the claim", s.ad_progress() == 0)
-	# Tier 2: 3 ads for exactly +200.
-	_check("ladder: tier 2 claim amount is 200", s.ad_claim_amount() == 200)
+	# Tier 2: 3 ads for exactly +20,000.
+	_check("ladder: tier 2 claim amount is 20000", s.ad_claim_amount() == 20000)
 	s.record_ladder_ad_progress()
 	s.record_ladder_ad_progress()
 	_check("ladder: tier 2 not done after 2 ads", s.ad_progress() == 2 and s.ad_ads_remaining() == 1)
@@ -1134,7 +1134,7 @@ func _test_ad_ladder_multi_ad() -> void:
 	s.add_coins(amount2)
 	s.record_ad_reward(amount2)
 	s.reset_ladder_progress()
-	_check("ladder: tier 2 grants exactly 200", amount2 == 200 and s.coins == coins0 + 350, str(s.coins - coins0))
+	_check("ladder: tier 2 grants exactly 20000", amount2 == 20000 and s.coins == coins0 + 35000, str(s.coins - coins0))
 	# Stale progress: progress earned on tier 1 does not count on tier 2.
 	s.ad_count_today = 0
 	s.ad_tier_progress = 1
@@ -1143,13 +1143,13 @@ func _test_ad_ladder_multi_ad() -> void:
 	_check("ladder: progress from an older tier is discarded", s.ad_progress() == 0)
 	var p3: int = s.record_ladder_ad_progress()
 	_check("ladder: progress restarts at 1 on the new tier", p3 == 1 and s.ad_progress() == 1)
-	# Daily cap shrinks the claim: 100 coins of room left, tier pays 100.
+	# Daily cap shrinks the claim: 10,000 coins of room left, tier pays 10,000.
 	s.ad_count_today = 0
-	s.ad_coins_today = 2400
+	s.ad_coins_today = 240000
 	s.ad_tier_progress = 0
 	s.ad_progress_tier = 0
-	_check("ladder: claim is capped at the room left (100)", s.ad_claim_amount() == 100)
-	s.ad_coins_today = 2500
+	_check("ladder: claim is capped at the room left (10000)", s.ad_claim_amount() == 10000)
+	s.ad_coins_today = 250000
 	_check("ladder: claim is 0 at the cap", s.ad_claim_amount() == 0)
 	# Restore the save file this test overwrote.
 	if had_save:
@@ -1260,14 +1260,14 @@ func _test_stake_window_look() -> void:
 	_check("stake look: pot preview shows the winner takes ◉ 500",
 		(pop["pot_preview"] as Label).text.contains("◉ 500"),
 		(pop["pot_preview"] as Label).text)
-	# Quick 100 is one tap and updates the display too.
-	var q100 := _v101_find_button(dim, "100")
-	_check("stake look: quick 100 tile exists", q100 != null)
+	# Quick 10000 is one tap and updates the display too (v10.8 x100).
+	var q100 := _v101_find_button(dim, "10000")
+	_check("stake look: quick 10000 tile exists", q100 != null)
 	if q100 != null:
 		q100.pressed.emit()
-		_check("stake look: quick 100 sets the stake to 100", edit.text == "100")
-		_check("stake look: quick 100 updates the amount display",
-			(pop["stake_amount_display"] as Label).text == "◉ 100")
+		_check("stake look: quick 10000 sets the stake to 10000", edit.text == "10000")
+		_check("stake look: quick 10000 updates the amount display",
+			(pop["stake_amount_display"] as Label).text == "◉ 10000")
 	# Confirm still validates and calls back with the chosen stake.
 	edit.text = "250"
 	edit.text_changed.emit("250")

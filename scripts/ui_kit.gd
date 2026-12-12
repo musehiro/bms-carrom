@@ -463,7 +463,7 @@ static func stake_picker(balance: int, on_confirm: Callable, note: String = "", 
 	var quick := HBoxContainer.new()
 	quick.add_theme_constant_override("separation", 8)
 	box.add_child(quick)
-	for amount_text in ["0", "50", "100", "500", "ALL IN"]:
+	for amount_text in ["0", "5000", "10000", "50000", "ALL IN"]:
 		var q: Button
 		if amount_text == "0":
 			q = dark_button(amount_text, 22)

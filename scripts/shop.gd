@@ -1250,7 +1250,11 @@ func _make_puck_image_card(item: Dictionary, owned: bool, equipped: bool, locked
 	vb.add_child(_rarity_pill(String(item.get("rarity", "Classic"))))
 	var price := Label.new()
 	price.name = "ItemPrice"
-	price.add_theme_font_size_override("font_size", 20)
+	# v10.8 x100: the biggest price ("◉ 1,200,000") is 104 px at 20 px,
+	# which pushed the Rose card 6 px past its measured 320 px rect
+	# (the VBox min width drives the card min width). 18 px fits it
+	# inside the rect with room to spare and stays readable.
+	price.add_theme_font_size_override("font_size", 18)
 	price.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	if int(item["price"]) == 0:
 		# Free set shows no price line (its button says FREE).

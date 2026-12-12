@@ -345,10 +345,10 @@ func _test_tile_row() -> void:
 			_check("tiles: %s has the strong gold frame" % title,
 				edge.a > 0.5 and edge.r > edge.g and edge.g > edge.b, str(edge))
 	_check("tiles: rewards value is the real daily bonus",
-		(home._tile_value_labels["rewards"] as Label).text == "Collect now! +200",
+		(home._tile_value_labels["rewards"] as Label).text == "Collect now! +20000",
 		(home._tile_value_labels["rewards"] as Label).text)
 	_check("tiles: coins value is the real ladder tier + ads left",
-		(home._tile_value_labels["coins"] as Label).text == "+150 · 2 ads left",
+		(home._tile_value_labels["coins"] as Label).text == "+15000 · 2 ads left",
 		(home._tile_value_labels["coins"] as Label).text)
 	_check("tiles: leader value is the real match-points total",
 		(home._tile_value_labels["leader"] as Label).text == "Match Points: 42",

@@ -6,7 +6,7 @@ extends RefCounted
 ## OWN names and art (Sunset Court, Harbour Lights, Palm Garden,
 ## Mountain Lodge). NEVER the video's stage names (Paris / Delhi /
 ## London / Tokyo) and NEVER its fees (200 / 500 / 2600 / 4000):
-## our fees are 150 / 400 / 1200 / 3000.
+## our fees are 15,000 / 40,000 / 120,000 / 300,000 (v10.8 x100).
 ##
 ## How a stage plays: tapping an unlocked stage starts a World Tour
 ## match against a random advanced bot (WorldTour), with the entry
@@ -24,16 +24,16 @@ extends RefCounted
 ## refuses to start — it never takes coins, never fakes a start.
 
 const STAGES := [
-	{"id": "sunset-court", "name": "Sunset Court", "fee": 150,
+	{"id": "sunset-court", "name": "Sunset Court", "fee": 15000,
 		"motif": "sunset", "unlock_wins": 0, "unlock_level": 1,
 		"blurb": "Golden-hour boards — the first stop on the tour."},
-	{"id": "harbour-lights", "name": "Harbour Lights", "fee": 400,
+	{"id": "harbour-lights", "name": "Harbour Lights", "fee": 40000,
 		"motif": "harbour", "unlock_wins": 3, "unlock_level": 1,
 		"blurb": "Lanterns over the water — evening boards by the docks."},
-	{"id": "palm-garden", "name": "Palm Garden", "fee": 1200,
+	{"id": "palm-garden", "name": "Palm Garden", "fee": 120000,
 		"motif": "palm", "unlock_wins": 8, "unlock_level": 1,
 		"blurb": "Shaded garden courts under the palms."},
-	{"id": "mountain-lodge", "name": "Mountain Lodge", "fee": 3000,
+	{"id": "mountain-lodge", "name": "Mountain Lodge", "fee": 300000,
 		"motif": "mountain", "unlock_wins": 15, "unlock_level": 5,
 		"blurb": "The summit — thin air, high stakes."},
 ]

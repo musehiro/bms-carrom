@@ -79,7 +79,7 @@ func _ready() -> void:
 		"equipped_puck": Save.equipped_puck,
 	}
 	Save.player_name = "Test Player"
-	Save.coins = 100000
+	Save.coins = 1000000
 	Save.gems = 20
 	Save.xp = 1000
 	Save.account_gmail = ""
@@ -330,11 +330,11 @@ func _test_boards_grid(shop: Control) -> void:
 	# plus button text (no USING label, no "Unlocks at Lv" line).
 	var expected := {
 		"Classic Wood": ["FREE · Lv 1", "EQUIPPED"],
-		"Royal Mahogany": ["◉ 1,500", "BUY"],
-		"Midnight Blue": ["◉ 3,000", "LOCKED · Lv 5"],
-		"Emerald Club": ["◉ 6,000", "LOCKED · Lv 8"],
-		"Golden Palace": ["◉ 15,000", "LOCKED · Lv 12"],
-		"BMS Signature": ["◉ 25,000", "LOCKED · Lv 15"],
+		"Royal Mahogany": ["◉ 150,000", "BUY"],
+		"Midnight Blue": ["◉ 300,000", "LOCKED · Lv 5"],
+		"Emerald Club": ["◉ 600,000", "LOCKED · Lv 8"],
+		"Golden Palace": ["◉ 1,500,000", "LOCKED · Lv 12"],
+		"BMS Signature": ["◉ 2,500,000", "LOCKED · Lv 15"],
 	}
 	var states_ok := true
 	var states_detail := ""
@@ -426,7 +426,7 @@ func _test_buy_and_equip_boards(shop: Control) -> void:
 		(Save.owned_boards as Array).has("mahogany") and Save.equipped_board == "mahogany",
 		"owned=%s equipped=%s" % [str(Save.owned_boards), Save.equipped_board])
 	_check("shopgrid: buying deducts the exact price",
-		Save.coins == coins_before - 1500,
+		Save.coins == coins_before - 150000,
 		"coins %d -> %d" % [coins_before, Save.coins])
 	# Classic is now owned-but-not-equipped: its card offers EQUIP.
 	var classic := _card_named(shop, "Classic Wood")
@@ -466,8 +466,8 @@ func _test_strikers_grid(shop: Control) -> void:
 	# image) — no separate price line. Same prices / states as the
 	# old rows at level 3.
 	var expected := {
-		"Golden Sun": "EQUIPPED", "Ivory Pearl": "◉ 800",
-		"Crimson King": "◉ 2,000", "Golden Striker": "LOCKED · Lv 5",
+		"Golden Sun": "EQUIPPED", "Ivory Pearl": "◉ 80,000",
+		"Crimson King": "◉ 200,000", "Golden Striker": "LOCKED · Lv 5",
 		"Shadow Black": "LOCKED · Lv 8", "BMS Gold": "LOCKED · Lv 12",
 		"Diamond Elite": "LOCKED · Lv 15",
 	}
@@ -560,9 +560,9 @@ func _test_pucks_grid(shop: Control) -> void:
 			names_ok = false
 	_check("shopgrid: every puck set name is present on the image page", names_ok)
 	var expected := {
-		"Classic Set": ["", "EQUIPPED"], "Ember Set": ["◉ 1,500", "BUY"],
-		"Ocean Set": ["◉ 2,500", "BUY"], "Violet Set": ["◉ 5,000", "BUY"],
-		"Royal Gold Set": ["◉ 9,000", "BUY"], "Rose Set": ["◉ 12,000", "BUY"],
+		"Classic Set": ["", "EQUIPPED"], "Ember Set": ["◉ 150,000", "BUY"],
+		"Ocean Set": ["◉ 250,000", "BUY"], "Violet Set": ["◉ 500,000", "BUY"],
+		"Royal Gold Set": ["◉ 900,000", "BUY"], "Rose Set": ["◉ 1,200,000", "BUY"],
 	}
 	var states_ok := true
 	var states_detail := ""
@@ -610,7 +610,7 @@ func _test_pucks_grid(shop: Control) -> void:
 	var footer := _find_named(shop, "ShopFooter") as PanelContainer
 	_check("shopgrid: no code footer panel on the pucks image page",
 		footer == null or not footer.visible)
-	# Buying a set: Ember (1,500) buys + equips, coins deducted.
+	# Buying a set: Ember (150,000) buys + equips, coins deducted.
 	var card := _card_named(shop, "Ember Set")
 	var btn := null if card == null else _card_button(card)
 	_check("shopgrid: Ember Set card has a BUY button",
@@ -623,7 +623,7 @@ func _test_pucks_grid(shop: Control) -> void:
 		(Save.owned_pucks as Array).has("ember") and Save.equipped_puck == "ember",
 		"owned=%s equipped=%s" % [str(Save.owned_pucks), Save.equipped_puck])
 	_check("shopgrid: buying a puck set deducts the exact price",
-		Save.coins == coins_before - 1500,
+		Save.coins == coins_before - 150000,
 		"coins %d -> %d" % [coins_before, Save.coins])
 
 ## COINS & GEMS tab (boss's own 4-tab image, 2026-12-06): the page
@@ -685,17 +685,17 @@ func _test_coins_and_gems_tab(shop: Control) -> void:
 	var mbtn := _find_named(shop, "OvBuy_coins_2500") as Button
 	(mbtn as Button).pressed.emit()
 	await _frames(4)
-	_check("shopgrid: overlay BUY spends 10 gems, grants 2500 coins",
-		Save.gems == 10 and Save.coins == coins_before + 2500,
+	_check("shopgrid: overlay BUY spends 10 gems, grants 250000 coins",
+		Save.gems == 10 and Save.coins == coins_before + 250000,
 		"gems=%d coins=%d" % [Save.gems, Save.coins])
 	_check("shopgrid: coin pack buy says what was bought",
-		(shop as ShopScreen)._ov_status_label.text.contains("Bought 2,500 coins"),
+		(shop as ShopScreen)._ov_status_label.text.contains("Bought 250,000 coins"),
 		(shop as ShopScreen)._ov_status_label.text)
 	var big := _find_named(shop, "OvBuy_coins_6000") as Button
 	(big as Button).pressed.emit()
 	await _frames(4)
 	_check("shopgrid: a pack costing more gems than owned is refused",
-		Save.gems == 10 and Save.coins == coins_before + 2500,
+		Save.gems == 10 and Save.coins == coins_before + 250000,
 		"gems=%d coins=%d" % [Save.gems, Save.coins])
 	_check("shopgrid: refused pack says not enough gems",
 		(shop as ShopScreen)._ov_status_label.text.contains("Not enough gems"),

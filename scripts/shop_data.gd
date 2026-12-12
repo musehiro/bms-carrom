@@ -8,22 +8,22 @@ const BOARDS := [
 	{"id": "classic", "name": "Classic Wood", "desc": "Warm honey beech, the original.", "price": 0, "level": 1,
 		"surface": Color(0.88, 0.71, 0.47), "surface2": Color(0.82, 0.64, 0.40),
 		"frame": Color(0.42, 0.22, 0.11), "line": Color(0.48, 0.22, 0.14), "accent": Color(0.85, 0.16, 0.16)},
-	{"id": "mahogany", "name": "Royal Mahogany", "desc": "Dark red-brown wood, gold lines.", "price": 1500, "level": 3,
+	{"id": "mahogany", "name": "Royal Mahogany", "desc": "Dark red-brown wood, gold lines.", "price": 150000, "level": 3,
 		"surface": Color(0.55, 0.25, 0.18), "surface2": Color(0.49, 0.21, 0.15),
 		"frame": Color(0.32, 0.12, 0.10), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
-	{"id": "midnight", "name": "Midnight Blue", "desc": "Deep navy board, silver lines.", "price": 3000, "level": 5,
+	{"id": "midnight", "name": "Midnight Blue", "desc": "Deep navy board, silver lines.", "price": 300000, "level": 5,
 		"surface": Color(0.13, 0.20, 0.38), "surface2": Color(0.10, 0.16, 0.32),
 		"frame": Color(0.08, 0.10, 0.22), "line": Color(0.85, 0.87, 0.92), "accent": Color(0.85, 0.87, 0.92)},
-	{"id": "emerald", "name": "Emerald Club", "desc": "Dark green felt-style, gold lines.", "price": 6000, "level": 8,
+	{"id": "emerald", "name": "Emerald Club", "desc": "Dark green felt-style, gold lines.", "price": 600000, "level": 8,
 		"surface": Color(0.10, 0.38, 0.24), "surface2": Color(0.08, 0.32, 0.20),
 		"frame": Color(0.06, 0.20, 0.13), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
-	{"id": "neon", "name": "Neon Arena", "desc": "Neon arena glow, cyan lines.", "price": 10000, "level": 10,
+	{"id": "neon", "name": "Neon Arena", "desc": "Neon arena glow, cyan lines.", "price": 1000000, "level": 10,
 		"surface": Color(0.063, 0.094, 0.169), "surface2": Color(0.043, 0.078, 0.157),
 		"frame": Color(0.012, 0.024, 0.063), "line": Color(0.0, 0.898, 1.0), "accent": Color(0.522, 0.173, 1.0)},
-	{"id": "palace", "name": "Golden Palace", "desc": "Black + gold luxury.", "price": 15000, "level": 12,
+	{"id": "palace", "name": "Golden Palace", "desc": "Black + gold luxury.", "price": 1500000, "level": 12,
 		"surface": Color(0.10, 0.09, 0.10), "surface2": Color(0.14, 0.12, 0.12),
 		"frame": Color(0.05, 0.04, 0.05), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
-	{"id": "signature", "name": "BMS Signature", "desc": "Black + gold, big gold BMS in the centre.", "price": 25000, "level": 15,
+	{"id": "signature", "name": "BMS Signature", "desc": "Black + gold, big gold BMS in the centre.", "price": 2500000, "level": 15,
 		"surface": Color(0.08, 0.07, 0.09), "surface2": Color(0.12, 0.10, 0.11),
 		"frame": Color(0.04, 0.03, 0.04), "line": Color(0.85, 0.68, 0.25), "accent": Color(0.85, 0.68, 0.25)},
 ]
@@ -31,18 +31,18 @@ const BOARDS := [
 const STRIKERS := [
 	{"id": "classic", "name": "Golden Sun", "desc": "Gold with a sun emblem.", "price": 0, "level": 1, "rarity": "Classic",
 		"force": 100, "aim": 100, "time": 20, "color": Color(0.95, 0.78, 0.28), "ring": Color(0.85, 0.55, 0.15)},
-	{"id": "ivory", "name": "Ivory Pearl", "desc": "Smooth pearl finish.", "price": 800, "level": 1, "rarity": "Classic",
+	{"id": "ivory", "name": "Ivory Pearl", "desc": "Shiny pearl. Aim line a little longer.", "price": 80000, "gem_price": 2, "level": 1, "rarity": "Classic",
 		"force": 102, "aim": 105, "time": 20, "color": Color(0.98, 0.96, 0.92), "ring": Color(0.75, 0.75, 0.78)},
-	{"id": "crimson", "name": "Crimson King", "desc": "Deep red, hits harder.", "price": 2000, "level": 3, "rarity": "Rare",
-		"force": 108, "aim": 100, "time": 20, "color": Color(0.62, 0.10, 0.14), "ring": Color(0.95, 0.85, 0.55)},
-	{"id": "golden", "name": "Golden Striker", "desc": "Gold sheen, longer aim line.", "price": 5000, "level": 5, "rarity": "Rare",
-		"force": 105, "aim": 110, "time": 22, "color": Color(0.85, 0.68, 0.25), "ring": Color(0.98, 0.90, 0.55)},
-	{"id": "shadow", "name": "Shadow Black", "desc": "Dark, heavy, fast.", "price": 8000, "level": 8, "rarity": "Rare",
-		"force": 110, "aim": 105, "time": 20, "color": Color(0.12, 0.12, 0.14), "ring": Color(0.85, 0.68, 0.25)},
-	{"id": "bms_gold", "name": "BMS Gold", "desc": "Gold striker, BMS engraved.", "price": 20000, "level": 12, "rarity": "Elite",
-		"force": 112, "aim": 112, "time": 24, "color": Color(0.95, 0.78, 0.30), "ring": Color(0.55, 0.42, 0.10)},
-	{"id": "diamond", "name": "Diamond Elite", "desc": "The best. Small edge, big shine.", "price": 50000, "level": 15, "rarity": "Elite",
-		"force": 115, "aim": 115, "time": 25, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
+	{"id": "crimson", "name": "Crimson King", "desc": "Red fire trail. Hits harder.", "price": 600000, "gem_price": 12, "level": 3, "rarity": "Rare",
+		"force": 108, "aim": 110, "time": 20, "color": Color(0.62, 0.10, 0.14), "ring": Color(0.95, 0.85, 0.55)},
+	{"id": "golden", "name": "Golden Striker", "desc": "Gold shine + smoke trail. Long aim line + coin path shown.", "price": 1500000, "gem_price": 30, "level": 5, "rarity": "Rare",
+		"force": 105, "aim": 130, "time": 22, "color": Color(0.85, 0.68, 0.25), "ring": Color(0.98, 0.90, 0.55)},
+	{"id": "shadow", "name": "Shadow Black", "desc": "Black lightning speed. Longer aim + coin path.", "price": 3000000, "gem_price": 60, "level": 8, "rarity": "Rare",
+		"force": 110, "aim": 140, "time": 20, "color": Color(0.12, 0.12, 0.14), "ring": Color(0.85, 0.68, 0.25)},
+	{"id": "bms_gold", "name": "BMS Gold", "desc": "BMS gold fire. Very long aim + coin path + rebound.", "price": 8000000, "gem_price": 160, "level": 12, "rarity": "Elite",
+		"force": 112, "aim": 160, "time": 24, "color": Color(0.95, 0.78, 0.30), "ring": Color(0.55, 0.42, 0.10)},
+	{"id": "diamond", "name": "Diamond Elite", "desc": "Diamond shine, fastest. Longest aim + full coin path.", "price": 20000000, "gem_price": 400, "level": 15, "rarity": "Elite",
+		"force": 115, "aim": 190, "time": 25, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
 ]
 
 ## v10.4 GEMS: coin packs bought with gems (instant grant, no
@@ -51,9 +51,9 @@ const STRIKERS := [
 ## Gems are scarce by design (earned 5–10 a day free), so coin packs
 ## stay small next to match earnings.
 const COIN_PACKS := [
-	{"id": "coins_1000", "gems": 5, "coins": 1000, "label": "1,000 coins", "art": "coin_pack_1000"},
-	{"id": "coins_2500", "gems": 10, "coins": 2500, "label": "2,500 coins", "art": "coin_pack_2500"},
-	{"id": "coins_6000", "gems": 20, "coins": 6000, "label": "6,000 coins", "art": "coin_pack_6000"},
+	{"id": "coins_1000", "gems": 5, "coins": 250000, "label": "250,000 coins", "art": "coin_pack_1000"},
+	{"id": "coins_2500", "gems": 10, "coins": 550000, "label": "550,000 coins", "art": "coin_pack_2500"},
+	{"id": "coins_6000", "gems": 20, "coins": 1200000, "label": "1,200,000 coins", "art": "coin_pack_6000"},
 ]
 
 const GEM_PACKS := [

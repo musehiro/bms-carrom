@@ -7,8 +7,9 @@ extends RefCounted
 ## ladder coins -> back to staked online / friend matches.
 ##
 ## Nothing here invents new economy values. The ONLY coin grant on the
-## loop is the existing rewarded-ad ladder (Save.AD_LADDER: 1st +150,
-## 2nd +200, 3rd +250, 4th +300, 5th+ +400; cap 2,500/day). Solo vs AI
+## loop is the existing rewarded-ad ladder (Save.AD_LADDER, v10.8 x100:
+## 1st +15,000, 2nd +20,000, 3rd +25,000, 4th +30,000, 5th+ +40,000;
+## cap 250,000/day). Solo vs AI
 ## still pays zero; the bot game is free practice and fun while the
 ## player earns, and the solo win screen's own WATCH AD offer
 ## ("solo_win") already pays the ladder too. The daily bonus is also
@@ -20,7 +21,8 @@ extends RefCounted
 ## matches stay open to a broke player. MIN_STAKE is only the loop's
 ## definition of "back in staked play" — the smallest non-zero stake
 ## the stake picker offers in one tap (UiKit.stake_picker quick
-## amounts: 0 / 50 / 100 / 500 / ALL IN). One first-rung ad (+150)
+## amounts: 0 / 5,000 / 10,000 / 50,000 / ALL IN). One first-rung ad
+## (+15,000)
 ## always covers it, so a single ad is always enough to re-enter
 ## staked matchmaking on a fresh day.
 ##
@@ -29,7 +31,7 @@ extends RefCounted
 ## no UI, no Ads calls — so it is unit-testable (tests/coin_loop_test.gd).
 
 ## Smallest non-zero quick-pick stake in the stake picker.
-const MIN_STAKE := 50
+const MIN_STAKE := 5000
 ## Rewarded-ad reason for an ad watched from the broke panel. It pays
 ## the normal ladder (main.gd handles it like "coins") and, unlike
 ## "coins", tells main.gd the player came from the broke flow so it can

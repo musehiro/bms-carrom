@@ -1153,6 +1153,8 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		_shot_start_pos[i] = pieces[i]["pos"]
 	_prev_striker_vel = _striker["vel"]
 	Sfx.click(power)
+	if Save.vibration_on:
+		Input.vibrate_handheld(30)
 	if by_local and net:
 		# The shot carries the striker's position + seat so every client
 		# (2p or 4p, any seat) replays it from exactly the same spot.
@@ -1177,9 +1179,27 @@ func _physics_process(delta: float) -> void:
 	while _accum >= CarromPhysics.FIXED_DT and steps < MAX_PHYSICS_STEPS:
 		steps += 1
 		_accum -= CarromPhysics.FIXED_DT
+		# v10.8 fire impact: a piece that was still and is suddenly
+		# moving was just struck. Record pre-step speeds so the hit
+		# is caught on the exact step it starts moving.
+		var pre_speed := {}
+		if board_view.striker_has_fire():
+			for pp in pieces:
+				if String(pp["kind"]) != "striker" and bool(pp["active"]):
+					pre_speed[pp] = (pp["vel"] as Vector2).length()
 		var hit := CarromPhysics.step(pieces, CarromPhysics.FIXED_DT)
 		for p in hit:
 			_on_piece_pocketed(p)
+		# Fire flash on the first hard impact of this step.
+		if board_view.striker_has_fire():
+			for pp in pieces:
+				if String(pp["kind"]) == "striker" or not bool(pp["active"]):
+					continue
+				var before: float = float(pre_speed.get(pp, 0.0))
+				var after: float = (pp["vel"] as Vector2).length()
+				if before < 20.0 and after > 150.0:
+					board_view.spawn_fire_flash(pp["pos"])
+					break
 		# Cushion click: striker velocity flipped on an axis.
 		var v: Vector2 = _striker["vel"]
 		if (v.x > 0.0) != (_prev_striker_vel.x > 0.0) and absf(v.x) > 60.0:
@@ -1210,6 +1230,8 @@ func _on_piece_pocketed(p: Dictionary) -> void:
 		_shot_striker_pocketed = true
 	board_view.spawn_puff(p["pos"], col)
 	Sfx.pocket()
+	if Save.vibration_on:
+		Input.vibrate_handheld(60)
 
 func _free_spot_near(pos: Vector2) -> Vector2:
 	var offsets := [Vector2.ZERO, Vector2(30, 0), Vector2(-30, 0), Vector2(0, 30), Vector2(0, -30),
@@ -1349,6 +1371,8 @@ func _apply_events(events: Array, shooter: int) -> void:
 				else:
 					_show_message("Opponent pocketed the Red — they must cover it with another puck", 2.5)
 				Sfx.pocket()
+				if Save.vibration_on:
+					Input.vibrate_handheld(60)
 				if shooter == local_seat:
 					_my_queen_pending = true
 			"queen_covered":
@@ -2285,7 +2309,7 @@ func _show_result() -> void:
 	# so it is ready when a draw outcome exists.
 	var is_draw := winner < 0
 	# Win = the winning TEAM is my team (2p: team == player).
-	var won := false
+	var won: bool = false
 	if not is_draw:
 		won = CarromRules.team_of(rules_state, winner) == CarromRules.team_of(rules_state, local_seat)
 	# v8.4 RESULT AUTHORITY (online, live peer): only the authority

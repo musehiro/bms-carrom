@@ -173,16 +173,16 @@ func _test_gating(screen: EquipmentScreen) -> void:
 	screen._equip("ember")
 	_check("equip gate: cannot equip what is not owned",
 		Save.equipped_puck == "classic")
-	Save.coins = 10000
+	Save.coins = 1000000
 	Save.save()
 	screen._buy("ember")
-	_check("equip buy: exact price deducted (1500)",
-		Save.coins == 8500, str(Save.coins))
+	_check("equip buy: exact price deducted (150000)",
+		Save.coins == 850000, str(Save.coins))
 	_check("equip buy: buying owns and equips",
 		Save.owned_pucks.has("ember") and Save.equipped_puck == "ember")
 	screen._buy("ocean")
 	_check("equip buy: second buy equips the new set",
-		Save.equipped_puck == "ocean" and Save.coins == 6000, str(Save.coins))
+		Save.equipped_puck == "ocean" and Save.coins == 600000, str(Save.coins))
 	screen._equip("ember")
 	_check("equip: equipping another owned set switches (unequip)",
 		Save.equipped_puck == "ember")

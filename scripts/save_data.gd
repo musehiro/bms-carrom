@@ -21,27 +21,27 @@ const SAVE_PATH := "user://bms_carrom_save.cfg"
 # packs; live billing wiring comes later, see the Shop). Spent on chests
 # and premium items. NEVER granted by matches or level-ups, so a
 # zero-balance player cannot farm gems from free solo play.
-const STARTING_COINS := 1000
+const STARTING_COINS := 100000
 const STARTING_GEMS := 20
 const XP_PER_MATCH := 100
 const XP_PER_WIN := 50
 const XP_PER_QUEEN := 25
 const XP_PER_LEVEL := 500
 
-# Rewarded-ad ladder: per-tier coin payout grows with each tier
-# claimed today — 1st +150, 2nd +200, 3rd +250, 4th +300, 5th and
-# beyond +400. Resets at midnight (local day). Total rewarded-ad
-# coins are capped at 2,500/day (38 ads to reach it on the FREE COINS
-# ladder: tiers pay 150+200+250+300+400 = 1,300 over 2+3+4+5+6 = 20
-# ads, then three more +400 claims at 6 ads each = 18 ads), so the
-# ladder cannot be farmed without limit.
-const AD_LADDER := [150, 200, 250, 300, 400]
+# Rewarded-ad ladder (v10.8 x100): per-tier coin payout grows with
+# each tier claimed today — 1st +15,000, 2nd +20,000, 3rd +25,000,
+# 4th +30,000, 5th and beyond +40,000. Resets at midnight (local day).
+# Total rewarded-ad coins are capped at 250,000/day (38 ads to reach it
+# on the FREE COINS ladder: tiers pay 15,000+20,000+25,000+30,000+40,000
+# = 130,000 over 2+3+4+5+6 = 20 ads, then three more +40,000 claims at
+# 6 ads each = 18 ads), so the ladder cannot be farmed without limit.
+const AD_LADDER := [15000, 20000, 25000, 30000, 40000]
 ## Ads each ladder tier needs before its amount is paid (FREE COINS
 ## ladder only — every other rewarded ad still pays one tier per ad).
-## Tier 1 (+150) needs 2 ads, tier 2 (+200) needs 3, then 4, 5, 6:
+## Tier 1 (+15,000) needs 2 ads, tier 2 (+20,000) needs 3, then 4, 5, 6:
 ## the bigger the amount, the more ads it takes to earn it.
 const AD_LADDER_ADS := [2, 3, 4, 5, 6]
-const DAILY_AD_COIN_CAP := 2500
+const DAILY_AD_COIN_CAP := 250000
 
 var coins: int = STARTING_COINS
 var gems: int = STARTING_GEMS # v10.4: premium currency (see economy note above)
@@ -81,6 +81,11 @@ var owned_boards: Array = ["classic"]
 var owned_strikers: Array = ["classic"]
 var equipped_board: String = "classic"
 var equipped_striker: String = "classic"
+# Dec 12 Golden Striker trial: after 20 matches, claim popup on home,
+# play 2 games free with it, then it goes back (buy to keep).
+var golden_trial_offered: bool = false
+var golden_trial_left: int = 0
+var striker_before_trial: String = "classic"
 # v10-equipment
 var owned_pucks: Array = ["classic"]
 var equipped_puck: String = "classic"
@@ -95,6 +100,7 @@ var aim_line_on: bool = true # aim-line switch (2026-11-30): the player
 ## shows as the player is entitled to it; OFF = no guide line at all.
 ## Visibility only — it never changes aim_guide or Aim-Assist.
 var sound_on: bool = true
+var vibration_on: bool = true  # Dec 12 settings toggle
 var player_name: String = "Player"
 var daily_streak: int = 0
 var last_daily_claim: String = "" # YYYY-MM-DD
@@ -251,6 +257,9 @@ func load_save() -> void:
 	owned_strikers = _cfg.get_value("shop", "owned_strikers", ["classic"])
 	equipped_board = String(_cfg.get_value("shop", "equipped_board", "classic"))
 	equipped_striker = String(_cfg.get_value("shop", "equipped_striker", "classic"))
+	golden_trial_offered = bool(_cfg.get_value("shop", "golden_trial_offered", false))
+	golden_trial_left = int(_cfg.get_value("shop", "golden_trial_left", 0))
+	striker_before_trial = String(_cfg.get_value("shop", "striker_before_trial", "classic"))
 	# v10-equipment
 	owned_pucks = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pucks", ["classic"]), EquipmentData.PUCKS, "classic")
 	equipped_puck = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_puck", "classic")), owned_pucks, "classic")
@@ -262,6 +271,7 @@ func load_save() -> void:
 	aim_guide = String(_cfg.get_value("settings", "aim_guide", "full"))
 	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))
 	sound_on = bool(_cfg.get_value("settings", "sound_on", true))
+	vibration_on = bool(_cfg.get_value("settings", "vibration_on", true))
 	player_name = String(_cfg.get_value("settings", "player_name", "Player"))
 	daily_streak = int(_cfg.get_value("daily", "streak", 0))
 	last_daily_claim = String(_cfg.get_value("daily", "last_claim", ""))
@@ -324,6 +334,9 @@ func save() -> void:
 	_cfg.set_value("shop", "owned_strikers", owned_strikers)
 	_cfg.set_value("shop", "equipped_board", equipped_board)
 	_cfg.set_value("shop", "equipped_striker", equipped_striker)
+	_cfg.set_value("shop", "golden_trial_offered", golden_trial_offered)
+	_cfg.set_value("shop", "golden_trial_left", golden_trial_left)
+	_cfg.set_value("shop", "striker_before_trial", striker_before_trial)
 	# v10-equipment
 	_cfg.set_value("equipment", "owned_pucks", _normalize_equipment_ids(owned_pucks, EquipmentData.PUCKS, "classic"))
 	_cfg.set_value("equipment", "equipped_puck", equipped_puck)
@@ -335,6 +348,7 @@ func save() -> void:
 	_cfg.set_value("settings", "aim_guide", aim_guide)
 	_cfg.set_value("settings", "aim_line_on", aim_line_on)
 	_cfg.set_value("settings", "sound_on", sound_on)
+	_cfg.set_value("settings", "vibration_on", vibration_on)
 	_cfg.set_value("settings", "player_name", player_name)
 	_cfg.set_value("daily", "streak", daily_streak)
 	_cfg.set_value("daily", "last_claim", last_daily_claim)
@@ -623,7 +637,7 @@ func record_ad_reward(reward: int) -> void:
 ## v5: the bonus is ONLY claimable by watching a rewarded ad (the claim
 ## button opens an ad first) — there is no free coin/gem grant anywhere.
 const DAILY_GEM_DAY := 5
-const DAILY_GEMS := 10
+const DAILY_GEMS := 2 # Dec 12: total free gems 15-20/month with Lucky Shot
 
 ## The cycle day for TODAY (1-7): the day the player will claim if
 ## they claim now, or the day they claimed if they already claimed
@@ -645,7 +659,7 @@ func daily_today_day() -> int:
 func daily_reward_for_day(day: int) -> Dictionary:
 	if day == DAILY_GEM_DAY:
 		return {"coins": 0, "gems": DAILY_GEMS}
-	return {"coins": mini(200 + (maxi(day, 1) - 1) * 50, 500), "gems": 0}
+	return {"coins": mini(20000 + (maxi(day, 1) - 1) * 5000, 50000), "gems": 0}
 
 ## Coins for the next claim (0 on the gem day — gems cannot pay a
 ## coin stake, so the coin-loop recovery plan must see 0, not 400).

@@ -9,8 +9,9 @@ extends Control
 ## --import refresh + the clobbered-file restore dance).
 const BmsBrand := preload("res://scripts/bms_brand.gd")
 const LaunchIntroScript := preload("res://scripts/launch_intro.gd")
+const LaunchIntroVideoScript := preload("res://scripts/launch_intro_video.gd")
 
-var _home: HomeScreen = null
+var _home: Control = null  # Dec 12 home (home_dec11.gd)
 var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
 var _equipment: EquipmentScreen = null # v10: the equipment screen — null when not showing
 var _mode: PlayMenuScreen = null
@@ -940,18 +941,46 @@ func _close_link_sheet() -> void:
 ## The interstitial policy is untouched: Ads.maybe_show_interstitial
 ## still runs exactly where it ran before, from the result screen.
 func _on_match_exit_to_home() -> void:
-	var won := false
+	# Dec 12 win/lose flow (user videos): banner+sound -> Coin Rewards
+	# bonus/refund -> Ads Break -> ad -> chest -> Winner VS, both ways.
+	var won: bool = false
 	var pot := 0
+	var stake := 0
+	var opp := "Opponent"
 	if _match:
 		won = _match.last_result_won
 		pot = _match.last_result_pot
+		stake = _match.your_stake
+		opp = _match.opponent_name
 	_chest_just_awarded = false
 	if won:
 		_chest_just_awarded = Chests.award_win()
-	if won and pot > 0:
-		_show_coin_rewards(pot)
-		return
-	_show_chest_popup_or_home()
+	_clear()
+	var flow = preload("res://scripts/win_lose_flow.gd").new()
+	flow.won = won
+	flow.win_coins = pot
+	flow.entry_fee = stake
+	flow.player_name = Save.player_name
+	flow.opponent_name = opp
+	add_child(flow)
+	flow.ad_requested.connect(func(kind: String) -> void:
+		Ads.show_rewarded("winlose_" + kind)
+		var done := func(_r = "", _s = false) -> void:
+			if is_instance_valid(flow):
+				if kind == "chest" or kind == "support":
+					flow.show_vs()
+				else:
+					flow.ad_finished()
+		Ads.rewarded_earned.connect(done, CONNECT_ONE_SHOT)
+		Ads.rewarded_failed.connect(done, CONNECT_ONE_SHOT))
+	flow.finished.connect(func(_w, _c) -> void:
+		if Save.golden_trial_left > 0:
+			Save.golden_trial_left -= 1
+			if Save.golden_trial_left == 0 and not ("golden" in Save.owned_strikers):
+				Save.equipped_striker = Save.striker_before_trial
+			Save.save()
+		_show_home())
+	flow.show_banner()
 
 func _show_coin_rewards(pot: int) -> void:
 	_coin_rewards = CoinRewardsPopup.new()
@@ -1035,7 +1064,7 @@ func _on_not_enough_daily_bonus() -> void:
 	_show_chest_popup_or_home()
 
 func _show_chest_popup_or_home() -> void:
-	var won := _match != null and _match.last_result_won
+	var won: bool = _match != null and _match.last_result_won
 	if not won:
 		_show_home()
 		return
@@ -1051,14 +1080,14 @@ func _on_chest_popup_closed() -> void:
 func _show_home() -> void:
 	_vs_cancelled_match_id = ""
 	_clear()
-	_home = HomeScreen.new()
+	_home = preload("res://scripts/home_dec11.gd").new()
 	add_child(_home)
 	_log_launch("home shown")
 	# v12 home redesign: the five big mode buttons go straight into
 	# their flows — no Play step. Same handlers the play menu uses.
-	_home.carrom_chosen.connect(_on_play_two_players)
-	_home.discpool_chosen.connect(_on_discpool_chosen)
-	_home.freestyle_chosen.connect(_start_solo_direct)
+	_home.carrom_chosen.connect(func() -> void: _show_stage_carousel("classic"))
+	_home.discpool_chosen.connect(func() -> void: _show_stage_carousel("discpool"))
+	_home.freestyle_chosen.connect(func() -> void: _show_stage_carousel("freestyle"))
 	_home.friends_chosen.connect(_open_friends_invite)
 	_home.doubles_chosen.connect(_on_play_four_players)
 	_home.arena_chosen.connect(_on_tour_chosen)
@@ -1084,7 +1113,7 @@ func _show_home() -> void:
 			_toast("Leaderboard needs Google Play Games"))
 	_home.nav_home.connect(func() -> void: _home.refresh())
 	_home.nav_equipment.connect(_open_equipment)
-	_home.nav_store.connect(func() -> void: _open_shop_at("strikers"))
+	_home.nav_store.connect(func() -> void: _open_shop_at("currency"))
 	_home.achievements_chosen.connect(func() -> void:
 		# v10.5 lazy Play Games init (same as the leaderboard above).
 		if PlayGames.ensure_available():
@@ -1092,6 +1121,7 @@ func _show_home() -> void:
 		else:
 			_toast("Achievements need Google Play Games"))
 	_home.open_shop.connect(_open_shop)
+	_home.open_shop_currency.connect(func() -> void: _open_shop_at("currency"))
 	_home.open_howto.connect(_open_howto)
 	_home.open_aim_assist.connect(_open_aim_assist)
 	_home.watch_ad_coins.connect(_on_watch_ad_coins)
@@ -1625,7 +1655,22 @@ class LoadingScreen:
 ## itself at 2.5 s or on tap. Capped at 4 s so a stuck intro can
 ## never block launch. The intro is freed here; the loading screen
 ## (_show_loading, with its _clear) takes over from a clean slate.
+## v10.8: the boss's intro VIDEO (6 s cartoon logo, his own Flow
+## video) plays FIRST when usable; the code-drawn intro is the
+## fallback when the video file is missing or unusable. Video cap
+## is 7 s (6 s clip + 1 s margin) so a stalled video can never
+## block launch either.
 func _show_intro() -> void:
+	var video_intro = LaunchIntroVideoScript.new()
+	if video_intro.usable():
+		add_child(video_intro)
+		var video_deadline := Time.get_ticks_msec() + 7000
+		while is_instance_valid(video_intro) and not video_intro.is_finished() and Time.get_ticks_msec() < video_deadline:
+			await get_tree().process_frame
+		if is_instance_valid(video_intro):
+			video_intro.queue_free()
+		return
+	video_intro.queue_free()
 	var intro = LaunchIntroScript.new()
 	add_child(intro)
 	var deadline := Time.get_ticks_msec() + 4000
@@ -1714,6 +1759,30 @@ func _open_mode_choice() -> void:
 ## any more on this path (the fee IS the stake, and the bot mirrors
 ## it, so the pot is 2x the fee). Shared by the play menu's tour
 ## button and the home WORLD TOUR tile.
+## Dec 12 stage carousel: mode tap -> swipe cards -> entry fee is stake.
+func _show_stage_carousel(mode: String) -> void:
+	_clear()
+	var car = preload("res://scripts/stage_carousel.gd").new()
+	car.mode_name = "Disc Pool" if mode == "discpool" else ("Freestyle" if mode == "freestyle" else "Carrom")
+	car.pieces = 6 if mode == "discpool" else 9
+	add_child(car)
+	car.closed.connect(_show_home)
+	car.stage_chosen.connect(func(_id, entry_fee, _reward) -> void:
+		if Save.coins < entry_fee:
+			_toast("Not enough coins for this stage")
+			return
+		if mode == "freestyle":
+			_clear()
+			_match = MatchScreen.new()
+			var diff := randi_range(0, 2)
+			var names := ["Easy Bot", "Medium Bot", "Hard Bot"]
+			_match.setup("solo", diff, 0, names[diff], diff + 1, null, -1, 0, 0, true, false, "classic") # bot = free practice, no coins (Dec 12)
+			add_child(_match)
+			_match.exit_to_home.connect(_on_match_exit_to_home)
+		else:
+			_ensure_online_identity_and_name(2, func() -> void:
+				_start_matchmaking(entry_fee, "", 2, false, false, mode)))
+
 func _on_tour_chosen() -> void:
 	_show_tour_stage_select()
 

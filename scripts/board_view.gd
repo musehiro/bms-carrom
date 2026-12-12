@@ -24,6 +24,35 @@ var puck_id := "classic"
 var trail_id := "none"
 var pocket_id := "classic"
 var _trail: Array = [] # {pos, life, max, color} — fading striker trail
+## v10.8 fire effects (boss, 2026-12-08): a striker bought with coins
+## burns — fire aura + fire trail + impact flash. The free Golden Sun
+## (price 0) stays plain. The expensive ones also get the trajectory
+## preview in the aim guide. Prices are post-x100 (see save_data).
+const FIRE_TRAJECTORY_MIN_PRICE := 1500000 # Golden Striker and above (Dec 12 prices)
+var _fire_trail: Array = [] # {pos, life, max} — fading fire trail
+var _fire_flash: Array = [] # {pos, life, max} — impact bursts
+
+## v10.8 premium striker tiers. Fire = any striker bought with coins
+## (price > 0). Trajectory = the expensive ones (Golden Striker and
+## above, price >= 500000). The free Golden Sun gets neither.
+func _striker_price() -> int:
+	return int(ShopData.striker_by_id(striker_id).get("price", 0))
+
+func striker_has_fire() -> bool:
+	return _striker_price() > 0
+
+func striker_has_trajectory() -> bool:
+	return _striker_price() >= FIRE_TRAJECTORY_MIN_PRICE
+
+## Impact burst for a premium striker's hit: an expanding orange
+## flash + a white-hot core, drawn by _draw. Called by the match
+## controller when a piece is first struck. No-op for the free striker.
+func spawn_fire_flash(pos: Vector2) -> void:
+	if not striker_has_fire():
+		return
+	_fire_flash.append({"pos": pos, "life": 0.4, "max": 0.4})
+	if _fire_flash.size() > 6:
+		_fire_flash.remove_at(0)
 # Full-screen warm backdrop + glow behind the board (match only). The home
 # mini board must NOT draw it: it is scaled/offset and would paint over the
 # title and top bar drawn before it.
@@ -236,6 +265,15 @@ func _process(delta: float) -> void:
 		_trail[i]["life"] -= delta
 		if _trail[i]["life"] <= 0.0:
 			_trail.remove_at(i)
+	# v10.8 fire: fade the fire trail and the impact flashes.
+	for i in range(_fire_trail.size() - 1, -1, -1):
+		_fire_trail[i]["life"] -= delta
+		if _fire_trail[i]["life"] <= 0.0:
+			_fire_trail.remove_at(i)
+	for i in range(_fire_flash.size() - 1, -1, -1):
+		_fire_flash[i]["life"] -= delta
+		if _fire_flash[i]["life"] <= 0.0:
+			_fire_flash.remove_at(i)
 	queue_redraw()
 
 func _draw() -> void:
@@ -303,6 +341,31 @@ func _draw() -> void:
 		for tp in _trail:
 			var k := float(tp["life"]) / float(tp["max"])
 			draw_circle(tp["pos"], 15.0, Color(tp["color"], 0.45 * k), true, -1.0, true)
+	# v10.8 fire trail: a coin-bought striker burns as it slides —
+	# flickering orange embers that fade behind it. Independent of
+	# the equipped trail above (a premium striker burns even with
+	# the "No Trail" trail equipped). Recorded only while moving.
+	if striker_has_fire():
+		for p in pieces:
+			if String(p["kind"]) == "striker" and bool(p["active"]):
+				var vel: Vector2 = p.get("vel", Vector2.ZERO)
+				if vel.length() > 60.0:
+					_fire_trail.append({"pos": p["pos"], "life": 0.4, "max": 0.4})
+					if _fire_trail.size() > 28:
+						_fire_trail.remove_at(0)
+		for fp in _fire_trail:
+			var fk := float(fp["life"]) / float(fp["max"])
+			# Outer ember (orange, wide) + hot core (yellow, tight):
+			# two circles per point read as flame, not a plain trail.
+			draw_circle(fp["pos"], 16.0 * fk + 4.0, Color(1.0, 0.45, 0.08, 0.5 * fk), true, -1.0, true)
+			draw_circle(fp["pos"], 8.0 * fk + 2.0, Color(1.0, 0.85, 0.25, 0.75 * fk), true, -1.0, true)
+	# v10.8 impact flashes: expanding orange ring + white-hot core.
+	for fl in _fire_flash:
+		var flk := float(fl["life"]) / float(fl["max"])
+		var fr := (1.0 - flk) * 46.0 + 10.0
+		draw_circle(fl["pos"], fr, Color(1.0, 0.5, 0.1, 0.55 * flk), true, -1.0, true)
+		draw_arc(fl["pos"], fr, 0, TAU, 32, Color(1.0, 0.85, 0.3, 0.9 * flk), 4.0, true)
+		draw_circle(fl["pos"], fr * 0.45, Color(1.0, 0.95, 0.6, 0.8 * flk), true, -1.0, true)
 	# Coins + striker (tutorial step 1 hides the coins — empty board).
 	for p in pieces:
 		if not p["active"]:
@@ -780,6 +843,25 @@ func _draw_piece(p: Dictionary) -> void:
 		# Second, wider pulsing ring (skipped on low-end GPUs).
 		if not quality_low:
 			draw_circle(pos, r + 14.0, Color(glow, 0.05 + 0.04 * pulse), true, -1.0, true)
+		# v10.8 fire aura: a coin-bought striker burns. Flickering
+		# orange ember glow around the disc — gentle at rest, fierce
+		# while sliding (the speed makes the flames lick higher).
+		# Two sines at different rates so the flicker never looks
+		# like a smooth pulse. Drawn under the art, over the ring.
+		if striker_has_fire():
+			var spd := 0.0
+			for pp in pieces:
+				if String(pp["kind"]) == "striker" and bool(pp["active"]):
+					spd = (pp.get("vel", Vector2.ZERO) as Vector2).length()
+			var moving := clampf(spd / 600.0, 0.0, 1.0)
+			var t := Time.get_ticks_msec() / 1000.0
+			var flick := 0.6 + 0.25 * sin(t * 11.0) + 0.15 * sin(t * 23.0 + 1.7)
+			var aura_a := (0.10 + 0.10 * moving) * flick
+			var aura_r := r + 10.0 + 8.0 * moving * flick
+			draw_circle(pos, aura_r, Color(1.0, 0.45, 0.08, aura_a), true, -1.0, true)
+			draw_arc(pos, aura_r, 0, TAU, 40, Color(1.0, 0.6, 0.15, aura_a * 2.2), 3.0, true)
+			if not quality_low:
+				draw_circle(pos, aura_r + 9.0, Color(1.0, 0.4, 0.05, aura_a * 0.5), true, -1.0, true)
 		# Generated striker art (Flow 3D images, 2026-12-06): the equipped
 		# striker's real texture replaces the drawn face + sun emblem, so
 		# the striker on the board is exactly the one shown in the shop.
@@ -855,6 +937,16 @@ func _draw_aim_guide() -> void:
 	var from := aim_from
 	var dir := aim_dir
 	var max_len := 340.0 * ShopData.aim_length_factor(striker_id)
+	# Dec 12 (boss): new players get a SHORT dotted line (~5 dots);
+	# it grows a little every match, reaching today's full length at
+	# 50 matches. Aim-Assist still gives the full long guide.
+	if not aim_assist:
+		var played := 0
+		var sv = get_node_or_null("/root/Save")
+		if sv != null:
+			played = int(sv.get("matches_played"))
+		var growth := clampf(float(played) / 50.0, 0.0, 1.0)
+		max_len = lerpf(60.0, max_len, growth)
 	if aim_assist:
 		max_len = 900.0
 	var pred := predict_hit(from, dir, pieces, max_len)
@@ -886,25 +978,35 @@ func _draw_aim_guide() -> void:
 		var bounce_dir := dir - 2.0 * dir.dot(n) * n
 		var bounce_end := hit_pos + bounce_dir * 260.0
 		_draw_dashed(hit_pos, bounce_end, Color(1, 0.9, 0.4, 0.7), 4.0)
-	# Hit prediction (Full mode, or assist): the dotted striker path
-	# already ends at the impact point. Two more lines, both live as
-	# the aim angle changes:
-	# (2) the struck coin's outgoing direction — gold dashed, from the
-	# contact point along the line joining the striker centre to the
-	# coin centre at impact;
-	# (3) the striker's deflection — white dashed, along the tangent
-	# (perpendicular to that centre line). Head-on => no deflection:
-	# the striker stops dead and the coin takes it all.
-	if hit_coin != null and (aim_mode == "full" or aim_assist):
+	# Hit prediction — v10.8 premium trajectory: the struck coin's
+	# outgoing path and the striker's deflection show ONLY for the
+	# expensive strikers (Golden Striker and above) or while Aim-Assist
+	# is active (a bought consumable). A free/basic striker shows just
+	# the dotted line + arrow, so the big-money strikers are visibly
+	# special — that is the point of buying them (boss, 2026-12-08).
+	# Premium trajectory is longer and brighter, and the coin's path
+	# bends off the cushion once (the reference guide rebounds, G19).
+	if hit_coin != null and (striker_has_trajectory() or aim_assist):
 		var coin_pos: Vector2 = hit_coin["pos"]
 		var coin_dir: Vector2 = pred["coin_dir"]
 		var contact := hit_pos + coin_dir * CarromPhysics.STRIKER_R
-		var defl_len := 130.0 if not aim_assist else 300.0
+		# Premium / assist length (300): the block only runs for a
+		# premium striker or an active Aim-Assist, so this is the
+		# long trajectory in both cases.
+		var defl_len := 300.0
 		_draw_dashed(contact, contact + coin_dir * defl_len, Color(1.0, 0.85, 0.3, 0.95), 4.5)
 		draw_arc(coin_pos, CarromPhysics.COIN_R + 4.0, 0, TAU, 24, Color(1.0, 0.85, 0.3, 0.95), 3.5, true)
+		# Premium rebound: the coin's path off the cushion, one bounce.
+		if striker_has_trajectory():
+			var cwall := _ray_wall(contact, coin_dir)
+			if cwall >= 0.0 and cwall < defl_len:
+				var c_hit := contact + coin_dir * cwall
+				var cn := _wall_normal(c_hit)
+				var c_bounce := coin_dir - 2.0 * coin_dir.dot(cn) * cn
+				_draw_dashed(c_hit, c_hit + c_bounce * 180.0, Color(1.0, 0.85, 0.3, 0.7), 4.0)
 		var sdir: Vector2 = pred["striker_dir"]
 		if sdir.length() > 0.05:
-			var tlen := 90.0 if not aim_assist else 200.0
+			var tlen := 200.0
 			_draw_dashed(hit_pos, hit_pos + sdir.normalized() * tlen, Color(1, 1, 1, 0.8), 4.0)
 	# Power hint: striker ring fills with power. Dark underlay arc
 	# first so the coloured ring reads on pale wood.

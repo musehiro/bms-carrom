@@ -174,10 +174,10 @@ func _test_tile_row() -> void:
 	_check("tiles: Free Coins tile exists", _find_tile_button(home, "Free Coins") != null)
 	_check("tiles: Leaderboards tile exists", _find_tile_button(home, "Leaderboards") != null)
 	_check("tiles: rewards value is the real daily bonus",
-		(home._tile_value_labels["rewards"] as Label).text == "Collect now! +200",
+		(home._tile_value_labels["rewards"] as Label).text == "Collect now! +20000",
 		(home._tile_value_labels["rewards"] as Label).text)
 	_check("tiles: coins value is the real ladder tier + ads left",
-		(home._tile_value_labels["coins"] as Label).text == "+150 · 2 ads left",
+		(home._tile_value_labels["coins"] as Label).text == "+15000 · 2 ads left",
 		(home._tile_value_labels["coins"] as Label).text)
 	_check("tiles: leader value is the real match-points total",
 		(home._tile_value_labels["leader"] as Label).text == "Match Points: 42",
@@ -214,7 +214,7 @@ func _test_tile_row() -> void:
 	home.refresh()
 	await _frames(2)
 	_check("tiles: part-watched tier shows the ads left",
-		(home._tile_value_labels["coins"] as Label).text == "+150 · 1 ad left",
+		(home._tile_value_labels["coins"] as Label).text == "+15000 · 1 ad left",
 		(home._tile_value_labels["coins"] as Label).text)
 	# Cap reached: the coins value says so.
 	Save.ad_tier_progress = 0
