@@ -291,13 +291,10 @@ func _draw() -> void:
 	_shadow_sb1.set_corner_radius_all(int(radius + 3.0))
 	_shadow_sb2.bg_color = Color(SHADOW_COLOR_SOFT, 0.08)
 	_shadow_sb2.set_corner_radius_all(int(radius + 6.0))
-	draw_style_box(_shadow_sb1, Rect2(rect.position + Vector2(0, 4), rect.size).grow(3.0))
-	draw_style_box(_shadow_sb2, Rect2(rect.position + Vector2(0, 8), rect.size).grow(6.0))
 	# (2) the solid darker lip — the full face in lip colour; the body
 	# covers all but the bottom strip. Native rounded corners.
 	_lip_sb.bg_color = lip
 	_lip_sb.set_corner_radius_all(int(radius))
-	draw_style_box(_lip_sb, rect)
 	# (3) the gradient body, sunk by _sink. Its bottom edge sits at
 	# size.y - LIP_HEIGHT at rest (6 px of lip showing) and at
 	# size.y - LIP_HEIGHT_PRESSED when sunk (2 px showing).
@@ -323,7 +320,6 @@ func _draw() -> void:
 	_border_sb.border_color = edge_color
 	_border_sb.set_border_width_all(int(edge_width))
 	_border_sb.set_corner_radius_all(int(radius))
-	draw_style_box(_border_sb, body)
 	# (4a2) v101-home: gold corner brackets — four L-shaped gold
 	# strokes just inside the face corners, the reference home's
 	# signature detail. Drawn over the face (under the label), so
@@ -361,9 +357,6 @@ func _draw() -> void:
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.30, body.size.y * 0.72), body, radius),
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x * 0.02, body.size.y * 0.55), body, radius),
 	])
-	draw_polygon(sheen, PackedColorArray([
-		Color(1, 1, 1, 0.30), Color(1, 1, 1, 0.30),
-		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)]))
 	# (4d) v10.4: broad top gloss band — the reference buttons carry
 	# a wide soft white reflection across the whole top third, on top
 	# of the diagonal sheen; without it the face reads flat even with
@@ -377,9 +370,6 @@ func _draw() -> void:
 		clamp_point_to_rounded_rect(body.position + Vector2(body.size.x, gh), body, radius),
 		clamp_point_to_rounded_rect(body.position + Vector2(0, gh), body, radius),
 	])
-	draw_polygon(gloss, PackedColorArray([
-		Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.20),
-		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)]))
 	# (5) the label, drawn ONCE in Baloo 2 Bold with a real outline
 	# (draw_string_outline) — the v10 triple-draw (shadow + label +
 	# label again 1 px over "for a bolder look") read as doubled

@@ -79,6 +79,11 @@ func _ready() -> void:
 	modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(self, "modulate:a", 1.0, 0.4)
+	offset_top = 1700
+	offset_bottom = 1700
+	var tw2 := create_tween()
+	tw2.tween_property(self, "offset_top", 0.0, 0.5)
+	tw2.parallel().tween_property(self, "offset_bottom", 0.0, 0.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	# v10.1: full-screen deep-red gradient (the login-screen shape
 	# from the reference: deep red, logo, benefit heading, three
 	# chunky buttons) — the green foliage background is gone, so

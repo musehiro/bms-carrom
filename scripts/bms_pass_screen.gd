@@ -34,19 +34,19 @@ var _upgrade_button: Button = null
 var _premium_state_label: Label = null
 
 # Neon card colours (reference bms-pass.png).
-const FREE_BG := Color(0.078, 0.133, 0.239) # #14223D
-const PREMIUM_BG := Color(0.129, 0.075, 0.267) # #211344
+const FREE_BG := Color(0.35,0.05,0.08) # #14223D
+const PREMIUM_BG := Color(0.45,0.08,0.12) # #211344
 const BORDER_BLUE := Color(0.086, 0.549, 1.0) # #168CFF
 const BORDER_PURPLE := Color(0.522, 0.173, 1.0) # #852CFF
 const BORDER_GREEN := Color(0.0, 0.839, 0.561) # #00D68F
 const BORDER_LOCKED := Color(0.224, 0.267, 0.353) # #39445A
-const PROGRESS_BG := Color(0.106, 0.153, 0.259) # #1B2742
+const PROGRESS_BG := Color(0.2,0.02,0.04) # #1B2742
 
 func _ready() -> void:
 	BmsPass.ensure_season()
 	UiKit.full_rect(self)
 	var bg := ColorRect.new()
-	bg.color = Color(0.031, 0.051, 0.106) # #080D1B navy
+	bg.color = Color(0.25,0.02,0.05) # #080D1B navy
 	UiKit.full_rect(bg)
 	add_child(bg)
 	var root := VBoxContainer.new()
