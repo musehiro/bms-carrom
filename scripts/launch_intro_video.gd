@@ -42,10 +42,15 @@ func _ready() -> void:
 		# 720x1280 centred with ~180 px black bars top/bottom.
 		var vp := get_viewport_rect().size
 		if vp.x > 0.0 and vp.y > 0.0:
-			var scale := vp.x / 720.0
-			var h := 1280.0 * scale
-			_player.position = Vector2(0.0, (vp.y - h) * 0.5)
-			_player.size = Vector2(vp.x, h)
+			# COVER full screen (boss Dec 12: no empty top/bottom):
+			# scale to viewport height, centre, sides crop evenly.
+			var h := vp.y
+			var w := 1080.0 * h / 1920.0
+			if w < vp.x:
+				w = vp.x
+				h = 1920.0 * w / 1080.0
+			_player.position = Vector2((vp.x - w) * 0.5, (vp.y - h) * 0.5)
+			_player.size = Vector2(w, h)
 		_player.play()
 
 func _gui_input(event: InputEvent) -> void:
