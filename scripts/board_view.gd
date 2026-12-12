@@ -960,7 +960,7 @@ func _draw_aim_guide() -> void:
 	# Bold red-orange arrow with a dark edge right at the striker, so it
 	# reads on light wood. Shaft length unchanged (44 px).
 	var arrow_start := from + dir * (CarromPhysics.STRIKER_R + 4.0)
-	var arrow_end := arrow_start + dir * 44.0
+	var arrow_end := arrow_start + dir * 90.0
 	var arrow_dark := Color(0.25, 0.1, 0.0, 0.85)
 	var arrow_col := Color(1.0, 0.42, 0.08)
 	draw_line(arrow_start, arrow_end, arrow_dark, 11.0, true)

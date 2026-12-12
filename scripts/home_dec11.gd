@@ -69,10 +69,10 @@ func _ready() -> void:
 	_add("chip_free", Rect2(23, 277, 275, 116), "watch_ad_daily", "bob")
 	_add("chip_leader", Rect2(555, 277, 277, 116), "nav_leaderboard", "bob")
 	_add("collect", Rect2(64, 384, 712, 224), "watch_ad_daily", "shine")
-	_add("btn_discpool", Rect2(24, 633, 639, 249), "discpool_chosen", "glow")
-	_add("btn_carrom", Rect2(24, 891, 639, 253), "carrom_chosen", "glow")
-	_add("btn_freestyle", Rect2(24, 1152, 639, 251), "freestyle_chosen", "glow")
-	_add("btn_event", Rect2(24, 1412, 642, 252), "arena_chosen", "glow")
+	_add_mode(0, Rect2(24, 633, 639, 249), "discpool_chosen")
+	_add_mode(1, Rect2(24, 891, 639, 253), "carrom_chosen")
+	_add_mode(3, Rect2(24, 1152, 639, 251), "arena_chosen")
+	_add_mode(2, Rect2(24, 1412, 642, 252), "freestyle_chosen")
 	_add("rail", Rect2(655, 637, 188, 884), "lucky_shot_chosen", "pulse")
 	_add("bottom_nav", Rect2(5, 1680, 830, 168), "", "none")
 	# top-bar tap zones (avatar/gear/mail/pills)
@@ -305,3 +305,14 @@ func _process(delta: float) -> void:
 				var k2 := 1.0 + sin(_t * 3.0 + ph) * 0.02
 				node.scale = Vector2(k2, k2)
 				node.modulate = Color(1, 1, 1).lerp(Color(1.15, 1.1, 0.9), 0.5 + 0.5 * sin(_t * 3.0 + ph))
+
+func _add_mode(i: int, rect: Rect2, sig: String) -> void:
+	var b := TextureButton.new()
+	b.texture_normal = load("res://art/shop_dec12/mode%d.png" % i)
+	b.ignore_texture_size = true
+	b.stretch_mode = TextureButton.STRETCH_SCALE
+	b.position = Vector2(rect.position.x/DW*size.x, rect.position.y/DH*size.y)
+	b.size = Vector2(rect.size.x/DW*size.x, rect.size.y/DH*size.y)
+	b.pivot_offset = b.size*0.5
+	add_child(b)
+	b.pressed.connect(func() -> void: emit_signal(sig))
