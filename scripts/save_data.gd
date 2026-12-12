@@ -102,6 +102,7 @@ var aim_line_on: bool = true # aim-line switch (2026-11-30): the player
 var sound_on: bool = true
 var vibration_on: bool = true  # Dec 12 settings toggle
 var player_name: String = "Player"
+var avatar_url: String = ""
 var daily_streak: int = 0
 var last_daily_claim: String = "" # YYYY-MM-DD
 var ad_count_today: int = 0 # tier payouts claimed today (ladder position)

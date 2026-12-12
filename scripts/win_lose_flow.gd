@@ -274,6 +274,7 @@ func _avatar(centre: Vector2, is_player: bool) -> void:
 	_bob(frame)
 
 func show_vs() -> void:
+	_load_player_avatar()
 	_clear()
 	var s := get_viewport_rect().size
 	_img("res://art/winlose_dec12/winner-vs-bg.png", Rect2(0, 0, s.x, s.y))
@@ -290,3 +291,17 @@ func show_vs() -> void:
 		Vector2(s.x * 0.5, s.y * 0.66), 44, Color(1, 0.9, 0.4))
 	_button("Continue", Rect2(s.x * 0.5 - 170, s.y * 0.78, 340, 84),
 		func() -> void: emit_signal("finished", won, win_coins if won else 0))
+
+func _load_player_avatar() -> void:
+	var sv = get_node_or_null("/root/Save")
+	if sv == null or String(sv.get("avatar_url")) == "" or player_avatar != null:
+		return
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(_r, code, _h, body):
+		if code == 200 and body.size() > 0:
+			var img := Image.new()
+			if img.load_jpg_from_buffer(body) == OK or img.load_png_from_buffer(body) == OK:
+				player_avatar = ImageTexture.create_from_image(img)
+				show_vs())
+	http.request(String(sv.get("avatar_url")))

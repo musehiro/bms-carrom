@@ -1213,6 +1213,7 @@ func _run_native_google_sign_in() -> void:
 		return
 	var meta: Dictionary = user.get("user_metadata", {})
 	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
+	Save.avatar_url = String(meta.get("picture", meta.get("avatar_url", ""))).strip_edges()
 	if gname == "":
 		gname = String(res.get("display_name", "")).strip_edges()
 	await _complete_sign_in(gmail, gname, "google", local_row, prior_user_id)
@@ -1568,6 +1569,7 @@ func _finish_return(code: String) -> void:
 	var gmail := String(user.get("email", "")).strip_edges().to_lower()
 	var meta: Dictionary = user.get("user_metadata", {})
 	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
+	Save.avatar_url = String(meta.get("picture", meta.get("avatar_url", ""))).strip_edges()
 	# v10.4: Facebook returns never need an email — the profile is
 	# looked up by Auth UID, never by email, so these branches run
 	# BEFORE the gmail check below (a Facebook account without an
