@@ -45,10 +45,13 @@ const PROGRESS_BG := Color(0.2,0.02,0.04) # #1B2742
 func _ready() -> void:
 	BmsPass.ensure_season()
 	UiKit.full_rect(self)
-	var bg := ColorRect.new()
-	bg.color = Color(0.25,0.02,0.05) # #080D1B navy
+	var bg := TextureRect.new()
+	bg.texture = preload("res://art/royal/gameplay_bg.jpg")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
 	UiKit.full_rect(bg)
 	add_child(bg)
+	RoyalUi.back_button(self, func() -> void: go_back.emit())
 	var root := VBoxContainer.new()
 	UiKit.full_rect(root)
 	root.offset_left = 24
@@ -79,7 +82,7 @@ func _ready() -> void:
 	_progress_bar.min_value = 0
 	_progress_bar.max_value = 100
 	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(0, 16)
+	_progress_bar.custom_minimum_size = Vector2(0, 26)
 	var bg_style := StyleBoxFlat.new()
 	bg_style.bg_color = PROGRESS_BG
 	bg_style.set_corner_radius_all(8)
@@ -124,7 +127,7 @@ func _ready() -> void:
 	_status_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_line.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	root.add_child(_status_line)
-	var back := UiKit.dark_button("←  BACK", 24)
+	var back := RoyalUi.button("BACK", 30)
 	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.custom_minimum_size = Vector2(420, 96)
@@ -172,6 +175,16 @@ func _milestone_row(index: int, premium: bool) -> PanelContainer:
 ## Rebuild the rows from live Save state (after a claim, or when the
 ## screen is shown again). The progress line counts to the next
 ## unclaimed FREE milestone.
+## Dec 14: the progress bar fills from the start every time the
+## pass opens (animated 0 -> value, never a dead empty bar).
+func _animate_progress(target_value: float) -> void:
+	if _progress_bar == null:
+		return
+	_progress_bar.value = 0
+	var tw := create_tween()
+	tw.tween_property(_progress_bar, "value", maxf(target_value, 4.0), 0.9) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
 func refresh() -> void:
 	BmsPass.ensure_season()
 	var wins: int = Save.matches_won
@@ -186,13 +199,13 @@ func refresh() -> void:
 		else:
 			_progress_label.text = "All milestones reached — claim your rewards!"
 		if _progress_bar != null:
-			_progress_bar.value = 100
+			_animate_progress(100.0)
 	else:
 		var need := BmsPass.wins_needed(next, wins)
 		var target := int(BmsPass.MILESTONES[next].get("wins", 0))
 		_progress_label.text = "%d wins  •  %d more to %s" % [wins, need, String(BmsPass.MILESTONES[next].get("label", ""))]
 		if _progress_bar != null:
-			_progress_bar.value = 0 if target <= 0 else clampf(float(wins) / float(target) * 100.0, 0.0, 100.0)
+			_animate_progress(0.0 if target <= 0 else clampf(float(wins) / float(target) * 100.0, 0.0, 100.0))
 	var owned := BmsPass.premium_owned()
 	if _upgrade_button != null:
 		_upgrade_button.visible = not owned

@@ -413,6 +413,14 @@ func _draw_static() -> void:
 	var shadow_near := frame_rect.grow(8.0)
 	shadow_near.position += Vector2(5, 7)
 	draw_rect(shadow_near, Color(0, 0, 0, 0.30))
+	# Dec 14: the 20 clean royal boards draw their own art as the
+	# board (frame + surface + markings in one image).
+	if board_id.begins_with("board") and board_id.length() == 7:
+		var btex := load("res://art/boards20c/%s.jpg" % board_id) as Texture2D
+		if btex != null:
+			draw_texture_rect(btex, frame_rect, false)
+			draw_rect(frame_rect, Color(0.95, 0.78, 0.32), false, 4.0)
+			return
 	draw_rect(frame_rect, frame_c)
 	# Polished rosewood: a warm lighter band toward the inner edge, so the
 	# frame reads as varnished wood instead of a flat brown border.
@@ -672,7 +680,8 @@ var _striker_art_cache := {}
 func _striker_art_texture() -> Texture2D:
 	if _striker_art_cache.has(striker_id):
 		return _striker_art_cache[striker_id]
-	var tex := load("res://art/striker_%s.png" % striker_id) as Texture2D
+	var path := "res://art/strikers20c/%s.png" % striker_id if striker_id.begins_with("striker") and striker_id.length() == 9 else "res://art/striker_%s.png" % striker_id
+	var tex := load(path) as Texture2D
 	_striker_art_cache[striker_id] = tex
 	return tex
 

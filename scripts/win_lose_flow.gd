@@ -49,7 +49,7 @@ func _text(t: String, centre: Vector2, fs: int, col := Color.WHITE) -> Label:
 	l.text = t
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", fs)
-	l.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	l.add_theme_color_override("font_color", col)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	l.add_theme_color_override("font_outline_color", Color(0.25, 0.1, 0.02))
@@ -75,7 +75,7 @@ func _button(t: String, rect: Rect2, fn: Callable) -> Button:
 	b.position = rect.position
 	b.size = rect.size
 	b.add_theme_font_size_override("font_size", 40)
-	b.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	b.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	add_child(b)
 	b.pressed.connect(fn)
 	return b
@@ -86,14 +86,37 @@ func _clear() -> void:
 
 func show_banner() -> void:
 	_clear()
-	_bg(Color(0, 0, 0, 0.35))
+	# Dec 14: royal win/lose banner — trophy, animated stars,
+	# confetti on a win; grey stars on a loss.
+	var bg := TextureRect.new()
+	bg.texture = preload("res://art/royal/gameplay_bg.jpg")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
 	var s := get_viewport_rect().size
-	_text("YOU WIN" if won else "OPPONENT WINS", Vector2(s.x * 0.5, s.y * 0.42),
-		96, Color(1, 0.85, 0.25) if won else Color.WHITE)
+	var stars := _img("res://art/royal/stars.png",
+		Rect2(s.x * 0.5 - 210, s.y * 0.10, 420, 200))
+	if not won:
+		stars.modulate = Color(0.45, 0.45, 0.5)
+	stars.pivot_offset = stars.size * 0.5
+	stars.scale = Vector2(0.2, 0.2)
+	create_tween().tween_property(stars, "scale", Vector2.ONE, 0.55) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var trophy := _img("res://art/royal/trophy.png",
+		Rect2(s.x * 0.5 - 190, s.y * 0.26, 380, 420))
+	if not won:
+		trophy.modulate = Color(0.55, 0.55, 0.6)
+	_bob(trophy)
+	_text("YOU WIN!" if won else "OPPONENT WINS", Vector2(s.x * 0.5, s.y * 0.66),
+		72, Color(1, 0.85, 0.25) if won else Color(0.92, 0.90, 0.88))
+	_text(player_name + "  vs  " + opponent_name, Vector2(s.x * 0.5, s.y * 0.73),
+		36, Color(0.98, 0.94, 0.86))
 	if won:
 		_confetti()
+		_sparkles(Vector2(s.x * 0.5, s.y * 0.40), Vector2(260, 220))
 	_play("win" if won else "lose")
-	get_tree().create_timer(1.6).timeout.connect(show_coin_rewards)
+	get_tree().create_timer(2.4).timeout.connect(show_coin_rewards)
 
 func _confetti() -> void:
 	var p := CPUParticles2D.new()

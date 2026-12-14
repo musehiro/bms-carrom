@@ -1089,7 +1089,7 @@ func _show_home() -> void:
 	_home.carrom_chosen.connect(func() -> void: _show_stage_carousel("classic"))
 	_home.discpool_chosen.connect(func() -> void: _show_stage_carousel("discpool"))
 	_home.freestyle_chosen.connect(func() -> void: _show_stage_carousel("freestyle"))
-	_home.friends_chosen.connect(_open_friends_invite)
+	_home.friends_chosen.connect(_open_friends_page)
 	_home.doubles_chosen.connect(_on_play_four_players)
 	_home.arena_chosen.connect(_on_tour_chosen)
 	# v10-tourpass: the BMS Pass banner opens the pass screen.
@@ -1100,18 +1100,10 @@ func _show_home() -> void:
 	# the Play Games leaderboard (toast when Play Games is
 	# unavailable — never a dead button); Home refreshes; Equipment
 	# opens the equipment screen; Store opens the shop.
-	_home.nav_friends.connect(_open_friends_invite)
+	_home.nav_friends.connect(_open_friends_page)
 	# v9-home: tapping the avatar opens the profile screen.
 	_home.profile_requested.connect(_show_profile)
-	_home.nav_leaderboard.connect(func() -> void:
-		# v10.5 lazy Play Games init: the plugin starts on this tap
-		# (never at startup — the Dec 7 intro-freeze crash). If the
-		# bind just succeeded, the leaderboard opens at once; if it
-		# is still unavailable, the player gets the toast, as before.
-		if PlayGames.ensure_available():
-			PlayGames.show_leaderboard()
-		else:
-			_toast("Leaderboard needs Google Play Games"))
+	_home.nav_leaderboard.connect(_open_leaderboard_page)
 	_home.nav_home.connect(func() -> void: _home.refresh())
 	_home.nav_equipment.connect(_open_equipment)
 	_home.nav_store.connect(func() -> void: _open_shop_at("currency"))
@@ -2286,6 +2278,29 @@ func _open_equipment() -> void:
 	_equipment = preload("res://scripts/equipment_dec12.gd").new()
 	add_child(_equipment)
 	_equipment.closed.connect(_show_home)
+
+## Dec 14 night: Friends page (search + Invite Friends); the
+## invite flow itself stays in _open_friends_invite.
+func _open_friends_page() -> void:
+	_clear()
+	var page = preload("res://scripts/friends_dec13.gd").new()
+	add_child(page)
+	page.closed.connect(_show_home)
+	page.invite_requested.connect(_open_friends_invite)
+	page.challenge_requested.connect(func(_player) -> void: _open_friends_invite())
+
+## Dec 14 night: Leaderboard page; Play Games rankings stay behind
+## its button (lazy init, never at startup).
+func _open_leaderboard_page() -> void:
+	_clear()
+	var page = preload("res://scripts/leaderboard_dec13.gd").new()
+	add_child(page)
+	page.closed.connect(_show_home)
+	page.play_games_requested.connect(func() -> void:
+		if PlayGames.ensure_available():
+			PlayGames.show_leaderboard()
+		else:
+			_toast("Leaderboard needs Google Play Games"))
 
 func _open_shop() -> void:
 	_open_shop_at("boards")
@@ -3495,6 +3510,37 @@ func _run_shot_mode() -> void:
 			_show_home()
 			_open_howto()
 			_capture_after(1.5)
+		"equipment", "equip_boards", "equip_pucks", "equip_powers", "striker_modal":
+			# Dec 14 night: equipment tabs + striker modal.
+			_open_equipment()
+			_equipment.tab = {"equipment": 0, "equip_boards": 1,
+				"equip_pucks": 2, "equip_powers": 3, "striker_modal": 0}[_shot_mode]
+			_equipment._rebuild()
+			if _shot_mode == "striker_modal":
+				_equipment._striker_modal(ShopData.striker20(13))
+			_capture_after(1.4)
+		"winbanner", "losebanner":
+			var flow = preload("res://scripts/win_lose_flow.gd").new()
+			flow.won = _shot_mode == "winbanner"
+			flow.win_coins = 200
+			flow.entry_fee = 100
+			flow.player_name = Save.player_name
+			flow.opponent_name = "Medium Bot"
+			add_child(flow)
+			flow.show_banner()
+			_capture_after(1.6)
+		"friends":
+			_open_friends_page()
+			_capture_after(1.2)
+		"leaderboard":
+			_open_leaderboard_page()
+			_capture_after(1.2)
+		"pass":
+			_show_bms_pass()
+			_capture_after(1.2)
+		"stages":
+			_show_stage_carousel("classic")
+			_capture_after(1.2)
 		"match":
 			_start_solo(1)
 			_demo_shot_and_capture()
@@ -3882,7 +3928,7 @@ func _show_adfree_popup() -> void:
 	if bal < 100000:
 		l.text += "\n\nNot enough coins"
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	l.add_theme_font_size_override("font_size", 40)
 	l.add_theme_color_override("font_color", Color.WHITE)
 	l.size = Vector2(panel.size.x-40, 300)
@@ -3903,7 +3949,7 @@ func _show_adfree_popup() -> void:
 		bs.set_corner_radius_all(24)
 		b.add_theme_stylebox_override("normal", bs)
 		b.add_theme_stylebox_override("disabled", bs)
-		b.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+		b.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 		b.add_theme_font_size_override("font_size", 36)
 		b.add_theme_color_override("font_color", Color.WHITE)
 		b.size = Vector2(230, 84)

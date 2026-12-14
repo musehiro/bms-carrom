@@ -22,7 +22,7 @@ const SAVE_PATH := "user://bms_carrom_save.cfg"
 # and premium items. NEVER granted by matches or level-ups, so a
 # zero-balance player cannot farm gems from free solo play.
 const STARTING_COINS := 100000
-const STARTING_GEMS := 20
+const STARTING_GEMS := 0 # Rev 7: start 100,000 coins / 0 gems
 const XP_PER_MATCH := 100
 const XP_PER_WIN := 50
 const XP_PER_QUEEN := 25
@@ -92,6 +92,7 @@ var equipped_puck: String = "classic"
 var owned_trails: Array = ["none"]
 var equipped_trail: String = "none"
 var owned_pockets: Array = ["classic"]
+var owned_powers: Array = [] # Dec 14: Freeze/Force/Precision/Time/Shield/Magnet
 var equipped_pocket: String = "classic"
 # end v10-equipment
 var aim_guide: String = "full" # full | basic | off
@@ -268,6 +269,7 @@ func load_save() -> void:
 	equipped_trail = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_trail", "none")), owned_trails, "none")
 	owned_pockets = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pockets", ["classic"]), EquipmentData.POCKETS, "classic")
 	equipped_pocket = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_pocket", "classic")), owned_pockets, "classic")
+	owned_powers = _cfg.get_value("equipment", "owned_powers", [])
 	# end v10-equipment
 	aim_guide = String(_cfg.get_value("settings", "aim_guide", "full"))
 	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))
@@ -312,6 +314,9 @@ func load_save() -> void:
 	session_saved_at = int(_cfg.get_value("account", "session_saved_at", 0))
 	_load_tourpass() # v10-tourpass block above
 
+func save_now() -> void:
+	save()
+
 func save() -> void:
 	_cfg.set_value("player", "coins", coins)
 	_cfg.set_value("player", "gems", gems)
@@ -345,6 +350,7 @@ func save() -> void:
 	_cfg.set_value("equipment", "equipped_trail", equipped_trail)
 	_cfg.set_value("equipment", "owned_pockets", _normalize_equipment_ids(owned_pockets, EquipmentData.POCKETS, "classic"))
 	_cfg.set_value("equipment", "equipped_pocket", equipped_pocket)
+	_cfg.set_value("equipment", "owned_powers", owned_powers)
 	# end v10-equipment
 	_cfg.set_value("settings", "aim_guide", aim_guide)
 	_cfg.set_value("settings", "aim_line_on", aim_line_on)

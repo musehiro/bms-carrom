@@ -10,7 +10,7 @@ extends Control
 ## min(size).
 ## mouse_filter is IGNORE by default so taps pass to the parent button.
 
-const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
+const DISPLAY_FONT = preload("res://art/royal/Cinzel-Bold.ttf")
 
 var kind: String = "people":
 	set(v):

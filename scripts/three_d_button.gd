@@ -30,7 +30,7 @@ extends Button
 ##     rounded-rect polygon via draw_polygon() UVs — sub-pixel arcs,
 ##     GPU-smooth gradient, no mesh at all;
 ##   * the label is drawn ONCE in bundled Baloo 2 Bold
-##     (res://art/Baloo2-Bold.ttf, OFL 1.1) with a real outline via
+##     (res://art/royal/Cinzel-Bold.ttf, OFL 1.1) with a real outline via
 ##     draw_string_outline() — no fake-bold double-draw anywhere.
 ## It IS a Button — `is Button`, `.text`, `.pressed` and `.disabled`
 ## all work exactly as before, so every test that finds buttons by text
@@ -49,7 +49,7 @@ extends Button
 ## no gui/theme; every screen builds its UI in code), so the font is
 ## applied as a theme override on each button — every UiKit button
 ## and every direct ThreeDButton.new() gets it in _ready().
-const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
+const DISPLAY_FONT = preload("res://art/royal/Cinzel-Bold.ttf")
 
 ## Corner-arc segments for the face polygon: chord error at r=50 px is
 ## ~0.004 px, i.e. invisible (v10 used 6 — visibly faceted).

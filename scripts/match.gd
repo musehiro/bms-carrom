@@ -709,7 +709,7 @@ func _ready() -> void:
 	board_view.apply_equipment(Save.equipped_puck, Save.equipped_trail, Save.equipped_pocket)
 	board_view.aim_mode = Save.aim_guide_effective()
 	# Premium wood-table backdrop behind the board (reference look).
-	board_view.backdrop_texture = preload("res://art/bg_home_wood.jpg")
+	board_view.backdrop_texture = preload("res://art/royal/gameplay_bg.jpg") # Dec 14: user gameplay background
 	add_child(board_view)
 	# Place the board behind the HUD.
 	move_child(board_view, 0)
@@ -3185,6 +3185,37 @@ func _exit_result_rematch() -> void:
 
 # ---------------------------------------------------------------------- HUD
 
+## Dec 14: profile photo inside the user's gold frame — used for
+## both players at the top of the gameplay screen.
+func _framed_avatar(initial: String, px: float) -> Array:
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(px, px)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var disc := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.35, 0.06, 0.10)
+	sb.set_corner_radius_all(int(px * 0.5))
+	disc.add_theme_stylebox_override("panel", sb)
+	disc.position = Vector2(px, px) * 0.14
+	disc.size = Vector2(px, px) * 0.72
+	holder.add_child(disc)
+	var lab := Label.new()
+	lab.text = initial
+	lab.add_theme_font_size_override("font_size", int(px * 0.42))
+	lab.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lab.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(lab)
+	var frame := TextureRect.new()
+	frame.texture = preload("res://art/royal/profile_frame.png")
+	frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	frame.stretch_mode = TextureRect.STRETCH_SCALE
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(frame)
+	return [holder, lab]
+
 func _build_hud() -> void:
 	_hud = CanvasLayer.new()
 	add_child(_hud)
@@ -3223,17 +3254,9 @@ func _build_hud() -> void:
 	# 2p avatars are 40 px (two groups share one row); the 4p row
 	# below keeps the old 52 px single-group layout untouched.
 	if player_count == 2:
-		var opp_avatar := PanelContainer.new()
-		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 20, 2))
-		opp_avatar.custom_minimum_size = Vector2(40, 40)
-		_opp_avatar_label = Label.new()
-		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
-		_opp_avatar_label.add_theme_font_size_override("font_size", 22)
-		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		opp_avatar.add_child(_opp_avatar_label)
-		opp_top.add_child(opp_avatar)
+		var opp_av := _framed_avatar(opponent_name.substr(0, 1).to_upper(), 44.0)
+		_opp_avatar_label = opp_av[1]
+		opp_top.add_child(opp_av[0])
 		var opp_name := Label.new()
 		opp_name.text = "Opponent"
 		opp_name.name = "OppName"
@@ -3258,17 +3281,8 @@ func _build_hud() -> void:
 		divider.custom_minimum_size = Vector2(2, 36)
 		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		opp_top.add_child(divider)
-		var my_top_avatar := PanelContainer.new()
-		my_top_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 20, 2))
-		my_top_avatar.custom_minimum_size = Vector2(40, 40)
-		var my_top_avatar_label := Label.new()
-		my_top_avatar_label.text = Save.player_name.substr(0, 1).to_upper()
-		my_top_avatar_label.add_theme_font_size_override("font_size", 22)
-		my_top_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-		my_top_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		my_top_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		my_top_avatar.add_child(my_top_avatar_label)
-		opp_top.add_child(my_top_avatar)
+		var my_av := _framed_avatar(Save.player_name.substr(0, 1).to_upper(), 44.0)
+		opp_top.add_child(my_av[0])
 		var my_top_name := Label.new()
 		my_top_name.name = "MyTopName"
 		my_top_name.text = Save.player_name
@@ -3387,7 +3401,7 @@ func _build_hud() -> void:
 		_opp_dots = Dots.new()
 		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_opp_dots.color = Color(0.15, 0.15, 0.17)
-		_opp_dots.custom_minimum_size = Vector2(200, 20)
+		_opp_dots.custom_minimum_size = Vector2(140, 20)
 		opp_score_half.add_child(_opp_dots)
 		_score_row.add_child(opp_score_half)
 		var my_score_half := HBoxContainer.new()
@@ -3405,7 +3419,7 @@ func _build_hud() -> void:
 		_my_top_dots = Dots.new()
 		_my_top_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_my_top_dots.color = Color(0.94, 0.92, 0.86)
-		_my_top_dots.custom_minimum_size = Vector2(200, 20)
+		_my_top_dots.custom_minimum_size = Vector2(140, 20)
 		my_score_half.add_child(_my_top_dots)
 		_score_row.add_child(my_score_half)
 		opp_box.add_child(_score_row)
@@ -4521,9 +4535,9 @@ func _update_hud() -> void:
 		# — NOT from local-only counts — so both phones show both
 		# scores live as pieces are pocketed.
 		if _opp_score_label != null:
-			_opp_score_label.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, 1 - local_seat)
+			_opp_score_label.text = "● %d/9  Points: %d" % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
 		if _my_score_label != null:
-			_my_score_label.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, local_seat)
+			_my_score_label.text = "● %d/9  Points: %d" % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins

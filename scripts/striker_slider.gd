@@ -30,7 +30,7 @@ signal value_changed(v: float)
 
 const TRACK_LEFT := 130.0
 const TRACK_RIGHT := 590.0
-const TRACK_Y := 1043.0
+const TRACK_Y := 1067.0 # Dec 14: slider much lower at the bottom
 const TRACK_HALF_H := 22.0
 const HANDLE_R := 30.0
 ## v10.1 (user 2026-12-03: the strip is too thin): the track is
@@ -60,7 +60,7 @@ const TRACK_Y_LOCAL := 75.0
 ## tall screens, never overlapping the board, the power bar, the
 ## control row, or the ad bar.
 static func strip_top_for_viewport(viewport_h: float) -> float:
-	return STRIP_TOP + maxf(0.0, (viewport_h - 1280.0) * 0.75)
+	return STRIP_TOP + maxf(0.0, (viewport_h - 1280.0) * 0.92) # Dec 14: hug the bottom on tall phones
 
 ## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
 var value := 0.5

@@ -1,6 +1,10 @@
 ; Engine configuration file.
-; BMS Carrom — original carrom board game (Godot 4.3).
-; Working title "BMS Carrom". Package com.musehiro.carrom.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -10,45 +14,10 @@ config/name="BMS Carrom"
 config/description="Play real carrom online or offline. Real physics, fair matches, fewer ads."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-config/icon="res://icon.png"
-; v10 launch: the engine boot splash is OUR OWN logo, never the
-; engine's. boot_splash/image points at our crown + BMS CARROM
-; logo (art/logo_carrom_loading.png, 800x760) on the dark
-; background colour below, so the very first frame is already our
-; brand; the animated intro + loading screen take over from there.
-; (2026-11-28: no static image + minimum display time — the old
-; static splash image showed first with nothing loading behind it. The
-; v10 image is different: it IS the brand, shown only until the
-; intro draws, with minimum_display_time 0 so it never holds the
-; launch up.)
 boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)
 boot_splash/image="res://art/logo_carrom_loading.png"
-boot_splash/show_image=true
+config/icon="res://icon.png"
 boot_splash/minimum_display_time=0.0
-
-[display]
-
-window/size/viewport_width=720
-window/size/viewport_height=1280
-window/stretch/mode="canvas_items"
-window/stretch/aspect="expand"
-window/handheld/orientation=1
-
-[input_devices]
-
-pointing/emulate_touch_from_mouse=true
-
-[rendering]
-
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
-; Graphics upgrade (2026-11-26): the board is drawn in 2D canvas, so the
-; 3D-only parts of Grok's plan do not apply here. MSAA 2D is NOT supported
-; by the Compatibility renderer (Forward+/Mobile only) - edge smoothing
-; is done with antialiased=true on the canvas draw calls in
-; scripts/board_view.gd instead. The renderer stays gl_compatibility
-; for the widest low-end Android support; do not switch it for this game.
-textures/vram_compression/import_etc2_astc=true
 
 [autoload]
 
@@ -63,6 +32,14 @@ MatchState="*res://scripts/match_state.gd"
 GodotPlayGameServices="*res://addons/GodotPlayGameServices/scripts/autoloads/godot_play_game_services.gd"
 PlayGames="*res://scripts/play_games.gd"
 
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1280
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=1
+
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_decode/plugin.cfg", "res://addons/GodotPlayGameServices/plugin.cfg", "res://addons/GodotGoogleSignIn/plugin.cfg")
@@ -70,3 +47,14 @@ enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_dec
 [gui]
 
 theme/custom="res://art/no_focus_theme.tres"
+theme/custom_font="res://art/royal/Cinzel-Bold.ttf"
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

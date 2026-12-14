@@ -254,11 +254,11 @@ class AvatarView:
 		# VS row read as two dark holes with letters in them — the
 		# reference's avatars sit on a bright blue silhouette tile.
 		# Blue fill + gold initial, same frame, no photo anywhere.
-		frame.bg_color = Color(0.16, 0.44, 0.82, 0.98)
-		frame.border_color = UiKit.GOLD
-		frame.set_border_width_all(4)
-		frame.set_corner_radius_all(18)
-		draw_style_box(frame, r)
+		# Dec 14: burgundy disc inside the user's gold profile frame.
+		frame.bg_color = Color(0.35, 0.06, 0.10, 0.98)
+		frame.set_corner_radius_all(int(size.x * 0.5))
+		draw_style_box(frame, r.grow(-size.x * 0.14))
+		draw_texture_rect(preload("res://art/royal/profile_frame.png"), r, false)
 		if is_placeholder:
 			# Grey silhouette, sliding down continuously with the
 			# slot-machine scroll (slot_phase 0..1 per face, ~0.7 s)

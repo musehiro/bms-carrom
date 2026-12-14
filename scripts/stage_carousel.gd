@@ -55,16 +55,8 @@ func _ready() -> void:
 		ab.set_meta("arrow", side)
 		add_child(ab)
 		ab.pressed.connect(_on_arrow.bind(side))
-	var back := Button.new()
-	back.text = "◀"
-	back.flat = true
-	back.add_theme_font_size_override("font_size", 56)
-	back.add_theme_color_override("font_color", Color(1, 0.85, 0.25))
-	back.position = Vector2(16, 36)
-	back.size = Vector2(90, 90)
-	back.z_index = 40
-	add_child(back)
-	back.pressed.connect(func() -> void: emit_signal("closed"))
+	# Dec 14: the user's back button, same as every page.
+	RoyalUi.back_button(self, func() -> void: emit_signal("closed"))
 	_dots = Label.new()
 	_dots.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_dots.add_theme_font_size_override("font_size", 36)
@@ -134,7 +126,7 @@ func _overlay(text: String, centre: Vector2, fs: int, col: Color, outline: int =
 	l.set_meta("overlay", true)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", fs)
-	l.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	l.add_theme_color_override("font_color", col)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	l.add_theme_color_override("font_outline_color", Color(0.2, 0.08, 0.02))

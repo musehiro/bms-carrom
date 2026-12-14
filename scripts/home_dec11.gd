@@ -58,42 +58,98 @@ func _ready() -> void:
 	size = get_viewport_rect().size
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bg := TextureRect.new()
-	bg.texture = load("res://art/home_dec11/bg_home_name.jpg")
+	bg.texture = load("res://art/home_user/bg.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_SCALE
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
-	# name, rect(x,y,w,h in design), signal, anim kind
-	_add("top_bar", Rect2(12, 112, 818, 158), "", "none")
-	_add("chip_free", Rect2(23, 277, 275, 116), "watch_ad_daily", "bob")
-	_add("chip_leader", Rect2(555, 277, 277, 116), "nav_leaderboard", "bob")
-	_add("collect", Rect2(64, 384, 712, 224), "watch_ad_daily", "shine")
-	_add_mode(0, Rect2(24, 633, 639, 249), "discpool_chosen")
-	_add_mode(1, Rect2(24, 891, 639, 253), "carrom_chosen")
-	_add_mode(3, Rect2(24, 1152, 639, 251), "arena_chosen")
-	_add_mode(2, Rect2(24, 1412, 642, 252), "freestyle_chosen")
-	_add("rail", Rect2(655, 637, 188, 884), "lucky_shot_chosen", "pulse")
-	_add("bottom_nav", Rect2(5, 1680, 830, 168), "", "none")
-	# top-bar tap zones (avatar/gear/mail/pills)
-	_zone(Rect2(20, 120, 130, 140), "profile_requested")
-	_zone(Rect2(160, 120, 90, 140), "_settings")
-	_zone(Rect2(260, 120, 90, 140), "mail_chosen")
-	_zone(Rect2(420, 130, 190, 110), "open_shop_currency")
-	_zone(Rect2(620, 130, 200, 110), "open_shop_currency")
-	_zone(Rect2(655, 637, 188, 300), "chests_chosen")
-	_zone(Rect2(655, 950, 188, 300), "chests_chosen")
-	_zone(Rect2(655, 1260, 188, 260), "adfree_chosen")
-	# bottom nav zones
-	var nav := ["nav_home", "nav_friends", "nav_equipment", "pass_requested", "nav_store"]
-	for i in range(5):
-		if true:
-			_zone(Rect2(5 + i * 166, 1680, 166, 168), nav[i])
-	# live value labels over pills
-	coins_label = _label(Rect2(648, 155, 118, 55), "100,000")
-	gems_label = _label(Rect2(452, 155, 108, 55), "0")
-	level_label = _label(Rect2(95, 215, 60, 50), "1")
+	_u("profile_top", Rect2(0, 10, 300, 140), "profile_requested")
+	_u("coins", Rect2(310, 15, 250, 90), "open_shop_currency")
+	_u("gems", Rect2(575, 15, 250, 90), "open_shop_currency")
+	coins_label = _label(Rect2(330, 30, 150, 60), "100,000")
+	gems_label = _label(Rect2(595, 30, 150, 60), "0")
+	level_label = _label(Rect2(20, 150, 70, 45), "1")
+	_u("gem_bonus", Rect2(520, 115, 300, 80), "watch_ad_daily")
+	_u("shop", Rect2(5, 300, 130, 145), "nav_store")
+	_u("equip", Rect2(5, 460, 130, 145), "nav_equipment")
+	_u("friends", Rect2(5, 620, 130, 145), "nav_friends")
+	_u("leader", Rect2(5, 780, 130, 145), "nav_leaderboard")
+	_u("wheel", Rect2(706, 300, 130, 145), "chests_chosen")
+	_u("chest", Rect2(706, 460, 130, 145), "chests_chosen")
+	_u("mail", Rect2(706, 620, 130, 145), "mail_chosen")
+	_u("settings", Rect2(706, 780, 130, 145), "_settings")
+	_u("bot", Rect2(150, 560, 260, 240), "discpool_chosen")
+	_u("2p", Rect2(430, 560, 260, 240), "carrom_chosen")
+	_u("4p", Rect2(150, 820, 260, 240), "doubles_chosen")
+	_u("free", Rect2(430, 820, 260, 240), "freestyle_chosen")
+	_u("home", Rect2(5, 1680, 160, 165), "nav_home")
+	_u("pass", Rect2(170, 1680, 160, 165), "pass_requested")
+	_u("events", Rect2(340, 1660, 170, 185), "events_chosen")
+	_u("howto", Rect2(515, 1680, 160, 165), "open_howto")
+	_u("profile", Rect2(680, 1680, 160, 165), "profile_requested")
 	refresh()
+
+func _u(tex_name: String, r: Rect2, sig: String) -> void:
+	var sc := _scale()
+	var tr := TextureRect.new()
+	tr.texture = load("res://art/home_user/" + tex_name + ".png")
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
+	tr.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
+	tr.pivot_offset = tr.size * 0.5
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(tr)
+	_anim.append([tr, tr.position, "bob", randf() * TAU])
+	if sig != "":
+		_zone(r, sig, tr)
+
+func _icon(tex_name: String, r: Rect2, sig: String) -> void:
+	var sc := _scale()
+	var tr := TextureRect.new()
+	tr.texture = load("res://art/dec13_named/" + tex_name + ".png")
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
+	tr.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
+	tr.pivot_offset = tr.size * 0.5
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(tr)
+	_anim.append([tr, tr.position, "bob", randf() * TAU])
+	if sig != "":
+		_zone(r, sig, tr)
+
+func _card(tex_name: String, r: Rect2, sig: String) -> void:
+	var sc := _scale()
+	var tr := TextureRect.new()
+	tr.texture = load("res://art/dec13_named/" + tex_name + ".png")
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
+	tr.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
+	tr.pivot_offset = tr.size * 0.5
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(tr)
+	_anim.append([tr, tr.position, "shine", 0.0])
+	if sig != "":
+		_zone(r, sig, tr)
+
+func _mode_btn(text: String, r: Rect2, sig: String, tex: String) -> void:
+	var sc := _scale()
+	var tr := TextureRect.new()
+	tr.texture = load("res://art/dec13_named/" + tex + ".png")
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
+	tr.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
+	tr.pivot_offset = tr.size * 0.5
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(tr)
+	_anim.append([tr, tr.position, "pulse", randf() * TAU])
+	var l := _label(r, text)
+	l.add_theme_font_size_override("font_size", int(64 * sc.x))
+	_zone(r, sig, tr)
 
 func _scale() -> Vector2:
 	var s := get_viewport_rect().size
@@ -140,8 +196,10 @@ func _label(r: Rect2, text: String) -> Label:
 	l.position = Vector2(r.position.x * sc.x, r.position.y * sc.y)
 	l.size = Vector2(r.size.x * sc.x, r.size.y * sc.y)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	l.add_theme_font_size_override("font_size", int(38 * sc.x))
-	l.add_theme_color_override("font_color", Color.WHITE)
+	l.add_theme_color_override("font_color", Color(1,0.85,0.35))
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	l.add_theme_constant_override("shadow_offset_x", 2)
 	l.add_theme_constant_override("shadow_offset_y", 2)
@@ -181,7 +239,7 @@ func _maybe_golden_trial() -> void:
 	var title := Label.new()
 	title.text = "Golden Striker FREE!"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	title.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	title.add_theme_font_size_override("font_size", 50)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
 	title.size = Vector2(panel.size.x, 80)
@@ -190,7 +248,7 @@ func _maybe_golden_trial() -> void:
 	var body := Label.new()
 	body.text = "You played 20 matches!\nClaim the Golden Striker and play\n2 games FREE with it!"
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	body.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	body.add_theme_font_size_override("font_size", 38)
 	body.add_theme_color_override("font_color", Color.WHITE)
 	body.size = Vector2(panel.size.x - 40, 220)
@@ -198,7 +256,7 @@ func _maybe_golden_trial() -> void:
 	panel.add_child(body)
 	var claim := Button.new()
 	claim.text = "CLAIM"
-	claim.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	claim.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	claim.add_theme_font_size_override("font_size", 48)
 	claim.size = Vector2(panel.size.x - 100, 110)
 	claim.position = Vector2(50, 380)
@@ -231,7 +289,7 @@ func _settings() -> void:
 	var title := Label.new()
 	title.text = "Settings"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	title.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	title.add_theme_font_size_override("font_size", 54)
 	title.add_theme_color_override("font_color", Color(1, 0.9, 0.4))
 	title.size = Vector2(panel.size.x, 80)
@@ -245,7 +303,7 @@ func _settings() -> void:
 		if sv != null:
 			on = bool(sv.get(key))
 		b.text = rows[i][0] + ":  " + ("ON" if on else "OFF")
-		b.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+		b.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 		b.add_theme_font_size_override("font_size", 44)
 		b.size = Vector2(panel.size.x - 80, 96)
 		b.position = Vector2(40, 120 + i * 120)
@@ -261,7 +319,7 @@ func _settings() -> void:
 				b.text = rows[i][0] + ":  " + ("ON" if now else "OFF"))
 	var close := Button.new()
 	close.text = "Close"
-	close.add_theme_font_override("font", load("res://art/Baloo2-Bold.ttf"))
+	close.add_theme_font_override("font", load("res://art/royal/Cinzel-Bold.ttf"))
 	close.add_theme_font_size_override("font_size", 44)
 	close.size = Vector2(panel.size.x - 80, 96)
 	close.position = Vector2(40, 380)

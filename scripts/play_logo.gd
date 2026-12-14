@@ -9,7 +9,7 @@ extends Control
 ## the crown is the repo's bundled asset, the rest is drawn here.
 ## Fixed height 170 (see _get_minimum_size); width follows the parent.
 
-const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
+const DISPLAY_FONT = preload("res://art/royal/Cinzel-Bold.ttf")
 const CROWN_TEX = preload("res://art/icon_crown_gold.png")
 
 const GOLD_TEXT := Color(1.0, 0.85, 0.40)

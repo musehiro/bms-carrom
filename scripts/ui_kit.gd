@@ -147,7 +147,7 @@ static func red_gradient_background() -> TextureRect:
 static func gold_title(text: String, font_size: int = 40) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_override("font", preload("res://art/Baloo2-Bold.ttf"))
+	l.add_theme_font_override("font", preload("res://art/royal/Cinzel-Bold.ttf"))
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", GOLD_LIGHT)
 	l.add_theme_color_override("font_outline_color", GOLD_OUTLINE_DARK)

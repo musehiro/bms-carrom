@@ -15,7 +15,7 @@ extends Control
 ## consumes them. No image assets, no copied art.
 ## mouse_filter is IGNORE so taps pass to the parent button.
 
-const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
+const DISPLAY_FONT = preload("res://art/royal/Cinzel-Bold.ttf")
 
 const WOOD_FACE := Color(0.88, 0.70, 0.44)
 const WOOD_FRAME := Color(0.42, 0.26, 0.11)

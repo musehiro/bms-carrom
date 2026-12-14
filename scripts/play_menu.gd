@@ -51,7 +51,7 @@ signal nearby_chosen
 signal search_friend_chosen
 signal go_back
 
-const DISPLAY_FONT = preload("res://art/Baloo2-Bold.ttf")
+const DISPLAY_FONT = preload("res://art/royal/Cinzel-Bold.ttf")
 const WOOD_BG = preload("res://art/bg_home_wood.jpg")
 
 ## The big buttons, named so tests (and future code) can find them
