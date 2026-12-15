@@ -89,7 +89,7 @@ func show_banner() -> void:
 	# Dec 14: royal win/lose banner — trophy, animated stars,
 	# confetti on a win; grey stars on a loss.
 	var bg := TextureRect.new()
-	bg.texture = preload("res://art/royal/gameplay_bg.jpg")
+	bg.texture = preload("res://art/royal/palace_bg.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_SCALE
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)

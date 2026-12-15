@@ -22,8 +22,8 @@ const GOLD_LIGHT := Color(1.0, 0.878, 0.541) # NEON ROYAL #FFE08A (was #FFF0A0)
 ## NEON ROYAL theme (2026-12-03, user-confirmed — supersedes the
 ## deep-red theme): midnight navy gradient #10182B -> #060A15.
 ## The names are kept for the call sites/tests; the values are neon.
-const DEEP_RED_TOP := Color(0.063, 0.094, 0.169) # NEON #10182B (was deep-red #6E1420)
-const DEEP_RED_BOTTOM := Color(0.024, 0.039, 0.082) # NEON #060A15 (was #3D0A12)
+const DEEP_RED_TOP := Color(0.35, 0.05, 0.09) # Dec 15: royal deep red (his pages)
+const DEEP_RED_BOTTOM := Color(0.16, 0.02, 0.05) # Dec 15: royal deep red
 const DEEP_RED_DIM := Color(0.012, 0.024, 0.063, 0.62) # NEON #030610 popup dim (was deep-red)
 const GOLD_OUTLINE_DARK := Color(0.012, 0.024, 0.063) # NEON #030610 outline behind gold titles
 
@@ -35,7 +35,7 @@ const GOLD_OUTLINE_DARK := Color(0.012, 0.024, 0.063) # NEON #030610 outline beh
 ## chests, Lucky Shot, shop, equipment, profile, VS and result
 ## screens read as one family. Own colours, own art — the look, not
 ## the reference's assets.
-const WINDOW_BG := Color(0.063, 0.094, 0.169, 0.98) # NEON #10182B glass panel (was warm brown-red)
+const WINDOW_BG := Color(0.23, 0.05, 0.09, 0.98) # Dec 15: royal burgundy panel (his pages)
 const WINDOW_BG_DEEP := Color(0.031, 0.051, 0.106, 0.98) # NEON #080D1B (was brown)
 const RIBBON_TOP := Color(0.522, 0.173, 1.0) # NEON royal purple #852CFF (was orange)
 const RIBBON_BOTTOM := Color(0.196, 0.063, 0.471) # NEON #321078 (was orange)
@@ -214,22 +214,15 @@ static func panel_style(bg: Color = PANEL, border: Color = PANEL_BORDER, radius:
 ## text on gold is the established Carrom look. Returns a ThreeDButton
 ## (still a Button — .text / .pressed / .disabled all work as before).
 static func gold_button(text: String, font_size: int = 30) -> Button:
-	var b := ThreeDButton.new()
-	b.text = text
-	b.add_theme_font_size_override("font_size", font_size)
-	b.set_colors(TILE_GOLD["top"], TILE_GOLD["bottom"], ThreeDButton.lip_for(TILE_GOLD["bottom"]), DARK_TEXT)
-	b.pill = true
-	return b
+	# Dec 15: his gold price-button element, dark Cinzel text.
+	return RoyalUi.button(text, font_size, RoyalUi.GREEN)
 
 ## Secondary button — chunky 3D round blue (v10, Nana's exact recipe:
 ## #38B6FF -> #1E6FD9, 5 px lip #1558AC), white label.
 static func dark_button(text: String, font_size: int = 26) -> Button:
-	var b := ThreeDButton.new()
-	b.text = text
-	b.add_theme_font_size_override("font_size", font_size)
-	b.set_colors(TILE_BLUE["top"], TILE_BLUE["bottom"], TILE_BLUE["lip"], Color.WHITE)
-	b.pill = true
-	return b
+	# Dec 15: his red banner-button element, gold Cinzel text
+	# (never the old blue button).
+	return RoyalUi.button(text, font_size, RoyalUi.DEEP_RED)
 
 ## A chunky 3D TILE (v10, Nana's .game-tiles): big rounded corners
 ## (24 px, not a pill), white label, gradient `pair` = {"top", "bottom"}

@@ -71,8 +71,13 @@ func _rebuild() -> void:
 	for i in range(2):
 		var b: Button = _tab_btns[i]
 		var bg := RoyalUi.GREEN if i == tab else RoyalUi.DEEP_RED
+		var fg := RoyalUi.DARK_TEXT if i == tab else RoyalUi.GOLD_LIGHT
 		b.add_theme_stylebox_override("normal", RoyalUi.card_style(bg, 22, 3))
 		b.add_theme_stylebox_override("hover", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_stylebox_override("pressed", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_color_override("font_color", fg)
+		b.add_theme_color_override("font_hover_color", fg)
+		b.add_theme_color_override("font_pressed_color", fg)
 	for c in _list.get_children():
 		c.queue_free()
 	var holder := Control.new()
@@ -85,7 +90,7 @@ func _rebuild() -> void:
 	trophy.texture = load("res://art/home_user/leader.png")
 	trophy.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	trophy.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	trophy.position = Vector2(size.x * 0.5 - 110, 18)
+	trophy.position = Vector2((size.x - 48) * 0.5 - 70, 18)
 	trophy.size = Vector2(140, 120)
 	trophy.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(trophy)
@@ -124,8 +129,8 @@ func _row(rank: String, pname: String, level: int, points: int, mine: bool) -> C
 	sub.size = Vector2(200, 38)
 	holder.add_child(sub)
 	var pts := RoyalUi.label(RoyalUi.fmt_full(points) + " PTS", 30, RoyalUi.GOLD_LIGHT)
-	pts.position = Vector2(size.x - 48 - 250, 44)
-	pts.size = Vector2(226, 46)
+	pts.position = Vector2(size.x - 48 - 276, 44)
+	pts.size = Vector2(212, 46)
 	pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	holder.add_child(pts)
 	return holder

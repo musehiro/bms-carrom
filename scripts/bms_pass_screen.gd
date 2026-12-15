@@ -36,8 +36,8 @@ var _premium_state_label: Label = null
 # Neon card colours (reference bms-pass.png).
 const FREE_BG := Color(0.35,0.05,0.08) # #14223D
 const PREMIUM_BG := Color(0.45,0.08,0.12) # #211344
-const BORDER_BLUE := Color(0.086, 0.549, 1.0) # #168CFF
-const BORDER_PURPLE := Color(0.522, 0.173, 1.0) # #852CFF
+const BORDER_BLUE := Color(0.92, 0.76, 0.38) # royal gold
+const BORDER_PURPLE := Color(0.92, 0.76, 0.38) # royal gold
 const BORDER_GREEN := Color(0.0, 0.839, 0.561) # #00D68F
 const BORDER_LOCKED := Color(0.224, 0.267, 0.353) # #39445A
 const PROGRESS_BG := Color(0.2,0.02,0.04) # #1B2742
@@ -45,17 +45,14 @@ const PROGRESS_BG := Color(0.2,0.02,0.04) # #1B2742
 func _ready() -> void:
 	BmsPass.ensure_season()
 	UiKit.full_rect(self)
-	var bg := TextureRect.new()
-	bg.texture = preload("res://art/royal/gameplay_bg.jpg")
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_SCALE
-	UiKit.full_rect(bg)
-	add_child(bg)
+	RoyalUi.page_bg(self)
+	var vp := get_viewport_rect().size
+	RoyalUi.ornate_panel(self, Rect2(12, 205, vp.x - 24, vp.y - 217))
 	RoyalUi.back_button(self, func() -> void: go_back.emit())
 	var root := VBoxContainer.new()
 	UiKit.full_rect(root)
-	root.offset_left = 24
-	root.offset_right = -24
+	root.offset_left = 56
+	root.offset_right = -56
 	root.offset_top = 48
 	root.offset_bottom = -32
 	root.add_theme_constant_override("separation", 12)
@@ -110,7 +107,7 @@ func _ready() -> void:
 	list.add_child(prem_head_row)
 	var prem_head := UiKit.title_label("PREMIUM TRACK", 24)
 	prem_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	prem_head.add_theme_color_override("font_color", Color(0.690, 0.431, 0.910)) # #B06EE8 purple
+	prem_head.add_theme_color_override("font_color", RoyalUi.GOLD_LIGHT)
 	prem_head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prem_head_row.add_child(prem_head)
 	_upgrade_button = UiKit.gold_button("UPGRADE — %s" % BmsPass.PREMIUM_PRICE, 20)

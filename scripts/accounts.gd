@@ -1849,10 +1849,10 @@ func sign_out() -> void:
 	Save.online_wins = 0
 	Save.tour_wins = 0
 	Save.queens_covered = 0
-	Save.owned_boards = ["classic"]
-	Save.owned_strikers = ["classic"]
-	Save.equipped_board = "classic"
-	Save.equipped_striker = "classic"
+	Save.owned_boards = ["board01"]
+	Save.owned_strikers = ["striker01"]
+	Save.equipped_board = "board01"
+	Save.equipped_striker = "striker01"
 	Save.daily_streak = 0
 	Save.last_daily_claim = ""
 	Save.ad_count_today = 0

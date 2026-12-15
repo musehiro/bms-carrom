@@ -82,8 +82,13 @@ func _rebuild() -> void:
 	for i in range(3):
 		var b: Button = _tab_btns[i]
 		var bg := RoyalUi.GREEN if i == tab else RoyalUi.DEEP_RED
+		var fg := RoyalUi.DARK_TEXT if i == tab else RoyalUi.GOLD_LIGHT
 		b.add_theme_stylebox_override("normal", RoyalUi.card_style(bg, 22, 3))
 		b.add_theme_stylebox_override("hover", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_stylebox_override("pressed", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_color_override("font_color", fg)
+		b.add_theme_color_override("font_hover_color", fg)
+		b.add_theme_color_override("font_pressed_color", fg)
 	for c in _list.get_children():
 		c.queue_free()
 	if tab == 1:
@@ -110,8 +115,9 @@ func _empty(text: String) -> void:
 	panel.add_theme_stylebox_override("panel", RoyalUi.card_style())
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.add_child(panel)
-	var l := RoyalUi.label(text, 32)
-	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var l := RoyalUi.label(text, 30)
+	l.position = Vector2(52, 24)
+	l.size = Vector2(size.x - 48 - 104, 172)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

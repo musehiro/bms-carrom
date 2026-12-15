@@ -69,8 +69,10 @@ func _ready() -> void:
 	_u("gems", Rect2(575, 15, 250, 90), "open_shop_currency")
 	coins_label = _label(Rect2(330, 30, 150, 60), "100,000")
 	gems_label = _label(Rect2(595, 30, 150, 60), "0")
-	level_label = _label(Rect2(20, 150, 70, 45), "1")
-	_u("gem_bonus", Rect2(520, 115, 300, 80), "watch_ad_daily")
+	level_label = _label(Rect2(140, 108, 150, 42), "LV 1")
+	# Dec 15: no duplicate gem pill visual (it read as a second
+	# empty gem balance); the daily-bonus tap zone stays.
+	_zone(Rect2(520, 115, 300, 80), "watch_ad_daily", null)
 	_u("shop", Rect2(5, 300, 130, 145), "nav_store")
 	_u("equip", Rect2(5, 460, 130, 145), "nav_equipment")
 	_u("friends", Rect2(5, 620, 130, 145), "nav_friends")
@@ -335,6 +337,7 @@ func refresh() -> void:
 		if sv != null:
 			coins_label.text = _fmt(int(sv.get("coins")))
 			gems_label.text = _fmt(int(sv.get("gems")))
+			level_label.text = "LV %d" % int(sv.call("level"))
 
 func _fmt(n: int) -> String:
 	var s := str(n)

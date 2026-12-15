@@ -13,31 +13,37 @@ signal closed
 var tab := 0
 var _content: ScrollContainer
 var _coin_label: Label
+var _title_label: Label
 var _tab_btns: Array = []
 const TABS := ["Strikers", "Boards", "Pucks", "Powers"]
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	size = get_viewport_rect().size
+	# Dec 15 v124: his page exactly — palace background, title in
+	# his red banner (STRIKERS / BOARDS / PUCKS / POWERS), his
+	# banner tab buttons on top, the big ornate gold panel behind
+	# the scrollable ornate cards, gold price button on every card.
 	RoyalUi.page_bg(self)
 	RoyalUi.back_button(self, func() -> void: emit_signal("closed"))
-	RoyalUi.title(self, "EQUIPMENT", 40, 42, 268.0)
+	_title_label = RoyalUi.title(self, "STRIKERS", 34, 44, 268.0)
 	_coin_label = RoyalUi.coin_pill(self)
 	_refresh_coins()
 	var tw := (size.x - 48.0) / 4.0
 	for i in range(4):
-		var b := RoyalUi.button(TABS[i].to_upper(), 27)
-		b.position = Vector2(24 + i * tw, 128)
-		b.size = Vector2(tw - 10, 66)
+		var b := RoyalUi.button(TABS[i].to_upper(), 25)
+		b.position = Vector2(24 + i * tw, 122)
+		b.size = Vector2(tw - 8, 74)
 		var idx := i
 		b.pressed.connect(func() -> void:
 			tab = idx
 			_rebuild())
 		add_child(b)
 		_tab_btns.append(b)
+	RoyalUi.ornate_panel(self, Rect2(12, 206, size.x - 24, size.y - 218))
 	_content = ScrollContainer.new()
-	_content.position = Vector2(0, 212)
-	_content.size = Vector2(size.x, size.y - 212)
+	_content.position = Vector2(30, 232)
+	_content.size = Vector2(size.x - 60, size.y - 272)
 	_content.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_content)
 	_rebuild()
@@ -86,43 +92,56 @@ func _equipped_id() -> String:
 		_: return ""
 
 func _rebuild() -> void:
+	if _title_label != null:
+		_title_label.text = TABS[tab].to_upper()
 	for i in range(4):
 		var b: Button = _tab_btns[i]
+		# Selected tab = his gold button (dark text), others his
+		# red banner button (gold text).
 		var bg := RoyalUi.GREEN if i == tab else RoyalUi.DEEP_RED
+		var fg := RoyalUi.DARK_TEXT if i == tab else RoyalUi.GOLD_LIGHT
 		b.add_theme_stylebox_override("normal", RoyalUi.card_style(bg, 22, 3))
 		b.add_theme_stylebox_override("hover", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_stylebox_override("pressed", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_color_override("font_color", fg)
+		b.add_theme_color_override("font_hover_color", fg)
+		b.add_theme_color_override("font_pressed_color", fg)
 	for c in _content.get_children():
 		c.queue_free()
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 18)
-	grid.custom_minimum_size = Vector2(size.x - 48, 0)
+	grid.custom_minimum_size = Vector2(size.x - 108, 0)
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
 	margin.add_theme_constant_override("margin_bottom", 30)
 	margin.add_child(grid)
 	_content.add_child(margin)
-	var card_w := (size.x - 48.0 - 18.0) / 2.0
+	var card_w := (size.x - 108.0 - 18.0) / 2.0
 	for it in _items():
 		grid.add_child(_make_card(it, card_w))
 	_refresh_coins()
 
 func _make_card(it: Dictionary, card_w: float) -> Control:
-	var card_h := 372.0 if tab != 1 else 420.0
+	var card_h := 378.0 if tab != 1 else 428.0
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(card_w, card_h)
-	var panel := Panel.new()
-	panel.add_theme_stylebox_override("panel", RoyalUi.card_style())
+	# His ornate gold card frame, exactly as supplied.
+	var panel := TextureRect.new()
+	panel.texture = RoyalUi.CARD_FRAME_TEX
+	panel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	panel.stretch_mode = TextureRect.STRETCH_SCALE
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(panel)
 	var img := TextureRect.new()
 	img.texture = load(it["art"])
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	img.position = Vector2(18, 16)
-	img.size = Vector2(card_w - 36, card_h - 168)
+	img.position = Vector2(30, 80)
+	img.size = Vector2(card_w - 60, card_h - 214)
 	img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(img)
 	if tab == 0:
@@ -130,30 +149,27 @@ func _make_card(it: Dictionary, card_w: float) -> Control:
 		var tw := create_tween().bind_node(img).set_loops()
 		tw.tween_property(img, "scale", Vector2(1.045, 1.045), 1.1).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(img, "scale", Vector2.ONE, 1.1).set_trans(Tween.TRANS_SINE)
-	var name_l := RoyalUi.label(str(it["name"]).to_upper(), 27, RoyalUi.GOLD_LIGHT)
-	name_l.position = Vector2(8, card_h - 146)
-	name_l.size = Vector2(card_w - 16, 40)
+	var name_l := RoyalUi.label(str(it["name"]).to_upper(), 25, RoyalUi.GOLD_LIGHT)
+	name_l.position = Vector2(14, 36)
+	name_l.size = Vector2(card_w - 28, 38)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	holder.add_child(name_l)
 	var owned := _owned(str(it["id"]))
 	var equipped := _equipped_id() == str(it["id"])
 	var price := int(it.get("price", 0))
 	var label := ""
-	var bg := RoyalUi.DEEP_RED
 	if equipped:
 		label = "USING"
-		bg = RoyalUi.GREEN
 	elif owned:
 		label = "USE"
-		bg = RoyalUi.GREEN
 	elif price == 0:
 		label = "FREE"
-		bg = RoyalUi.GREEN
 	else:
 		label = RoyalUi.fmt(price) + " COINS"
-	var btn := RoyalUi.button(label, 27, bg)
-	btn.position = Vector2(28, card_h - 96)
-	btn.size = Vector2(card_w - 56, 68)
+	# His gold price button on every card, like his BOARDS design.
+	var btn := RoyalUi.button(label, 26, RoyalUi.GREEN)
+	btn.position = Vector2(30, card_h - 104)
+	btn.size = Vector2(card_w - 60, 72)
 	holder.add_child(btn)
 	var item: Dictionary = it
 	if tab == 0:
@@ -162,7 +178,7 @@ func _make_card(it: Dictionary, card_w: float) -> Control:
 		tap.flat = true
 		tap.focus_mode = Control.FOCUS_NONE
 		tap.position = Vector2(0, 0)
-		tap.size = Vector2(card_w, card_h - 110)
+		tap.size = Vector2(card_w, card_h - 116)
 		tap.pressed.connect(func() -> void: _striker_modal(item))
 		holder.add_child(tap)
 	else:

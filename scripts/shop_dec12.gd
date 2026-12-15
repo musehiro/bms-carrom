@@ -17,12 +17,12 @@ func _ready() -> void:
 	size = get_viewport_rect().size
 	RoyalUi.page_bg(self)
 	RoyalUi.back_button(self, func() -> void: emit_signal("closed"))
-	RoyalUi.title(self, "SHOP")
+	RoyalUi.title(self, "SHOP", 34, 48, 268.0)
 	_coin_label = RoyalUi.coin_pill(self)
 	# Gem balance under the coin pill.
 	var gp := Panel.new()
 	gp.add_theme_stylebox_override("panel",
-		RoyalUi.card_style(Color(0.16, 0.03, 0.06, 0.95), 30, 3))
+		RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 16.0))
 	gp.position = Vector2(size.x - 252, 100)
 	gp.size = Vector2(238, 58)
 	gp.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -47,19 +47,20 @@ func _ready() -> void:
 	add_child(_gem_label)
 	_refresh_balances()
 
+	RoyalUi.ornate_panel(self, Rect2(12, 170, size.x - 24, size.y - 182))
 	var scroll := ScrollContainer.new()
-	scroll.position = Vector2(0, 176)
-	scroll.size = Vector2(size.x, size.y - 176)
+	scroll.position = Vector2(30, 222)
+	scroll.size = Vector2(size.x - 60, size.y - 262)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
 	margin.add_theme_constant_override("margin_bottom", 34)
 	scroll.add_child(margin)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 20)
-	box.custom_minimum_size = Vector2(size.x - 48, 0)
+	box.custom_minimum_size = Vector2(size.x - 108, 0)
 	margin.add_child(box)
 
 	_section(box, "SPECIAL OFFERS")
@@ -110,14 +111,14 @@ func _show_toast(text: String) -> void:
 func _section(box: VBoxContainer, text: String) -> void:
 	var l := RoyalUi.label(text, 42, RoyalUi.GOLD_LIGHT)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.custom_minimum_size = Vector2(size.x - 48, 56)
+	l.custom_minimum_size = Vector2(size.x - 108, 56)
 	box.add_child(l)
 
 func _row3(box: VBoxContainer, cards: Array, art: String = "") -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	box.add_child(row)
-	var cw := (size.x - 48.0 - 32.0) / 3.0
+	var cw := (size.x - 108.0 - 32.0) / 3.0
 	for c in cards:
 		var holder := Control.new()
 		holder.custom_minimum_size = Vector2(cw, 268 if art != "" else 196)
@@ -141,13 +142,13 @@ func _row3(box: VBoxContainer, cards: Array, art: String = "") -> void:
 			tw.tween_property(img, "rotation", 0.06, 0.9).set_trans(Tween.TRANS_SINE)
 			tw.tween_property(img, "rotation", -0.06, 0.9).set_trans(Tween.TRANS_SINE)
 			y = 108.0
-		var title_l := RoyalUi.label(str(c[0]), 24)
+		var title_l := RoyalUi.label(str(c[0]), 21)
 		title_l.position = Vector2(6, y)
 		title_l.size = Vector2(cw - 12, 76)
 		title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		holder.add_child(title_l)
-		var btn := RoyalUi.button(str(c[1]), 25, RoyalUi.GREEN)
+		var btn := RoyalUi.button(str(c[1]), 22, RoyalUi.GREEN)
 		btn.position = Vector2(12, holder.custom_minimum_size.y - 84)
 		btn.size = Vector2(cw - 24, 68)
 		var fn: Callable = c[2]
@@ -159,7 +160,7 @@ func _pack_grid(box: VBoxContainer, kind: String, packs: Array, is_gem: bool) ->
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
 		box.add_child(row)
-		var cw := (size.x - 48.0 - 32.0) / 3.0
+		var cw := (size.x - 108.0 - 32.0) / 3.0
 		for c in range(3):
 			var i := r * 3 + c
 			var holder := Control.new()

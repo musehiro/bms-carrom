@@ -335,7 +335,7 @@ func _build() -> void:
 	# v9 theme: deep-red gradient background (UiKit's own values) with
 	# a faint deep-red tint over it so the gold cards read. The old
 	# wood photo + black dim are gone from this screen.
-	add_child(UiKit.red_gradient_background())
+	RoyalUi.page_bg(self)
 	var dim := ColorRect.new()
 	dim.color = Color(0.12, 0.02, 0.03, 0.30)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE

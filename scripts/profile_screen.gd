@@ -350,13 +350,14 @@ func _set_tab(tab_id: String) -> void:
 func _style_tabs() -> void:
 	for tab_id in _tab_buttons.keys():
 		var b: Button = _tab_buttons[tab_id]
-		if not (b is ThreeDButton):
-			continue
-		var tb := b as ThreeDButton
-		if tab_id == _tab:
-			tb.set_colors(UiKit.TILE_GOLD["top"], UiKit.TILE_GOLD["bottom"], ThreeDButton.lip_for(UiKit.TILE_GOLD["bottom"]), UiKit.DARK_TEXT)
-		else:
-			tb.set_colors(UiKit.TILE_BLUE["top"], UiKit.TILE_BLUE["bottom"], UiKit.TILE_BLUE["lip"], Color.WHITE)
+		var bg := RoyalUi.GREEN if tab_id == _tab else RoyalUi.DEEP_RED
+		var fg := RoyalUi.DARK_TEXT if tab_id == _tab else RoyalUi.GOLD_LIGHT
+		b.add_theme_stylebox_override("normal", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_stylebox_override("hover", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_stylebox_override("pressed", RoyalUi.card_style(bg, 22, 3))
+		b.add_theme_color_override("font_color", fg)
+		b.add_theme_color_override("font_hover_color", fg)
+		b.add_theme_color_override("font_pressed_color", fg)
 
 func _rebuild_content() -> void:
 	for c in _content.get_children():

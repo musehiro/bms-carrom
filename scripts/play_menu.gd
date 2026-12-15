@@ -67,21 +67,14 @@ var back_button: Button = null
 
 ## Chunky 3D tile (UiKit.tile_button, but with a chosen label colour —
 ## the gold tile needs dark text, white on bright gold reads badly).
-func _tile(text: String, font_size: int, pair: Dictionary, label_color: Color) -> ThreeDButton:
-	var b := ThreeDButton.new()
-	b.text = text
-	b.add_theme_font_size_override("font_size", font_size)
-	var lip: Color = pair.get("lip", ThreeDButton.lip_for(pair["bottom"]))
-	b.set_colors(pair["top"], pair["bottom"], lip, label_color)
-	b.pill = false
-	b.corner_radius = 24.0
-	return b
+func _tile(text: String, font_size: int, pair: Dictionary, label_color: Color) -> Button:
+	# Dec 15: his gold / red banner button elements on every page.
+	var gold := pair == UiKit.TILE_GOLD
+	return RoyalUi.button(text, font_size, RoyalUi.GREEN if gold else RoyalUi.DEEP_RED)
 
 ## Chunky 3D pill (same colours as _tile, fully round).
-func _pill(text: String, font_size: int, pair: Dictionary, label_color: Color) -> ThreeDButton:
-	var b := _tile(text, font_size, pair, label_color)
-	b.pill = true
-	return b
+func _pill(text: String, font_size: int, pair: Dictionary, label_color: Color) -> Button:
+	return RoyalUi.button(text, font_size, RoyalUi.DEEP_RED)
 
 ## Pin a code-drawn icon to the left (-1) or right (+1) edge of a
 ## button, vertically centred. Icons are mouse-transparent so taps
@@ -115,14 +108,14 @@ func _ready() -> void:
 	# along the bottom — plus a light darkening so the gold title and
 	# white subtitles read on the pale middle planks.
 	var bg := TextureRect.new()
-	bg.texture = WOOD_BG
+	bg.texture = preload("res://art/royal/palace_bg.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_SCALE
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(bg)
 	add_child(bg)
 	var shade := ColorRect.new()
-	shade.color = Color(0.08, 0.03, 0.01, 0.20)
+	shade.color = Color(0.14, 0.01, 0.03, 0.42)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(shade)
 	add_child(shade)

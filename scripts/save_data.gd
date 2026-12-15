@@ -77,10 +77,10 @@ var pending_pot: int = 0
 # tests.) Only ever one stake: a new match cannot start until the old
 # screen is gone, and _show_result clears it.
 var pending_stake: int = 0
-var owned_boards: Array = ["classic"]
-var owned_strikers: Array = ["classic"]
-var equipped_board: String = "classic"
-var equipped_striker: String = "classic"
+var owned_boards: Array = ["board01"]
+var owned_strikers: Array = ["striker01"]
+var equipped_board: String = "board01"
+var equipped_striker: String = "striker01"
 # Dec 12 Golden Striker trial: after 20 matches, claim popup on home,
 # play 2 games free with it, then it goes back (buy to keep).
 var golden_trial_offered: bool = false
@@ -270,6 +270,18 @@ func load_save() -> void:
 	owned_pockets = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pockets", ["classic"]), EquipmentData.POCKETS, "classic")
 	equipped_pocket = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_pocket", "classic")), owned_pockets, "classic")
 	owned_powers = _cfg.get_value("equipment", "owned_powers", [])
+	# Dec 15 v124 migration: the old code-drawn "classic" board /
+	# striker are retired — the free new clean board (board01) and
+	# Golden Sun striker (striker01) are owned + equipped instead,
+	# so gameplay never shows the old plain wooden board again.
+	if not owned_boards.has("board01"):
+		owned_boards.append("board01")
+	if not (equipped_board.begins_with("board") and equipped_board.length() == 7):
+		equipped_board = "board01"
+	if not owned_strikers.has("striker01"):
+		owned_strikers.append("striker01")
+	if equipped_striker == "classic":
+		equipped_striker = "striker01"
 	# end v10-equipment
 	aim_guide = String(_cfg.get_value("settings", "aim_guide", "full"))
 	aim_line_on = bool(_cfg.get_value("settings", "aim_line_on", true))

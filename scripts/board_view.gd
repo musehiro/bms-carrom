@@ -57,6 +57,10 @@ func spawn_fire_flash(pos: Vector2) -> void:
 # mini board must NOT draw it: it is scaled/offset and would paint over the
 # title and top bar drawn before it.
 var draw_backdrop := true
+# Dec 15: match screen draws the board image as a TextureRect
+# (Node2D draw_texture_rect rendered it white in the cache/main
+# draw); pockets still draw here on the physics centres.
+var draw_board_image := true
 # Optional photo backdrop (match screen only): when set, the wood-table
 # photo replaces the procedural gradient + halo behind the board.
 var backdrop_texture: Texture2D = null
@@ -320,6 +324,28 @@ func _draw() -> void:
 		_static_dirty = false
 	else:
 		_draw_static()
+	# Dec 15: draw the selected clean board image here in the main
+	# draw too — inside the one-shot static cache it rendered
+	# white (texture not ready on the cache's single render).
+	var clean_id2 := board_id if (board_id.begins_with("board") and board_id.length() == 7) else "board01"
+	var btex2 := load("res://art/boards20c/%s.jpg" % clean_id2) as Texture2D if draw_board_image else null
+	if btex2 != null:
+		var fr2 := Rect2(c - Vector2(half + frame, half + frame), Vector2(2.0 * (half + frame), 2.0 * (half + frame)))
+		draw_texture_rect(btex2, fr2, false)
+		draw_rect(fr2, Color(0.95, 0.78, 0.32), false, 4.0)
+		var rim_c3: Color = EquipmentData.pocket_by_id(pocket_id)["rim"]
+		for pp3 in CarromPhysics.pocket_centers():
+			draw_circle(pp3, CarromPhysics.POCKET_R + 4.0, Color(0, 0, 0, 0.45), true, -1.0, true)
+			draw_circle(pp3, CarromPhysics.POCKET_R, Color(0.02, 0.02, 0.02), true, -1.0, true)
+			draw_arc(pp3, CarromPhysics.POCKET_R + 2.0, 0, TAU, 28, Color(rim_c3, 0.95), 2.5, true)
+			draw_circle(pp3 + Vector2(-6, -7), 3.5, Color(1, 1, 1, 0.9), true, -1.0, true)
+	elif not draw_board_image:
+		var rim_c4: Color = EquipmentData.pocket_by_id(pocket_id)["rim"]
+		for pp4 in CarromPhysics.pocket_centers():
+			draw_circle(pp4, CarromPhysics.POCKET_R + 4.0, Color(0, 0, 0, 0.45), true, -1.0, true)
+			draw_circle(pp4, CarromPhysics.POCKET_R, Color(0.02, 0.02, 0.02), true, -1.0, true)
+			draw_arc(pp4, CarromPhysics.POCKET_R + 2.0, 0, TAU, 28, Color(rim_c4, 0.95), 2.5, true)
+			draw_circle(pp4 + Vector2(-6, -7), 3.5, Color(1, 1, 1, 0.9), true, -1.0, true)
 	# Pocket glow (animated pulse — dynamic, never in the cache).
 	if pocket_glow >= 0:
 		var pockets := CarromPhysics.pocket_centers()
@@ -413,14 +439,25 @@ func _draw_static() -> void:
 	var shadow_near := frame_rect.grow(8.0)
 	shadow_near.position += Vector2(5, 7)
 	draw_rect(shadow_near, Color(0, 0, 0, 0.30))
-	# Dec 14: the 20 clean royal boards draw their own art as the
-	# board (frame + surface + markings in one image).
-	if board_id.begins_with("board") and board_id.length() == 7:
-		var btex := load("res://art/boards20c/%s.jpg" % board_id) as Texture2D
-		if btex != null:
-			draw_texture_rect(btex, frame_rect, false)
-			draw_rect(frame_rect, Color(0.95, 0.78, 0.32), false, 4.0)
-			return
+	# Dec 14/15: the selected NEW clean board (boards_clean2 set,
+	# art/boards20c) IS the board in play — frame + surface +
+	# markings in one image, never the old code-drawn wooden
+	# board. Any retired old board id falls back to board01.
+	var clean_id := board_id if (board_id.begins_with("board") and board_id.length() == 7) else "board01"
+	var btex := load("res://art/boards20c/%s.jpg" % clean_id) as Texture2D
+	if btex != null:
+		draw_texture_rect(btex, frame_rect, false)
+		draw_rect(frame_rect, Color(0.95, 0.78, 0.32), false, 4.0)
+		# Glossy pockets exactly on the physics pocket centres, so
+		# a pocketed coin visibly falls into the hole it scored in.
+		var rim_c2: Color = EquipmentData.pocket_by_id(pocket_id)["rim"]
+		for pp2 in CarromPhysics.pocket_centers():
+			draw_circle(pp2, CarromPhysics.POCKET_R + 4.0, Color(0, 0, 0, 0.45), true, -1.0, true)
+			draw_circle(pp2, CarromPhysics.POCKET_R, Color(0.02, 0.02, 0.02), true, -1.0, true)
+			draw_circle(pp2, CarromPhysics.POCKET_R - 6.0, Color(0, 0, 0, 0.65), true, -1.0, true)
+			draw_arc(pp2, CarromPhysics.POCKET_R + 2.0, 0, TAU, 28, Color(rim_c2, 0.95), 2.5, true)
+			draw_circle(pp2 + Vector2(-6, -7), 3.5, Color(1, 1, 1, 0.9), true, -1.0, true)
+		return
 	draw_rect(frame_rect, frame_c)
 	# Polished rosewood: a warm lighter band toward the inner edge, so the
 	# frame reads as varnished wood instead of a flat brown border.
@@ -668,9 +705,9 @@ static func piece_palette(kind: String, striker_id: String) -> Dictionary:
 	if kind == "queen":
 		return {"base": Color(0.78, 0.12, 0.16)}
 	var s: Dictionary = ShopData.striker_by_id(striker_id)
-	var base: Color = s["color"]
+	var base: Color = s.get("color", Color(0.95, 0.78, 0.28))
 	var lum := 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b
-	return {"base": base, "rim": s["ring"],
+	return {"base": base, "rim": s.get("ring", Color(0.85, 0.55, 0.15)),
 		"outline": Color(0.12, 0.12, 0.14) if lum > 0.45 else Color(0.96, 0.93, 0.82),
 		"dot": Color(0.9, 0.35, 0.12)}
 

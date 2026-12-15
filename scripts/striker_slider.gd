@@ -87,7 +87,7 @@ static func coord_to_fraction(coord: float) -> float:
 
 func _ready() -> void:
 	_track_style = StyleBoxFlat.new()
-	_track_style.bg_color = Color(0.72, 0.55, 0.32) # light wood, like the reference track
+	_track_style.bg_color = Color(0.35, 0.05, 0.08) # deep royal red track, gold border
 	_track_style.border_color = UiKit.GOLD
 	_track_style.set_border_width_all(3)
 	_track_style.set_corner_radius_all(int(TRACK_HALF_H))
@@ -195,6 +195,14 @@ func _draw() -> void:
 	# striker at a glance. Dark outline + gloss dot for depth.
 	var hc := _handle_center()
 	draw_circle(hc + Vector2(2, 3), HANDLE_R + 1.0, Color(0, 0, 0, 0.35), true, -1.0, true)
+	# Handle = the equipped striker's own art.
+	var sv = get_node_or_null("/root/Save")
+	var sid := String(sv.equipped_striker) if sv != null else "striker01"
+	var spath := "res://art/strikers20c/%s.png" % sid if sid.begins_with("striker") and sid.length() == 9 else "res://art/strikers20c/striker01.png"
+	var stex := load(spath) as Texture2D
+	if stex != null:
+		draw_texture_rect(stex, Rect2(hc - Vector2(HANDLE_R, HANDLE_R), Vector2(2.0 * HANDLE_R, 2.0 * HANDLE_R)), false)
+		return
 	draw_circle(hc, HANDLE_R, Color(0.95, 0.78, 0.32), true, -1.0, true)
 	draw_arc(hc, HANDLE_R - 1.0, 0, TAU, 32, Color(0.45, 0.28, 0.08), 2.5, true)
 	var sun := Color(0.9, 0.35, 0.12)

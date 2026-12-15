@@ -31,12 +31,9 @@ var _drag_x := 0.0
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	size = get_viewport_rect().size
-	var bg := ColorRect.new()
-	bg.color = Color(0.25, 0.02, 0.05)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(bg)
+	RoyalUi.page_bg(self)
+	RoyalUi.title(self, "STAGES", 34, 46)
 	for i in range(STAGES.size()):
 		var card := TextureRect.new()
 		card.texture = load("res://art/stages_dec11/" + STAGES[i][0] + ".png")

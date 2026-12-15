@@ -29,11 +29,12 @@ class Dots:
 	var total := 9
 	var color := Color(0.94, 0.92, 0.86)
 	func _draw() -> void:
+		var step := size.x / float(total)
 		for i in range(total):
-			var x := 12.0 + float(i) * 21.0
+			var x := step * (float(i) + 0.5)
 			var c := color if i < filled else Color(1, 1, 1, 0.18)
-			draw_circle(Vector2(x, 11), 7.5, c)
-			draw_arc(Vector2(x, 11), 7.5, 0, TAU, 16, Color(0, 0, 0, 0.4), 1.5)
+			draw_circle(Vector2(x, 11), 6.5, c)
+			draw_arc(Vector2(x, 11), 6.5, 0, TAU, 16, Color(0, 0, 0, 0.4), 1.5)
 
 ## v9-match: a small chat-bubble glyph drawn in code (own drawing).
 ## Colour emoji (💬) render as tofu boxes: this project bundles no
@@ -708,11 +709,33 @@ func _ready() -> void:
 	# v10-equipment: the equipped puck finish, trail and pocket rim.
 	board_view.apply_equipment(Save.equipped_puck, Save.equipped_trail, Save.equipped_pocket)
 	board_view.aim_mode = Save.aim_guide_effective()
-	# Premium wood-table backdrop behind the board (reference look).
-	board_view.backdrop_texture = preload("res://art/royal/gameplay_bg.jpg") # Dec 14: user gameplay background
+	# Dec 15: his gameplay background + the selected NEW clean
+	# board as TextureRects behind the pieces (the old code-drawn
+	# wooden board is gone; BoardView only draws pockets/pieces).
+	var bg_rect := TextureRect.new()
+	bg_rect.texture = preload("res://art/royal/gameplay_bg.jpg")
+	bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	bg_rect.position = Vector2.ZERO
+	bg_rect.size = get_viewport_rect().size
+	bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg_rect.z_index = -20
+	add_child(bg_rect)
+	var clean_board := Save.equipped_board if (Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7) else "board01"
+	var board_rect := TextureRect.new()
+	board_rect.texture = load("res://art/boards20c/%s.jpg" % clean_board)
+	board_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	board_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	board_rect.position = Vector2(20, 250)
+	board_rect.size = Vector2(680, 680)
+	board_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board_rect.z_index = -10
+	add_child(board_rect)
+	board_view.draw_backdrop = false
+	board_view.draw_board_image = false
 	add_child(board_view)
 	# Place the board behind the HUD.
-	move_child(board_view, 0)
+	move_child(board_view, 2)
 	_rebuild_pieces()
 	# F3: the breaker comes from setup() (server-assigned) when it ran
 	# before add_child; only solo/tour/BOT matches roll locally.
@@ -3231,12 +3254,12 @@ func _build_hud() -> void:
 	# Premium: dark wood + gold border (reference in-game screen).
 	_opp_panel = PanelContainer.new()
 	_opp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_opp_panel.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.16, 0.10, 0.06, 0.95), UiKit.GOLD, 16, 2))
+	_opp_panel.add_theme_stylebox_override("panel", RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 26.0))
 	_opp_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_opp_panel.offset_left = 16
 	_opp_panel.offset_right = -16
 	_opp_panel.offset_top = 12 + TOP_HUD_DROP
-	_opp_panel.offset_bottom = (186 if player_count == 4 else 126) + TOP_HUD_DROP
+	_opp_panel.offset_bottom = (186 if player_count == 4 else 142) + TOP_HUD_DROP
 	root.add_child(_opp_panel)
 	var opp_box := VBoxContainer.new()
 	opp_box.name = "OppBox"
@@ -3254,7 +3277,7 @@ func _build_hud() -> void:
 	# 2p avatars are 40 px (two groups share one row); the 4p row
 	# below keeps the old 52 px single-group layout untouched.
 	if player_count == 2:
-		var opp_av := _framed_avatar(opponent_name.substr(0, 1).to_upper(), 44.0)
+		var opp_av := _framed_avatar(opponent_name.substr(0, 1).to_upper(), 58.0)
 		_opp_avatar_label = opp_av[1]
 		opp_top.add_child(opp_av[0])
 		var opp_name := Label.new()
@@ -3281,7 +3304,7 @@ func _build_hud() -> void:
 		divider.custom_minimum_size = Vector2(2, 36)
 		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		opp_top.add_child(divider)
-		var my_av := _framed_avatar(Save.player_name.substr(0, 1).to_upper(), 44.0)
+		var my_av := _framed_avatar(Save.player_name.substr(0, 1).to_upper(), 58.0)
 		opp_top.add_child(my_av[0])
 		var my_top_name := Label.new()
 		my_top_name.name = "MyTopName"
@@ -3304,6 +3327,7 @@ func _build_hud() -> void:
 		_opp_coins_label.text = "◉ %d" % Save.coins
 		_opp_coins_label.add_theme_font_size_override("font_size", 18)
 		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_opp_coins_label.visible = false # Dec 15: names must not clip
 		opp_top.add_child(_opp_coins_label)
 		# Look pass (v10.1): the colour line used to be its own row
 		# under the scores — a 4th row in the fixed 126 px panel.
@@ -3319,6 +3343,7 @@ func _build_hud() -> void:
 		_my_color_label.add_theme_font_size_override("font_size", 14)
 		_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_my_color_label.visible = false # Dec 15: turn banner says the colour
 		opp_top.add_child(_my_color_label)
 	else:
 		# Gold avatar circle (reference top bar) — initial refreshed in
@@ -3401,7 +3426,7 @@ func _build_hud() -> void:
 		_opp_dots = Dots.new()
 		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_opp_dots.color = Color(0.15, 0.15, 0.17)
-		_opp_dots.custom_minimum_size = Vector2(140, 20)
+		_opp_dots.custom_minimum_size = Vector2(92, 20)
 		opp_score_half.add_child(_opp_dots)
 		_score_row.add_child(opp_score_half)
 		var my_score_half := HBoxContainer.new()
@@ -3419,7 +3444,7 @@ func _build_hud() -> void:
 		_my_top_dots = Dots.new()
 		_my_top_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_my_top_dots.color = Color(0.94, 0.92, 0.86)
-		_my_top_dots.custom_minimum_size = Vector2(140, 20)
+		_my_top_dots.custom_minimum_size = Vector2(92, 20)
 		my_score_half.add_child(_my_top_dots)
 		_score_row.add_child(my_score_half)
 		opp_box.add_child(_score_row)
@@ -3486,7 +3511,7 @@ func _build_hud() -> void:
 	# made the opponent panel taller.)
 	_turn_pill = PanelContainer.new()
 	_turn_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var turn_style := UiKit.panel_style(Color(0.10, 0.08, 0.05, 0.92), UiKit.GOLD, 20, 2)
+	var turn_style := RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 20.0)
 	turn_style.content_margin_top = 4
 	turn_style.content_margin_bottom = 4
 	_turn_pill.add_theme_stylebox_override("panel", turn_style)
@@ -3498,10 +3523,10 @@ func _build_hud() -> void:
 	# ("◉ 400 · Pot ◉ 400 — your team's half ◉ 200" cut in two).
 	# The board top is ~y310, so the band fits at 244–304 with
 	# room to spare; 2p is untouched (panel ends ~y126).
-	_turn_pill.offset_top = (244 if player_count == 4 else 136) + TOP_HUD_DROP
-	_turn_pill.offset_bottom = (284 if player_count == 4 else 176) + TOP_HUD_DROP
-	_turn_pill.offset_left = -200
-	_turn_pill.offset_right = 200
+	_turn_pill.offset_top = (244 if player_count == 4 else 152) + TOP_HUD_DROP
+	_turn_pill.offset_bottom = (284 if player_count == 4 else 192) + TOP_HUD_DROP
+	_turn_pill.offset_left = -238
+	_turn_pill.offset_right = 238
 	root.add_child(_turn_pill)
 	_turn_label = Label.new()
 	_turn_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3517,10 +3542,10 @@ func _build_hud() -> void:
 	_timer_bar.max_value = 20
 	_timer_bar.show_percentage = false
 	_timer_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_timer_bar.offset_top = (284 if player_count == 4 else 176) + TOP_HUD_DROP
+	_timer_bar.offset_top = (284 if player_count == 4 else 192) + TOP_HUD_DROP
 	_timer_bar.offset_left = -140
 	_timer_bar.offset_right = 140
-	_timer_bar.offset_bottom = (298 if player_count == 4 else 190) + TOP_HUD_DROP
+	_timer_bar.offset_bottom = (298 if player_count == 4 else 206) + TOP_HUD_DROP
 	_timer_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6, 0))
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = UiKit.GOLD
@@ -3840,13 +3865,12 @@ func _refresh_aim_toggle() -> void:
 	if _aim_toggle == null:
 		return
 	_aim_toggle.text = "AIM ON" if Save.aim_line_on else "AIM OFF"
-	var bg := Color(0.85, 0.65, 0.15) if Save.aim_line_on else Color(0.25, 0.22, 0.18)
-	var border := UiKit.GOLD if Save.aim_line_on else Color(0.40, 0.36, 0.30)
-	_aim_toggle.add_theme_stylebox_override("normal", UiKit.panel_style(bg, border, 22, 2))
-	_aim_toggle.add_theme_stylebox_override("hover", UiKit.panel_style(bg.lightened(0.10), border, 22, 2))
-	_aim_toggle.add_theme_stylebox_override("pressed", UiKit.panel_style(bg.darkened(0.15), border, 22, 2))
-	_aim_toggle.add_theme_color_override("font_color", UiKit.DARK_TEXT if Save.aim_line_on else Color(0.85, 0.82, 0.75))
-	_aim_toggle.add_theme_color_override("font_pressed_color", UiKit.DARK_TEXT if Save.aim_line_on else Color(0.85, 0.82, 0.75))
+	var sb := RoyalUi.card_style(RoyalUi.GREEN if Save.aim_line_on else RoyalUi.DEEP_RED, 22, 3)
+	_aim_toggle.add_theme_stylebox_override("normal", sb)
+	_aim_toggle.add_theme_stylebox_override("hover", sb)
+	_aim_toggle.add_theme_stylebox_override("pressed", sb)
+	_aim_toggle.add_theme_color_override("font_color", RoyalUi.DARK_TEXT if Save.aim_line_on else RoyalUi.GOLD_LIGHT)
+	_aim_toggle.add_theme_color_override("font_pressed_color", RoyalUi.DARK_TEXT if Save.aim_line_on else RoyalUi.GOLD_LIGHT)
 
 func _on_pause_pressed() -> void:
 	if phase == "over":
