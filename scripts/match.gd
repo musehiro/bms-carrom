@@ -3345,6 +3345,10 @@ func _build_hud() -> void:
 		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_my_color_label.visible = false # Dec 15: turn banner says the colour
 		opp_top.add_child(_my_color_label)
+		var hud_spacer := Control.new()
+		hud_spacer.custom_minimum_size = Vector2(36, 10)
+		hud_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(hud_spacer)
 	else:
 		# Gold avatar circle (reference top bar) — initial refreshed in
 		# _update_hud alongside the name.
