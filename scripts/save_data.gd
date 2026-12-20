@@ -63,6 +63,7 @@ var total_match_winnings: int = 0
 var tutorial_seen: bool = false # v9-match: first-match tutorial dismissed for good
 var match_points: int = 0 # v11: lifetime ONLINE match points (win +3, draw +1, loss +0)
 var online_draws: int = 0 # v11: online draws (each pays +1 match point)
+var world_rank: int = 0 # Dec 16: real world rank when rankings are live (1/2/3 = gold/silver/platinum frame); 0 = unranked/unknown, level frame
 # v10-social
 var friends_cache: Array = [] # [{id, name}] accepted friends, last known — the Friends tab shows this while offline / before the first server refresh
 # end v10-social
@@ -87,12 +88,14 @@ var golden_trial_offered: bool = false
 var golden_trial_left: int = 0
 var striker_before_trial: String = "classic"
 # v10-equipment
-var owned_pucks: Array = ["classic"]
-var equipped_puck: String = "classic"
+var owned_pucks: Array = ["puckset01"] # Dec 17: bought sets puckset01..20
+var equipped_puck: String = "puckset01"
 var owned_trails: Array = ["none"]
 var equipped_trail: String = "none"
 var owned_pockets: Array = ["classic"]
-var owned_powers: Array = [] # Dec 14: Freeze/Force/Precision/Time/Shield/Magnet
+var owned_powers: Array = [] # derived: powers with >=1 charge (kept in sync)
+var power_charges: Dictionary = {} # Dec 17 consumable: {id: count}, one charge = one match use
+var equipped_power: String = "" # Dec 17: the ONE power taken into a match ("" = none)
 var equipped_pocket: String = "classic"
 # end v10-equipment
 var aim_guide: String = "full" # full | basic | off
@@ -103,7 +106,15 @@ var aim_line_on: bool = true # aim-line switch (2026-11-30): the player
 var sound_on: bool = true
 var vibration_on: bool = true  # Dec 12 settings toggle
 var player_name: String = "Player"
-var avatar_url: String = ""
+var avatar_url: String = "" # Google profile photo URL (kept, Dec 17)
+## Dec 17 (user): chosen profile picture. "" = auto (Google photo
+## if signed in, else uploaded photo if one exists, else the free
+## cute_01 icon); "google" / "uploaded" keep those photos; any
+## AvatarCatalog id (cute_01..20 free, epic_01..60 one per
+## 10 levels to Lv600) is the cartoon icon. Persisted, so the
+## choice survives restart and shows everywhere.
+var avatar_id: String = ""
+var avatar_upload_path: String = "" # user:// uploaded photo, kept
 var daily_streak: int = 0
 var last_daily_claim: String = "" # YYYY-MM-DD
 var ad_count_today: int = 0 # tier payouts claimed today (ladder position)
@@ -112,6 +123,11 @@ var ad_date: String = "" # YYYY-MM-DD the ad counters belong to
 var ad_tier_progress: int = 0 # ads watched toward the CURRENT ladder tier (FREE COINS flow)
 var ad_progress_tier: int = 0 # tier index the progress belongs to (stale progress is discarded)
 var aim_assist_until: int = 0 # unix time; 0 = inactive
+var ad_free_until: int = 0 # unix time NO ADS runs out (Dec 18: bought
+## in the shop for 100,000 coins, honoured by Ads for banners and
+## interstitials; rewarded ads stay — the player taps for a reward)
+var ad_free_last_buy: int = 0 # unix time of last NO ADS buy (2-day rule)
+var shop_free_claim: String = "" # YYYY-MM-DD of last ROYAL REWARDS claim
 var aim_assist_ads_progress: int = 0 # 0..1 ads watched toward next hour
 var interstitial_counter: int = 0 # matches since last interstitial
 # v9 rewards: victory-chest slots. Array of {tier, state, unlock_at} —
@@ -129,22 +145,14 @@ var consumed_invite_groups: Array = [] # v11: invite group_ids whose
 var ads_policy_version: int = 0 # ads policy applied (v9 = 9): < 9 -> the
 # interstitial counter resets on first v9 launch, so a player who already
 # played in v7/v8 does not get a full-screen ad after their first v9 match.
-var google_pkce_verifier: String = "" # PKCE verifier of the pending Google
-# sign-in — persisted so the exchange can still complete if the app is
-# killed while the browser is open (deep-link cold start).
-var google_pkce_deadline: int = 0 # unix time; 0 = no Google sign-in pending
-# v10: ONE pending browser return, Google or OTP magic link (the unified
-# return slot — see Accounts). google_pkce_* above is the v9 legacy
-# slot, still read on resume for installs that started a Google
-# sign-in under v9.
-var pending_return_verifier: String = "" # PKCE verifier of the pending return
-var pending_return_deadline: int = 0 # unix time; 0 = no return pending
-var pending_return_kind: String = "" # "google" | "otp_link"
-# Session persistence (v11): the Supabase Auth session, so a restart
-# restores the sign-in without another OTP/Google round-trip. Stored in
-# the app-private save file (user://) like the PKCE verifier — never in
-# the cloud profile, never logged. Cleared on sign-out and on a failed
-# refresh (Accounts).
+# (Dec 17, 2026 fresh native login: the old browser-return slots
+# google_pkce_* / pending_return_* are deleted. Old save files may
+# still carry those keys — they are ignored on load and dropped on
+# the next save; profile/session data is untouched.)
+# Session persistence: the Supabase Auth session, so a restart
+# restores the sign-in without another login round-trip. Stored in
+# the app-private save file (user://) — never in the cloud profile,
+# never logged. Cleared on sign-out and on a failed refresh.
 var session_access_token: String = ""
 var session_refresh_token: String = ""
 var session_saved_at: int = 0 # unix time the session was last saved
@@ -237,6 +245,14 @@ func load_save() -> void:
 	var err := _cfg.load(SAVE_PATH)
 	if err != OK:
 		return # fresh install: defaults stand
+	# Dec 17, 2026 fresh native login: erase the dead browser-login
+	# keys from old saves so the next save drops them for good.
+	# Profile/session keys are untouched.
+	for dead_key in ["google_pkce_verifier", "google_pkce_deadline",
+			"pending_return_verifier", "pending_return_deadline",
+			"pending_return_kind"]:
+		if _cfg.has_section_key("account", dead_key):
+			_cfg.erase_section_key("account", dead_key)
 	coins = int(_cfg.get_value("player", "coins", STARTING_COINS))
 	gems = int(_cfg.get_value("player", "gems", STARTING_GEMS))
 	xp = int(_cfg.get_value("player", "xp", 0))
@@ -252,6 +268,7 @@ func load_save() -> void:
 	tutorial_seen = bool(_cfg.get_value("player", "tutorial_seen", false))
 	match_points = int(_cfg.get_value("player", "match_points", 0))
 	online_draws = int(_cfg.get_value("player", "online_draws", 0))
+	world_rank = int(_cfg.get_value("player", "world_rank", 0))
 	total_coins_pocketed = int(_cfg.get_value("player", "total_coins_pocketed", 0))
 	pending_pot = int(_cfg.get_value("player", "pending_pot", 0))
 	pending_stake = int(_cfg.get_value("player", "pending_stake", 0))
@@ -263,13 +280,18 @@ func load_save() -> void:
 	golden_trial_left = int(_cfg.get_value("shop", "golden_trial_left", 0))
 	striker_before_trial = String(_cfg.get_value("shop", "striker_before_trial", "classic"))
 	# v10-equipment
-	owned_pucks = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pucks", ["classic"]), EquipmentData.PUCKS, "classic")
-	equipped_puck = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_puck", "classic")), owned_pucks, "classic")
+	# Dec 17 fix 1/6: keep bought puckset01..20 (the old code
+	# normalised against the retired 6-set list and stripped every
+	# bought set on restart); old 6-set ids migrate by colour.
+	owned_pucks = EquipmentData.normalize_owned_pucks(_cfg.get_value("equipment", "owned_pucks", ["puckset01"]))
+	equipped_puck = EquipmentData.normalize_equipped_puck(String(_cfg.get_value("equipment", "equipped_puck", "puckset01")), owned_pucks)
 	owned_trails = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_trails", ["none"]), EquipmentData.TRAILS, "none")
 	equipped_trail = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_trail", "none")), owned_trails, "none")
 	owned_pockets = _normalize_equipment_ids(_cfg.get_value("equipment", "owned_pockets", ["classic"]), EquipmentData.POCKETS, "classic")
 	equipped_pocket = _normalize_equipped_id(String(_cfg.get_value("equipment", "equipped_pocket", "classic")), owned_pockets, "classic")
-	owned_powers = _cfg.get_value("equipment", "owned_powers", [])
+	power_charges = ShopData.normalize_power_charges(_cfg.get_value("equipment", "power_charges") if _cfg.has_section_key("equipment", "power_charges") else null, _cfg.get_value("equipment", "owned_powers", []))
+	owned_powers = ShopData.charged_power_ids(power_charges)
+	equipped_power = ShopData.normalize_equipped_power(String(_cfg.get_value("equipment", "equipped_power", "")), power_charges)
 	# Dec 15 v124 migration: the old code-drawn "classic" board /
 	# striker are retired — the free new clean board (board01) and
 	# Golden Sun striker (striker01) are owned + equipped instead,
@@ -288,6 +310,9 @@ func load_save() -> void:
 	sound_on = bool(_cfg.get_value("settings", "sound_on", true))
 	vibration_on = bool(_cfg.get_value("settings", "vibration_on", true))
 	player_name = String(_cfg.get_value("settings", "player_name", "Player"))
+	avatar_url = String(_cfg.get_value("settings", "avatar_url", ""))
+	avatar_id = String(_cfg.get_value("settings", "avatar_id", ""))
+	avatar_upload_path = String(_cfg.get_value("settings", "avatar_upload_path", ""))
 	daily_streak = int(_cfg.get_value("daily", "streak", 0))
 	last_daily_claim = String(_cfg.get_value("daily", "last_claim", ""))
 	ad_count_today = int(_cfg.get_value("ads", "ad_count_today", 0))
@@ -296,6 +321,9 @@ func load_save() -> void:
 	ad_tier_progress = int(_cfg.get_value("ads", "ad_tier_progress", 0))
 	ad_progress_tier = int(_cfg.get_value("ads", "ad_progress_tier", 0))
 	aim_assist_until = int(_cfg.get_value("ads", "aim_assist_until", 0))
+	ad_free_until = int(_cfg.get_value("ads", "ad_free_until", 0))
+	ad_free_last_buy = int(_cfg.get_value("ads", "ad_free_last_buy", 0))
+	shop_free_claim = String(_cfg.get_value("shop", "free_claim", ""))
 	aim_assist_ads_progress = int(_cfg.get_value("ads", "aim_assist_ads_progress", 0))
 	interstitial_counter = int(_cfg.get_value("ads", "interstitial_counter", 0))
 	ads_policy_version = int(_cfg.get_value("ads", "policy_version", 0))
@@ -316,11 +344,6 @@ func load_save() -> void:
 	# end v10-social
 	last_lucky_spin_at = int(_cfg.get_value("lucky", "last_spin_at", 0)) # v10-lucky
 	lucky_spins_claimed = int(_cfg.get_value("lucky", "spins_claimed", 0)) # v10-lucky
-	google_pkce_verifier = String(_cfg.get_value("account", "google_pkce_verifier", ""))
-	google_pkce_deadline = int(_cfg.get_value("account", "google_pkce_deadline", 0))
-	pending_return_verifier = String(_cfg.get_value("account", "pending_return_verifier", ""))
-	pending_return_deadline = int(_cfg.get_value("account", "pending_return_deadline", 0))
-	pending_return_kind = String(_cfg.get_value("account", "pending_return_kind", ""))
 	session_access_token = String(_cfg.get_value("account", "session_access_token", ""))
 	session_refresh_token = String(_cfg.get_value("account", "session_refresh_token", ""))
 	session_saved_at = int(_cfg.get_value("account", "session_saved_at", 0))
@@ -345,6 +368,7 @@ func save() -> void:
 	_cfg.set_value("player", "tutorial_seen", tutorial_seen)
 	_cfg.set_value("player", "match_points", match_points)
 	_cfg.set_value("player", "online_draws", online_draws)
+	_cfg.set_value("player", "world_rank", world_rank)
 	_cfg.set_value("player", "total_coins_pocketed", total_coins_pocketed)
 	_cfg.set_value("player", "pending_pot", pending_pot)
 	_cfg.set_value("player", "pending_stake", pending_stake)
@@ -356,19 +380,31 @@ func save() -> void:
 	_cfg.set_value("shop", "golden_trial_left", golden_trial_left)
 	_cfg.set_value("shop", "striker_before_trial", striker_before_trial)
 	# v10-equipment
-	_cfg.set_value("equipment", "owned_pucks", _normalize_equipment_ids(owned_pucks, EquipmentData.PUCKS, "classic"))
+	# Normalise in memory too, so shop/equipment/profile/match all
+	# read the same migrated ids that land in the file.
+	owned_pucks = EquipmentData.normalize_owned_pucks(owned_pucks)
+	equipped_puck = EquipmentData.normalize_equipped_puck(equipped_puck, owned_pucks)
+	_cfg.set_value("equipment", "owned_pucks", owned_pucks)
 	_cfg.set_value("equipment", "equipped_puck", equipped_puck)
 	_cfg.set_value("equipment", "owned_trails", _normalize_equipment_ids(owned_trails, EquipmentData.TRAILS, "none"))
 	_cfg.set_value("equipment", "equipped_trail", equipped_trail)
 	_cfg.set_value("equipment", "owned_pockets", _normalize_equipment_ids(owned_pockets, EquipmentData.POCKETS, "classic"))
 	_cfg.set_value("equipment", "equipped_pocket", equipped_pocket)
+	power_charges = ShopData.normalize_power_charges(power_charges, owned_powers)
+	owned_powers = ShopData.charged_power_ids(power_charges)
+	equipped_power = ShopData.normalize_equipped_power(equipped_power, power_charges)
+	_cfg.set_value("equipment", "power_charges", power_charges)
 	_cfg.set_value("equipment", "owned_powers", owned_powers)
+	_cfg.set_value("equipment", "equipped_power", equipped_power)
 	# end v10-equipment
 	_cfg.set_value("settings", "aim_guide", aim_guide)
 	_cfg.set_value("settings", "aim_line_on", aim_line_on)
 	_cfg.set_value("settings", "sound_on", sound_on)
 	_cfg.set_value("settings", "vibration_on", vibration_on)
 	_cfg.set_value("settings", "player_name", player_name)
+	_cfg.set_value("settings", "avatar_url", avatar_url)
+	_cfg.set_value("settings", "avatar_id", avatar_id)
+	_cfg.set_value("settings", "avatar_upload_path", avatar_upload_path)
 	_cfg.set_value("daily", "streak", daily_streak)
 	_cfg.set_value("daily", "last_claim", last_daily_claim)
 	_cfg.set_value("ads", "ad_count_today", ad_count_today)
@@ -377,6 +413,9 @@ func save() -> void:
 	_cfg.set_value("ads", "ad_tier_progress", ad_tier_progress)
 	_cfg.set_value("ads", "ad_progress_tier", ad_progress_tier)
 	_cfg.set_value("ads", "aim_assist_until", aim_assist_until)
+	_cfg.set_value("ads", "ad_free_until", ad_free_until)
+	_cfg.set_value("ads", "ad_free_last_buy", ad_free_last_buy)
+	_cfg.set_value("shop", "free_claim", shop_free_claim)
 	_cfg.set_value("ads", "aim_assist_ads_progress", aim_assist_ads_progress)
 	_cfg.set_value("ads", "interstitial_counter", interstitial_counter)
 	_cfg.set_value("ads", "policy_version", ads_policy_version)
@@ -394,11 +433,6 @@ func save() -> void:
 	# end v10-social
 	_cfg.set_value("lucky", "last_spin_at", last_lucky_spin_at) # v10-lucky
 	_cfg.set_value("lucky", "spins_claimed", lucky_spins_claimed) # v10-lucky
-	_cfg.set_value("account", "google_pkce_verifier", google_pkce_verifier)
-	_cfg.set_value("account", "google_pkce_deadline", google_pkce_deadline)
-	_cfg.set_value("account", "pending_return_verifier", pending_return_verifier)
-	_cfg.set_value("account", "pending_return_deadline", pending_return_deadline)
-	_cfg.set_value("account", "pending_return_kind", pending_return_kind)
 	_cfg.set_value("account", "session_access_token", session_access_token)
 	_cfg.set_value("account", "session_refresh_token", session_refresh_token)
 	_cfg.set_value("account", "session_saved_at", session_saved_at)
@@ -451,11 +485,98 @@ static func _normalize_equipped_id(equipped_id: String, owned: Array, default_id
 	return equipped_id if owned.has(equipped_id) else default_id
 # end v10-equipment
 
+## Dec 17 fix6: the ONE way to change sound. Sets the saved truth,
+## persists it (restart-safe), and applies it to Sfx (gate + bus)
+## and ad audio together — no toggle may mute one path only.
+func set_sound_on(on: bool) -> void:
+	sound_on = on
+	save()
+	if is_inside_tree():
+		var sfx = get_tree().root.get_node_or_null("Sfx")
+		if sfx != null and sfx.has_method("set_enabled"):
+			sfx.call("set_enabled", on)
+		var ads = get_tree().root.get_node_or_null("Ads")
+		if ads != null and ads.has_method("apply_ad_audio_settings"):
+			ads.call("apply_ad_audio_settings")
+
 func level() -> int:
 	return xp / XP_PER_LEVEL + 1
 
 func xp_into_level() -> int:
 	return xp % XP_PER_LEVEL
+
+## Dec 17 avatars: the ONE way to choose a profile picture.
+## A locked epic (level too low) or junk id is refused and
+## nothing changes; "google"/"uploaded" only when that photo
+## really exists, so the picker can never strand the player
+## on a missing picture. Returns true when the choice stuck.
+func set_avatar_id(new_id: String) -> bool:
+	if new_id == "google" and avatar_url == "":
+		return false
+	if new_id == "uploaded" and not FileAccess.file_exists(avatar_upload_path):
+		return false
+	if new_id != "" and new_id != "google" and new_id != "uploaded" \
+			and not AvatarCatalog.is_unlocked(new_id, level()):
+		return false
+	avatar_id = new_id
+	save()
+	return true
+
+## What to actually draw for me right now: the chosen cartoon
+## icon id, or "google" / "uploaded" for those photos. Auto
+## ("") prefers Google, then uploaded, then free cute_01 — a
+## player always has a picture, never a bare initial. A chosen
+## epic that is somehow locked at my level (tampered save)
+## falls back the same way instead of showing unearned art.
+func effective_avatar_id() -> String:
+	if AvatarCatalog.is_unlocked(avatar_id, level()):
+		return avatar_id
+	if avatar_id == "uploaded" and FileAccess.file_exists(avatar_upload_path):
+		return "uploaded"
+	if avatar_url != "" and avatar_id != "uploaded":
+		return "google"
+	if FileAccess.file_exists(avatar_upload_path):
+		return "uploaded"
+	return "cute_01"
+
+## The avatar id other players may see: my cartoon icon only.
+## A Google/uploaded photo is never sent to opponents — they
+## see the free cute_01 instead, like any other player.
+func shared_avatar_id() -> String:
+	var eff := effective_avatar_id()
+	return eff if AvatarCatalog.is_icon_id(eff) else "cute_01"
+
+## Google sign-in handed us a photo URL: keep it (persisted)
+## and cache the picture itself so it shows offline/restart.
+## Choosing a cartoon icon never deletes this — the Google
+## photo stays pickable in the avatar picker.
+func set_avatar_url(url: String) -> void:
+	url = url.strip_edges()
+	if url == avatar_url and url != "":
+		return
+	avatar_url = url
+	save()
+	if url != "":
+		_fetch_google_avatar(url)
+
+const GOOGLE_AVATAR_CACHE := "user://google_avatar.img"
+var _google_avatar_http: HTTPRequest = null
+
+func _fetch_google_avatar(url: String) -> void:
+	if not is_inside_tree():
+		return
+	if _google_avatar_http == null:
+		_google_avatar_http = HTTPRequest.new()
+		add_child(_google_avatar_http)
+		_google_avatar_http.request_completed.connect(
+			func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+				if code == 200 and body.size() > 0:
+					var f := FileAccess.open(GOOGLE_AVATAR_CACHE, FileAccess.WRITE)
+					if f != null:
+						f.store_buffer(body)
+						f.close())
+	_google_avatar_http.cancel_request()
+	_google_avatar_http.request(url)
 
 func rank_name(lv: int = -1) -> String:
 	if lv < 0:
@@ -478,13 +599,41 @@ func win_rate() -> float:
 	return float(matches_won) / float(matches_played) * 100.0
 
 func add_coins(n: int) -> void:
+	if n <= 0:
+		return
 	coins += n
 	save()
 
 func spend_coins(n: int) -> bool:
-	if coins < n:
+	if n <= 0 or coins < n:
 		return false
 	coins -= n
+	save()
+	return true
+
+## Dec 17 consumable powers: one charge = one use in one match.
+func power_count(id: String) -> int:
+	return int(power_charges.get(id, 0))
+
+func add_power_charge(id: String) -> void:
+	if id in ShopData.POWER_IDS:
+		power_charges[id] = power_count(id) + 1
+		save()
+
+## Spend exactly one charge at match activation. Returns false
+## (and changes nothing) when no charge is left, so a double-tap
+## or a stale button can never consume twice. At zero the power
+## is gone and the selection clears — buy again to use it again.
+func consume_power(id: String) -> bool:
+	var n := power_count(id)
+	if n <= 0:
+		return false
+	if n == 1:
+		power_charges.erase(id)
+		if equipped_power == id:
+			equipped_power = ""
+	else:
+		power_charges[id] = n - 1
 	save()
 	return true
 
@@ -492,15 +641,23 @@ func spend_coins(n: int) -> bool:
 ## named earn paths (daily rewards, Lucky Shot, BMS Pass, Shop packs),
 ## spend only through spend_gems. Never negative, never farmed.
 func add_gems(n: int) -> void:
+	if n <= 0:
+		return
 	gems += n
 	save()
 
 func spend_gems(n: int) -> bool:
-	if gems < n:
+	if n <= 0 or gems < n:
 		return false
 	gems -= n
 	save()
 	return true
+
+## True while a bought NO ADS hour is running (Dec 18).
+func ad_free_active(now: int = 0) -> bool:
+	if now <= 0:
+		now = int(Time.get_unix_time_from_system())
+	return ad_free_until > now
 
 ## Refund a stake locked for a match that never finished (V6 pairing,
 ## 2026-12-01): the app was killed / force-closed after _lock_entry_stake
@@ -522,7 +679,8 @@ func recover_pending_stake() -> int:
 
 ## Returns the new level when the player levels up (0 otherwise).
 ## v5: level-ups pay NO coins — rank only. (Paying coins here would let a
-## zero-balance player farm coins from XP earned in free solo matches.)
+## zero-balance player farm coins from levelling. Dec 17: XP is
+## paid in matches shown as online — Bot/Freestyle/World Tour 0.)
 func add_xp(n: int) -> int:
 	var before := level()
 	xp += n
@@ -648,7 +806,7 @@ func record_ad_reward(reward: int) -> void:
 	save()
 
 ## Daily login bonus: +200 coins day 1, +50/day up to +500 at day 7
-## streak — EXCEPT day 5, which pays 10 GEMS instead of coins (v10.4,
+## streak — EXCEPT day 5, which pays GEMS instead of coins (v10.4,
 ## reference daily-rewards.png: the Day 5 card is a gem). The reward
 ## table is the single source of truth: the calendar popup, the home
 ## tile, the broke panel and the claim all read it, so the shown
@@ -685,11 +843,11 @@ func daily_reward_for_day(day: int) -> Dictionary:
 func daily_bonus_amount() -> int:
 	return int(daily_reward_for_day(daily_today_day())["coins"])
 
-## Gems for the next claim (10 on day 5, else 0).
+## Gems for the next claim (DAILY_GEMS on day 5, else 0).
 func daily_bonus_gems() -> int:
 	return int(daily_reward_for_day(daily_today_day())["gems"])
 
-## Display string for the reward: "+10 ◆" on the gem day, "+N" else.
+## Display string for the reward: "+2 ◆" on the gem day, "+N" else.
 func daily_bonus_text() -> String:
 	var gems := daily_bonus_gems()
 	if gems > 0:

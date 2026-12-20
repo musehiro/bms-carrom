@@ -38,6 +38,7 @@ var _wait := 0.0
 var _save0 := {}
 
 func _ready() -> void:
+	get_tree().root.size = Vector2i(720, 1280) # portrait phone, not headless 1280x720
 	# The menu test pauses the tree — this node must keep processing
 	# (and its 120 s timeout must keep firing) while paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -204,13 +205,15 @@ func _test_corner_buttons_and_chat() -> void:
 		var cr := chat_b.get_global_rect()
 		var mr := menu_b.get_global_rect()
 		_check("v9 chat button bottom-left at board corner",
-			cr.position.x < 100.0 and cr.position.y >= 880.0 and cr.position.y <= 960.0,
+			cr.position.x < 100.0 and cr.position.y >= 940.0 and cr.position.y <= 990.0,
 			"rect=%s" % str(cr))
 		_check("v9 menu button bottom-right at board corner",
-			mr.position.x > 620.0 and mr.position.y >= 880.0 and mr.position.y <= 960.0,
+			mr.position.x > 620.0 and mr.position.x < 720.0 and mr.position.y >= 940.0 and mr.position.y <= 990.0,
 			"rect=%s" % str(mr))
+		# Dec 17 fix 4: strip top is 1016 at 720x1280 (below the
+		# real board bottom 1010); corner buttons end at 1014.
 		_check("v9 corner buttons clear of slider strip + power bar",
-			cr.end.y <= 970.0 and mr.end.y <= 970.0,
+			cr.end.y <= ms._striker_slider.offset_top and mr.end.y <= ms._striker_slider.offset_top,
 			"chat end=%s menu end=%s" % [str(cr.end), str(mr.end)])
 		_check("v9 corner buttons stay exactly 48x48 (glyph must not inflate them)",
 			cr.size == Vector2(48, 48) and mr.size == Vector2(48, 48),
@@ -408,14 +411,13 @@ func _test_winner_screen() -> void:
 	_check("v9 win adds my share to total winnings",
 		Save.total_match_winnings == 250,
 		"total=%d" % Save.total_match_winnings)
-	_check("v9 winner stage badge shows World Tour",
-		_find_label_containing(ms, "World Tour") != null)
-	_check("v9 winner screen has the shield badge",
-		ms._hud.find_child("StageShield", true, false) != null)
-	_check("v9 winner tag in gold over the winner avatar",
-		_find_label_containing(ms, "Winner") != null)
-	_check("v9 winner screen has the mode label at the bottom",
-		_find_label_containing(ms, "Mode: World Tour") != null)
+	# Dec 15/16: his Win picture flow replaced the shield-badge
+	# winner screen; mode/XP honesty lives in last_result_info
+	# (fix 3: World Tour XP +0, online matches only).
+	_check("v9 winner result info names World Tour mode",
+		ms.last_result_info.contains("Mode: World Tour"), ms.last_result_info)
+	_check("v9 winner result info shows XP +0 for World Tour",
+		ms.last_result_info.contains("XP +0"), ms.last_result_info)
 	ms.queue_free()
 	await _frames(2)
 	# A loss resets the streak but keeps the best.

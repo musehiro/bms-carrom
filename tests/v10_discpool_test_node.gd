@@ -210,8 +210,10 @@ func _test_rules() -> void:
 	# Disc Pool board score: coins pocketed by the winning team.
 	_check("rules: discpool board score is the winner's pocketed count",
 		CarromRules.board_score(st2, 0) == 4)
+	# Dec 16 real Laws: last coin with queen on board loses by the
+	# queen value (3, Laws 107-109) — was 0 in the old math.
 	_check("rules: classic board score keeps the queen bonus math",
-		CarromRules.board_score(st6, 1) == 0)
+		CarromRules.board_score(st6, 1) == 3)
 
 func _test_physics_setup() -> void:
 	var dp1 := CarromPhysics.setup_pieces_discpool(2)

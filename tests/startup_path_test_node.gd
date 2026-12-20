@@ -9,9 +9,9 @@ extends Node
 ##   Guest: reaches home, and the launch watchdog never had to fire;
 ##   native Google: the mocked in-app chooser signs in and reaches
 ##     home (the plugin's signIn is called exactly once);
-##   no external browser: with the browser path blocked (the Android
-##     default — test_block_browser_signin), begin_google_sign_in()
-##     refuses and no browser return ever starts; a failed native
+##   no external browser: with no native plugin,
+##     begin_google_sign_in() refuses and nothing ever starts
+##     (the browser login is deleted); a failed native
 ##     attempt shows a visible error and leaves the entry screen up;
 ##   watchdog: a launch stalled with no screen up is forced home
 ##     within the watchdog window instead of stranding the player.
@@ -40,9 +40,9 @@ var _main = null
 ## tests/v9_entry_test_node.gd). Modes: success | fail | silent.
 class MockGooglePlugin:
 	extends RefCounted
-	signal signInSucceeded(id_token: String, email: String, display_name: String)
-	signal signInFailed(message: String)
-	signal signInCancelled
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
 	var mode := "success"
 	var token := "IDTOKEN-google-user@gmail.com"
 	var email := "google-user@gmail.com"
@@ -51,17 +51,17 @@ class MockGooglePlugin:
 	var last_client_id := ""
 	var calls := 0
 	var cancel_calls := 0
-	func signIn(server_client_id: String) -> void:
+	func googleSignIn(server_client_id: String, hashed_nonce: String = "") -> void:
 		calls += 1
 		last_client_id = server_client_id
 		match mode:
 			"success":
-				signInSucceeded.emit(token, email, display_name)
+				googleSucceeded.emit(token, email, display_name)
 			"fail":
-				signInFailed.emit(fail_message)
+				googleFailed.emit(fail_message)
 			"silent":
 				pass
-	func cancelSignIn() -> void:
+	func cancelGoogle() -> void:
 		cancel_calls += 1
 
 var _mock := MockGooglePlugin.new()
@@ -184,7 +184,7 @@ func _run() -> void:
 		_finish()
 		return
 	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
-	Accounts.set_google_signin_test_plugin(_mock)
+	Accounts.set_native_login_test_plugin(_mock)
 	await _test_launch_path()
 	await _test_guest_reaches_home()
 	await _test_native_google_reaches_home()
@@ -252,18 +252,18 @@ func _test_native_google_reaches_home() -> void:
 	var signed_in_ok := await _wait_for_condition(func() -> bool: return _main._entry == null, 20.0)
 	_check("startup: native Google sign-in reaches home", signed_in_ok and _main._home != null)
 	_check("startup: the native chooser was called exactly once", _mock.calls == 1, "calls=%d" % _mock.calls)
-	_check("startup: no browser return is pending after the native sign-in", not Accounts.is_return_pending())
+	_check("startup: no login is pending after the native sign-in", not Accounts.is_login_pending())
 	var gmail_ok := await _wait_for_condition(func() -> bool: return Save.account_gmail == "startup-player@gmail.com", 10.0)
 	_check("startup: the Google account is linked", gmail_ok, Save.account_gmail)
 
-# --- no external browser: blocked path refuses, failed native shows an error ---
+# --- no external browser exists: a failed native shows an error ---
 func _test_no_external_browser() -> void:
-	# The browser PKCE path blocked via the test seam (v10.4: the
-	# browser fallback is allowed on Android too — the seam only
-	# simulates a block): it must refuse outright, never start a return.
-	Accounts.test_block_browser_signin = true
-	_check("startup: browser sign-in is refused while blocked", not Accounts.begin_google_sign_in())
-	_check("startup: refused browser sign-in starts no pending return", not Accounts.is_return_pending())
+	# Dec 17, 2026: the browser login path is DELETED. With no
+	# native plugin the tap refuses outright and starts nothing.
+	Accounts.set_native_login_test_plugin(null)
+	_check("startup: Google sign-in refused with no native path", not Accounts.begin_google_sign_in())
+	_check("startup: refused sign-in starts no pending login", not Accounts.is_login_pending())
+	Accounts.set_native_login_test_plugin(_mock)
 	# A native chooser that FAILS must show a visible error and
 	# leave the entry screen up — never a silent hang, never a
 	# browser trip behind the player's back.
@@ -278,11 +278,10 @@ func _test_no_external_browser() -> void:
 		(_main._entry._google_button as Button).pressed.emit()
 		var err_ok := await _wait_for_condition(func() -> bool: return _main._entry != null and _main._entry._error_label.visible and _main._entry._error_label.text != "", 10.0)
 		_check("startup: failed native sign-in shows a visible error", err_ok)
-		_check("startup: failed native sign-in starts no browser return", not Accounts.is_return_pending())
+		_check("startup: failed native sign-in leaves no login pending", not Accounts.is_login_pending())
 		_check("startup: failed native sign-in leaves the entry screen up (no exit)", _main._entry != null and is_instance_valid(_main._entry))
 		_check("startup: the player can still play as a guest after the failure", _main._entry._guest_button != null and not _main._entry._guest_button.disabled)
-	Accounts.test_block_browser_signin = false
-	Accounts.cancel_pending_return()
+	Accounts.cancel_login_pending()
 
 # --- watchdog: a stalled launch (no screen up) is forced home ---
 func _test_watchdog_forces_home() -> void:
@@ -305,9 +304,8 @@ func _test_watchdog_forces_home() -> void:
 
 func _finish() -> void:
 	Friends.stop_listening()
-	Accounts.set_google_signin_test_plugin(null)
-	Accounts.test_block_browser_signin = false
-	Accounts.cancel_pending_return()
+	Accounts.set_native_login_test_plugin(null)
+	Accounts.cancel_login_pending()
 	if _had_save:
 		var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 		if f:

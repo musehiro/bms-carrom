@@ -149,7 +149,8 @@ func _test_full_loop_via_save() -> void:
 func _test_gems_via_save() -> void:
 	var save = get_root().get_node("Save")
 	var snap_gems: int = save.gems
-	_check("gems: starting balance is 20", Save.STARTING_GEMS == 20)
+	# Economy Rev 7 (user approved Dec 11): start 100,000 coins / 0 gems.
+	_check("gems: starting balance is 0 (Rev 7)", Save.STARTING_GEMS == 0)
 	save.gems = 0
 	save.add_gems(10)
 	_check("gems: add grants (0 -> 10)", save.gems == 10, str(save.gems))
@@ -158,13 +159,14 @@ func _test_gems_via_save() -> void:
 	_check("gems: exact spend succeeds (10 -> 0)",
 		save.spend_gems(10) and save.gems == 0, str(save.gems))
 	save.add_gems(Save.STARTING_GEMS)
-	_check("gems: starting grant lands (0 -> 20)", save.gems == 20, str(save.gems))
+	_check("gems: starting grant lands (0 -> 0, Rev 7)", save.gems == 0, str(save.gems))
 	# Restore the real save state (the test must not change it).
 	save.gems = snap_gems
 	save.save()
 
 # ------------------------------------------------------- daily rewards
-# v10.4: 7-day calendar — Day 5 pays 10 gems, other days pay coins
+# v10.4: 7-day calendar — Day 5 pays gems (2 since Dec 12: total
+# free gems 15-20/month with Lucky Shot), other days pay coins
 # (20,000 + 5,000/day, capped 50,000 at day 7). The claim grants exactly the
 # table reward; a second claim the same day grants nothing.
 func _test_daily_rewards() -> void:
@@ -175,7 +177,7 @@ func _test_daily_rewards() -> void:
 	var snap_gems: int = save.gems
 	_check("daily: day 1 pays 20000 coins", save.daily_reward_for_day(1) == {"coins": 20000, "gems": 0})
 	_check("daily: day 4 pays 35000 coins", save.daily_reward_for_day(4) == {"coins": 35000, "gems": 0})
-	_check("daily: day 5 pays 10 gems, no coins", save.daily_reward_for_day(5) == {"coins": 0, "gems": 10})
+	_check("daily: day 5 pays 2 gems, no coins", save.daily_reward_for_day(5) == {"coins": 0, "gems": 2})
 	_check("daily: day 7 pays 50000 coins", save.daily_reward_for_day(7) == {"coins": 50000, "gems": 0})
 	# Streak 4, last claim yesterday -> today is day 5 (the gem day).
 	# Yesterday's LOCAL date: calendar arithmetic on today_str().
@@ -185,12 +187,12 @@ func _test_daily_rewards() -> void:
 	var today_midnight := Time.get_unix_time_from_datetime_string(save.today_str() + "T00:00:00")
 	save.last_daily_claim = Time.get_date_string_from_unix_time(today_midnight - 86400)
 	_check("daily: today is day 5 after a 4-day streak", save.daily_today_day() == 5)
-	_check("daily: day-5 amount is +10 gems", save.daily_bonus_text() == "+10 ◆")
+	_check("daily: day-5 amount shown is +2 gems", save.daily_bonus_text() == "+2 ◆")
 	save.coins = 100000
 	save.gems = 0
 	var reward: Dictionary = save.claim_daily()
-	_check("daily: day-5 claim grants 10 gems", int(reward["gems"]) == 10 and int(reward["coins"]) == 0, str(reward))
-	_check("daily: gems land (0 -> 10)", save.gems == 10, str(save.gems))
+	_check("daily: day-5 claim grants the shown 2 gems", int(reward["gems"]) == 2 and int(reward["coins"]) == 0, str(reward))
+	_check("daily: gems land (0 -> 2)", save.gems == 2, str(save.gems))
 	_check("daily: coins untouched on the gem day", save.coins == 100000, str(save.coins))
 	_check("daily: second claim same day grants nothing", save.claim_daily() == {"coins": 0, "gems": 0})
 	# Restore the real save state (the test must not change it).
@@ -211,6 +213,7 @@ func _test_splash_asset() -> void:
 	_check("splash: static image file is gone", not FileAccess.file_exists(path))
 	_check("splash: .import file is gone", not FileAccess.file_exists(path + ".import"))
 	var proj := FileAccess.get_file_as_string("res://project.godot")
-	_check("splash: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	# Dec 15/16: his supplied splash art is the boot image now.
+	_check("splash: boot splash image is our supplied splash", proj.contains('boot_splash/image="res://art/splash_bg.png"') and FileAccess.file_exists("res://art/splash_bg.png"))
 	_check("splash: boot splash minimum display time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
-	_check("splash: first-frame colour is still the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))
+	_check("splash: first-frame colour is still the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.039, 0.016, 1)"))

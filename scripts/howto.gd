@@ -14,28 +14,35 @@ signal closed
 const RULES_TEXT := """HOW TO PLAY CARROM
 
 SETUP
-9 white coins, 9 black coins and the red queen start in the middle. The breaker plays WHITE.
+9 white coins, 9 black coins and the red queen start in the middle. The breaker plays WHITE (with a bought puck set, the light-colour side — the match screen names your actual colour). One board per match. A break that touches nothing does not count: the same player tries again, up to 3 attempts, then the break passes to the opponent.
 
 AIM & SHOOT
 • Drag the striker sideways to slide it along your baseline — or drag the baseline itself, or the track under the board.
 • Hold the striker a moment, then pull it any way to aim — sideways, back, off a cushion. The line shows where it will go.
 • A pull straight across the baseline aims at once, no hold needed.
 • Pull further for more power. Release to shoot.
-• Pocket one of your own coins and you shoot again. Pocket nothing and the turn passes.
+• Pocket one of your own coins (or the queen, legally) and you shoot again. Pocket nothing, or only an opponent's coin, and the turn passes.
 
 THE QUEEN
-• Pocket her only AFTER you have pocketed one of your own coins.
-• Then cover her: pocket one of your own coins on the same shot or the very next shot, or she goes back to the centre.
-• NEVER pocket your last coin while the queen is still on the board — you LOSE the board.
+• Pocket her only after you have pocketed one of your own coins, and never while you owe a due — else she goes back to the centre and you lose your turn. Queen + your FIRST coin together: she still needs covering next shot. Queen + two of your coins together: covered at once.
+• Cover her: pocket one of your own coins on the same shot or the very next shot, or she goes back to the centre.
+• NEVER pocket your last coin while the queen is still on the board — you LOSE the board. Same if the striker goes in with your last coin while she is still up.
 
 FOULS
-• Striker pocketed = lose your turn and one of your pocketed coins comes back.
+• Pocket your own disc/striker = FOUL, always: one of your pocketed coins comes back to the board (placed inside the outer circle) and the turn passes to your opponent — no extra chance, for everyone including bots. If you have pocketed none yet, that coin is owed and paid from your next coin.
+• Disc + your own coin together: that coin comes back and the turn passes — you do NOT shoot again. Disc + opponent's coin: their coin stays pocketed, one of yours comes back, turn passes.
+• Disc + queen: queen back to centre, one of your coins comes back, turn passes. Queen pocketed too early or while a due is owed: she returns and you lose your turn.
 • Pocketing an opponent's coin is not a foul — it stays pocketed (and helps them!).
-• Pocketing your opponent's LAST coin loses you the board.
+• Pocketing your opponent's LAST coin loses you the board. Pocketing your last coin AND their last coin together: you win only if you covered the queen.
 
-WINNING
-• First to pocket all 9 of your own coins (queen covered first) wins the board.
-• You have 20 seconds per shot. Two time-outs in a row online = forfeit.
+WINNING & BOARD SCORE
+• First to pocket all 9 of your own coins wins the board (queen covered, or already covered by your opponent).
+• Official board score: 1 point for each opponent coin left on the board, +3 for the queen only if the board winner covered her (max 12). This is separate from the app coin points shown in the match.
+• You have 25 seconds per shot. Two time-outs in a row online = forfeit.
+
+XP & LEVELS
+• Online and World Tour matches earn XP. Bot and Freestyle practice matches earn 0 XP — your level grows in matched matches.
+• Every coin match pairs exactly the same stake on both sides — never different amounts. We search 10 seconds for a real player with your exact stake first. High-stake matches (◉ 1,000 or more) are big-player matches: both sides are level 20 or higher with a paid disc equipped. Smaller stakes match within ±2 levels. SAME LEVEL always matches your own level.
 
 TIP: Use the aim guide (Full / Basic / Off in Settings). Aim-Assist gives an exact line + pocket glow for an hour — 2,000 coins or 2 short ads."""
 
@@ -50,9 +57,14 @@ func _ready() -> void:
 	add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(560, 640)
+	# Width follows the popup box (Dec 17: a fixed 560 minimum
+	# could outgrow a clamped panel); height keeps the diagram.
+	scroll.custom_minimum_size = Vector2(0, 640)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
+	RoyalUi.make_drag_scrollable(scroll) # v12.8 touch-drag scroll
 	# The scroll body holds the labelled-board diagram first, then the
 	# rules — the popup itself is fixed-size, so the diagram scrolls
 	# with the text instead of pushing the window taller.
@@ -79,6 +91,7 @@ func _ready() -> void:
 	mini.board_id = Save.equipped_board
 	mini.striker_id = Save.equipped_striker
 	mini.draw_backdrop = false
+	mini.diagram_mode = true # Dec 16: real board under the labels, never white
 	mini.show_labels = true
 	mini.pieces = _diagram_pieces()
 	mini.position = Vector2(-20, -250) * s

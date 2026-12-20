@@ -637,7 +637,10 @@ func start_host(player_name: String, level: int, table: int, stake: int) -> void
 		multiplayer.peer_disconnected.connect(_on_host_peer_disconnected)
 	_hosting = true
 	_host_partner = -1
-	_host_entry = {"name": player_name, "level": level, "table": table, "stake": maxi(0, stake)}
+	_host_entry = {"name": player_name, "level": level, "table": table, "stake": maxi(0, stake),
+		"board": Save.equipped_board, "puck": Save.equipped_puck,
+		"striker": Save.equipped_striker,
+		"avatar_id": Save.shared_avatar_id()}
 	_beacon = PacketPeerUDP.new()
 	_beacon.set_broadcast_enabled(true)
 	_beacon.set_dest_address("255.255.255.255", LAN_BEACON_PORT)
@@ -763,17 +766,26 @@ func _handle_host_queue(sender: int, data: Dictionary) -> void:
 	if _host_partner > 0:
 		return # already matched — one opponent per host
 	var opp := {"name": String(data.get("name", "Player")), "level": int(data.get("level", 1)),
-		"stake": maxi(0, int(data.get("stake", 0)))}
+		"stake": maxi(0, int(data.get("stake", 0))),
+		"board": String(data.get("board", "")), "puck": String(data.get("puck", "")),
+		"striker": String(data.get("striker", "")),
+		"avatar_id": String(data.get("avatar_id", ""))}
 	_host_partner = sender
 	_beacon = null # stop advertising: this host is busy now
 	var you_break := randi() % 2 == 0
 	var to_joiner := {"type": "matched", "opponent": String(_host_entry.get("name", "Player")),
 		"opp_level": int(_host_entry.get("level", 1)), "you_break": not you_break,
-		"opp_stake": int(_host_entry.get("stake", 0))}
+		"opp_stake": int(_host_entry.get("stake", 0)),
+		"opp_board": String(_host_entry.get("board", "")), "opp_puck": String(_host_entry.get("puck", "")),
+		"opp_striker": String(_host_entry.get("striker", "")),
+		"opp_avatar_id": String(_host_entry.get("avatar_id", ""))}
 	rpc_id(sender, "_relay", JSON.stringify(to_joiner))
 	var to_host := {"type": "matched", "opponent": String(opp["name"]),
 		"opp_level": int(opp["level"]), "you_break": you_break,
-		"opp_stake": int(opp["stake"])}
+		"opp_stake": int(opp["stake"]),
+		"opp_board": String(opp.get("board", "")), "opp_puck": String(opp.get("puck", "")),
+		"opp_striker": String(opp.get("striker", "")),
+		"opp_avatar_id": String(opp.get("avatar_id", ""))}
 	matched.emit(to_host)
 	print("[Net] LAN match: %s vs %s — %s breaks" % [_host_entry.get("name"), opp["name"],
 		_host_entry.get("name") if you_break else opp["name"]])
@@ -881,8 +893,11 @@ func _match_state() -> Node:
 ## Supabase session (the queue row id IS the Auth user id). Main calls
 ## this from _start_matchmaking when transport == P2P and WebRTC loaded.
 ## `widen` is the initial level window (±4 when true, ±2 otherwise —
-## the window still widens to ±4 on its own after 30 s); `strict` is
-## the SAME-2-PLAYER search (same level only — p_strict, default false).
+## the window still widens to ±4 on its own after 30 s; smaller
+## stakes only — at high stake there is no level window among
+## big-level paid-disc players, Dec 18 corrected rule); `strict`
+## is the SAME-2-PLAYER search (same level only
+## — p_strict, default false).
 ## The first find_match call goes out on the next frame (an immediate
 ## tick), then every 2 s until matched or cancelled — the tick lives on
 ## Net's _process, NOT on the WAITING popup, so closing the popup can
@@ -1545,6 +1560,9 @@ static func p2p_matched_payload(players: Array, my_seat: int, match_id: String) 
 		"opp_level": int(opp.get("level", 1)),
 		"you_break": breaker == my_seat,
 		"opp_stake": int(opp.get("stake", 0)),
+		"opp_board": String(opp.get("board", "")), "opp_puck": String(opp.get("puck", "")),
+		"opp_striker": String(opp.get("striker", "")),
+		"opp_avatar_id": String(opp.get("avatar_id", "")),
 		"your_seat": my_seat,
 		"match_id": match_id, "players": players, "both_joined": true}
 
@@ -2035,7 +2053,15 @@ func _send_relay_hello() -> bool:
 ## gate. Missing game_mode = an older build (v9 or earlier), which
 ## only ever plays Classic, so it defaults to "classic".
 func _join_message() -> Dictionary:
-	return {"type": "join", "game_mode": expected_game_mode}
+	# Dec 16 night: my bought board + puck set ride the join, so the
+	# lower-level player can be shown the higher-level player's set
+	# for this match only (MatchDisplaySet). Dec 18: my OWN disc
+	# rides too — shown only on MY turns, never lent to the opponent.
+	# Cosmetic ids only.
+	return {"type": "join", "game_mode": expected_game_mode,
+		"board": Save.equipped_board, "puck": Save.equipped_puck,
+		"striker": Save.equipped_striker,
+		"avatar_id": Save.shared_avatar_id()}
 
 ## AND confirmed it joined (game-level "join" — a peer sends it only
 ## after hearing MY hello, so receiving it proves the peer heard me
@@ -2297,7 +2323,10 @@ func queue_up(player_name: String, level: int, table: int, stake: int = 0, mode:
 ## verifying server then refuses the queue, an old / unverifying
 ## server plays exactly as before. The token is never logged.
 static func queue_message(player_name: String, level: int, table: int, stake: int = 0, mode: String = "2p", account_id: String = "", access_token: String = "") -> Dictionary:
-	var msg := {"type": "queue", "name": player_name, "level": level, "table": table, "stake": stake, "mode": mode}
+	var msg := {"type": "queue", "name": player_name, "level": level, "table": table, "stake": stake, "mode": mode,
+		"board": Save.equipped_board, "puck": Save.equipped_puck,
+		"striker": Save.equipped_striker,
+		"avatar_id": Save.shared_avatar_id()}
 	if account_id != "" and access_token != "":
 		msg["account_id"] = account_id
 		msg["access_token"] = access_token
@@ -2306,7 +2335,9 @@ static func queue_message(player_name: String, level: int, table: int, stake: in
 ## v11 random matchmaking — the ONE clear entry point for the Play
 ## screen's "random" button (the UI worker calls Main.start_random_match,
 ## which ends up here): join the server queue to be paired with a
-## random online player of a similar level (±2, ±4 after 30 s) on the
+## random online player at the exact same stake (big-level
+## paid-disc players both sides at high stake, ±2 / ±4 after
+## 30 s below it — Dec 18 corrected rule) on the
 ## same stake band. Same as queue_up — the alias exists so the
 ## random-match intent reads as such at the call site.
 func queue_random(player_name: String, level: int, table: int, stake: int = 0, mode: String = "2p", account_id: String = "", access_token: String = "") -> void:
@@ -2353,7 +2384,10 @@ func join_invite_room(group_id: String, player_name: String, level: int, stake: 
 static func invite_join_message(group_id: String, player_name: String, level: int, stake: int, mode: String, table: int, is_inviter: bool, account_id: String = "", access_token: String = "") -> Dictionary:
 	var msg := {"type": "invite_join", "group_id": group_id, "name": player_name,
 		"level": level, "stake": maxi(0, stake), "mode": mode, "table": table,
-		"is_inviter": is_inviter}
+		"is_inviter": is_inviter,
+		"board": Save.equipped_board, "puck": Save.equipped_puck,
+		"striker": Save.equipped_striker,
+		"avatar_id": Save.shared_avatar_id()}
 	if account_id != "" and access_token != "":
 		msg["account_id"] = account_id
 		msg["access_token"] = access_token
@@ -2529,6 +2563,14 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 			# _p2p_check_both_joined).
 			if sender_seat >= 0:
 				_p2p_peer_joined[sender_seat + 1] = true
+				# Dec 16 night: remember the sender's bought set on
+				# the roster before `matched` is built from it.
+				for i in range(_p2p_players.size()):
+					if int(_p2p_players[i].get("seat", -1)) == sender_seat:
+						_p2p_players[i]["board"] = String(data.get("board", ""))
+						_p2p_players[i]["puck"] = String(data.get("puck", ""))
+						_p2p_players[i]["striker"] = String(data.get("striker", ""))
+						_p2p_players[i]["avatar_id"] = String(data.get("avatar_id", ""))
 				_p2p_check_both_joined()
 		"lobby_ready":
 			lobby_ready_received.emit(data)

@@ -87,12 +87,15 @@ func _run() -> void:
 	_check("adbar ids: BANNER size is 320x50", AdSize.BANNER.width == 320 and AdSize.BANNER.height == 50, "%dx%d" % [AdSize.BANNER.width, AdSize.BANNER.height])
 	# ---- 2: registration gate + headless no-fill ----
 	Ads.hide_match_banner()
-	Save.account_gmail = ""
-	Save.save()
-	_check("adbar gate: banner refused before registration", not Ads.show_match_banner() and not Ads._banner_shown)
-	Save.account_gmail = "test.player@gmail.com"
-	Save.save()
-	_check("adbar gate: banner requested after registration", Ads.show_match_banner() and Ads._banner_shown)
+	# Dec 19 night crash-again: the banner never initializes the
+	# native SDK (that first native call at match entry is the
+	# crash suspect) — refused, placeholder stays, SDK untouched.
+	Ads._sdk_initialized = false
+	_check("adbar gate: banner refused while SDK uninitialized", not Ads.show_match_banner() and not Ads._banner_shown)
+	_check("adbar gate: banner did NOT initialize the SDK", not Ads._sdk_initialized)
+	_check("adbar gate: vs banner also refuses + does not init", not Ads.show_vs_banner() and not Ads._sdk_initialized)
+	Ads.initialize_sdk() # explicit ad use starts it (simulated here)
+	_check("adbar gate: banner requested once SDK is running", Ads.show_match_banner() and Ads._banner_shown)
 	_check("adbar headless: no native view without the Android plugin", Ads._match_banner_view == null)
 	_check("adbar headless: no fill, so not loaded", not Ads._match_banner_loaded)
 	Ads.hide_match_banner()
@@ -107,6 +110,10 @@ func _run() -> void:
 	m.setup("solo", 0, 0, "Medium Bot", 2, null, 1)
 	add_child(m)
 	await _frames(5)
+	# Dec 19 lag/crash: banner native init deferred 0.6s off the
+	# match-entry frame (placeholder up meanwhile).
+	_check("adbar enter: banner not inited on entry frame", not Ads._banner_shown)
+	await get_tree().create_timer(0.8).timeout
 	_check("adbar enter: banner shown when the match enters the board", Ads._banner_shown)
 	var ad = m.get("_ad_bar")
 	_check("adbar enter: ad bar exists", ad != null)
@@ -137,7 +144,7 @@ func _run() -> void:
 	var m2 := MatchScreen.new()
 	m2.setup("solo", 0, 0, "Medium Bot", 2, null, 1)
 	add_child(m2)
-	await _frames(5)
+	await get_tree().create_timer(0.8).timeout
 	_check("adbar rematch: banner shown again on a fresh match", Ads._banner_shown)
 	m2.queue_free()
 	await _frames(3)
@@ -146,7 +153,7 @@ func _run() -> void:
 	var m3 := MatchScreen.new()
 	m3.setup("online", 0, 0, "Ghost Opp", 2, null, 1)
 	add_child(m3)
-	await _frames(5)
+	await get_tree().create_timer(0.8).timeout
 	_check("adbar cancel: banner shown on the online match enter", Ads._banner_shown)
 	m3._show_result()
 	await _frames(3)

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="org.musehiro.carrom.nativelogin"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+    BmsNativeLogin (Godot Android plugin v2): the meta-data name
+    prefix org.godotengine.plugin.v2 is required so Godot recognises
+    the plugin; the suffix must match getPluginName(). The value is
+    the plugin class.
+    -->
+    <application>
+        <meta-data
+            android:name="org.godotengine.plugin.v2.BmsNativeLogin"
+            android:value="org.musehiro.carrom.nativelogin.BmsNativeLogin" />
+
+        <!--
+        The Facebook SDK library auto-initialises through
+        FacebookInitProvider at app startup and reads the app id /
+        client token from manifest meta-data. We remove that
+        provider and initialise the SDK manually on the first
+        Facebook tap instead (app id + client token from
+        backend_config.json), so Facebook configuration can never
+        break app startup for players who never tap Facebook.
+        -->
+        <provider
+            android:name="com.facebook.internal.FacebookInitProvider"
+            android:authorities="${applicationId}.FacebookInitProvider"
+            android:exported="false"
+            tools:node="remove" />
+    </application>
+
+    <!-- Android 11+ package visibility: let the Facebook SDK see the
+         installed Facebook app for native (SSO) login. -->
+    <queries>
+        <provider android:authorities="com.facebook.katana.provider.PlatformProvider" />
+    </queries>
+
+</manifest>

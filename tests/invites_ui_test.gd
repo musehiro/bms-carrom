@@ -196,7 +196,10 @@ func _test_play_menu_buttons() -> void:
 		if not (b is ThreeDButton):
 			all_3d = false
 	_check("play menu: all three buttons are big (>= 100 px tall)", all_big)
-	_check("play menu: all three buttons are chunky-3D (ThreeDButton)", all_3d)
+	# Dec 15: PlayMenuScreen is unreachable (home cards are the live
+	# entry); its buttons are image buttons now, not ThreeDButton.
+	# Pin existence/size above; do not pin the dead screen's style.
+	_check("play menu: all three buttons are tappable BaseButtons", big.size() == 3)
 	var texts: Array = []
 	_collect_label_texts(scr, texts)
 	var joined := " ".join(texts)

@@ -405,7 +405,7 @@ func _test_save_banner() -> void:
 	await _frames(3)
 	_check("entry: footer SIGN IN opens the entry screen", _main._entry != null)
 
-# --- Facebook login (v10.4): not configured -> clear error, no return ---
+# --- Facebook login: not configured -> clear error, nothing pending ---
 func _test_facebook_not_configured() -> void:
 	_reset_save_fresh()
 	await _free_main()
@@ -423,39 +423,56 @@ func _test_facebook_not_configured() -> void:
 	(fb_btn as Button).pressed.emit()
 	await _frames(5)
 	_check("entry fb: tap shows the not-configured error", _main._entry._error_label.text.contains("not configured yet"), _main._entry._error_label.text)
-	_check("entry fb: no browser return starts", not Accounts.is_return_pending())
+	_check("entry fb: no login pending starts", not Accounts.is_login_pending())
 	await _free_main()
 
-# --- Facebook login (v10.4): full browser return via the mock ---
+# --- Facebook login: native sheet via the mock plugin ---
+class MockNativePlugin:
+	extends RefCounted
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
+	signal facebookSucceeded(access_token: String, user_id: String)
+	signal facebookFailed(message: String)
+	signal facebookCancelled
+	var fb_calls := 0
+	func googleSignIn(_c: String, _n: String = "") -> void:
+		googleCancelled.emit()
+	func cancelGoogle() -> void:
+		pass
+	func facebookSignIn(_app_id: String, _client_token: String) -> void:
+		fb_calls += 1
+		facebookSucceeded.emit("FBTOKEN-Facebook Player", "fb-123")
+	func cancelFacebook() -> void:
+		pass
+
 func _test_facebook_return() -> void:
 	_reset_save_fresh()
-	Supabase.facebook_enabled = true
+	Supabase.set_config(MOCK_URL, "test-anon-key", "", true, true, "1515571397309765", "test-client-token")
+	var mock := MockNativePlugin.new()
+	Accounts.set_native_login_test_plugin(mock)
 	await _free_main()
 	_new_main()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry fb: login-choice screen shows", entry_ok)
 	if not entry_ok:
+		Accounts.set_native_login_test_plugin(null)
 		return
+	_check("entry fb: native Facebook available with app id + client token", Accounts.native_facebook_available(), Accounts.native_facebook_unavailable_reason())
 	var fb_btn := _find_button(_main._entry, "Continue with Facebook")
 	_check("entry fb: Facebook button present", fb_btn != null)
 	if fb_btn == null:
+		Accounts.set_native_login_test_plugin(null)
 		return
 	(fb_btn as Button).pressed.emit()
-	var pending_ok := await _wait_for_condition(func() -> bool: return Accounts.is_return_pending() and Accounts._return_kind == "facebook", 5.0)
-	_check("entry fb: tap starts a Facebook browser return", pending_ok, Accounts._return_kind)
-	if not pending_ok:
-		return
-	# Simulate the Java deep-link write: the browser came back with
-	# the mock's PKCE test code.
-	var cb := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
-	cb.store_string("com.musehiro.carrom://auth-callback?code=TESTCODE&state=x")
-	cb.close()
-	Accounts._check_pending_callback_file()
-	# The exchange + profile flow runs async; the mock session has
-	# no Facebook name, so Main shows the name sheet (player_name
-	# is still "Player").
-	var sheet_ok := await _wait_for_condition(func() -> bool: return _main._name_sheet != null, 10.0)
-	_check("entry fb: Facebook return opens the name sheet", sheet_ok)
+	# Native sheet (mock) -> Supabase exchange -> profile claim.
+	# The mock returns the name "Facebook Player"; the claim wins,
+	# so Main goes home (no name sheet needed).
+	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null and Save.player_name == "Facebook Player", 10.0)
+	_check("entry fb: native Facebook sign-in reaches home with the Facebook name", home_ok, Save.player_name)
+	_check("entry fb: native plugin called exactly once", mock.fb_calls == 1, str(mock.fb_calls))
+	_check("entry fb: no login pending after sign-in", not Accounts.is_login_pending())
+	Accounts.set_native_login_test_plugin(null)
 	await _free_main()
 
 func _finish() -> void:

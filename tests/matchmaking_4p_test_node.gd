@@ -57,26 +57,22 @@ func _run() -> void:
 	_check("4p contract: rules state has 4 players", int(m.rules_state.get("players", 0)) == 4, "players=%s" % str(m.rules_state.get("players", "?")))
 	_check("4p contract: turn is the breaker seat (3)", int(m.rules_state.get("turn", -1)) == 3 and int(m.rules_state.get("breaker", -1)) == 3, "turn=%s breaker=%s" % [str(m.rules_state.get("turn", "?")), str(m.rules_state.get("breaker", "?"))])
 	_check("4p contract: OppRow1 exists", m._opp_panel.get_node_or_null("OppBox/OppRow1") != null)
-	_check("4p contract: OppRow2 exists", m._opp_panel.get_node_or_null("OppBox/OppRow2") != null)
 	_check("4p contract: local seat is 1", m.local_seat == 1)
 	_check("4p contract: player_count is 4", m.player_count == 4)
-	_check("4p contract: 4p panel is the tall variant", m._opp_panel.offset_bottom == 168, "offset_bottom=%s" % str(m._opp_panel.offset_bottom))
-	# --- §4 HUD: every player's name + level on their side (4p).
-	# Local seat is 1 (Bob); teams are seats 0,2 vs 1,3, so my team is
-	# 1+3: the other three are Alice seat 0 (OPP), Carol seat 2 (OPP),
-	# Dave seat 3 (PARTNER) — seat order in the rows.
-	var top_name: Label = m._opp_panel.get_node("OppBox/OppTop/OppName")
-	var top_lv: Label = m._opp_panel.get_node("OppBox/OppTop/OppLevel")
-	_check("4p HUD: top row names Alice (OPP)", String(top_name.text).contains("Alice") and String(top_name.text).contains("OPP"), top_name.text)
-	_check("4p HUD: top row shows Alice Lv 5", String(top_lv.text) == "Lv 5", top_lv.text)
-	var row1_name: Label = m._opp_panel.get_node("OppBox/OppRow1/OppName1")
-	var row1_lv: Label = m._opp_panel.get_node("OppBox/OppRow1/OppLevel1")
-	_check("4p HUD: row 1 names Carol (OPP)", String(row1_name.text).contains("Carol") and String(row1_name.text).contains("OPP"), row1_name.text)
-	_check("4p HUD: row 1 shows Carol Lv 5", String(row1_lv.text) == "Lv 5", row1_lv.text)
-	var row2_name: Label = m._opp_panel.get_node("OppBox/OppRow2/OppName2")
-	var row2_lv: Label = m._opp_panel.get_node("OppBox/OppRow2/OppLevel2")
-	_check("4p HUD: row 2 names Dave (PARTNER)", String(row2_name.text).contains("Dave") and String(row2_name.text).contains("PARTNER"), row2_name.text)
-	_check("4p HUD: row 2 shows Dave Lv 7", String(row2_lv.text) == "Lv 7", row2_lv.text)
+	_check("4p contract: 4p panel is the tall variant", m._opp_panel.offset_bottom == 242, "offset_bottom=%s" % str(m._opp_panel.offset_bottom))
+	# --- Dec 19 grid: me + partner LEFT, opponents RIGHT, all 4 shown.
+	# Local seat 1 (Bob); partner seat 3 Dave; opponents Carol seat 2
+	# (next round the board) and Alice seat 0.
+	_check("4p grid: 4 player cells", m._cells4.size() == 4, str(m._cells4.size()))
+	var cell_names: Array = []
+	var cell_levels: Array = []
+	for cell in m._cells4:
+		cell_names.append((cell["name"] as Label).text)
+		cell_levels.append((cell["level"] as Label).text)
+	_check("4p grid: me (YOU) top-left", String(cell_names[0]).contains("YOU"), str(cell_names))
+	_check("4p grid: Dave (PARTNER) bottom-left", String(cell_names[1]).contains("Dave") and String(cell_names[1]).contains("PARTNER") and String(cell_levels[1]) == "Lv 7", str(cell_names))
+	_check("4p grid: Carol (OPP) top-right Lv 5", String(cell_names[2]).contains("Carol") and String(cell_names[2]).contains("OPP") and String(cell_levels[2]) == "Lv 5", str(cell_names))
+	_check("4p grid: Alice (OPP) bottom-right Lv 5", String(cell_names[3]).contains("Alice") and String(cell_names[3]).contains("OPP") and String(cell_levels[3]) == "Lv 5", str(cell_names))
 	# --- §4 live match points: the PointsLine is visible in an online
 	# match and starts at 0 (10 pts per own coin, +25 covered queen).
 	# Gold-check P1 (2026-12-01, merge): at match start the mode hint
@@ -118,7 +114,6 @@ func _run() -> void:
 		lobby.mark_ready(seat)
 	_check("4p contract: all-ready lobby can start the match above", lobby.all_ready() and lobby.begin_start())
 
-	m.queue_free()
 	_finish()
 
 func _finish() -> void:

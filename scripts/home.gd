@@ -1143,10 +1143,10 @@ func _open_verify_popup() -> void:
 		if not bool(res.get("ok", false)):
 			err.text = String(res.get("error", "Wrong code — try again."))
 			return
-		pop["dim"].queue_free()
+		UiKit.close_popup(pop["dim"])
 		refresh())
 	box.add_child(verify)
-	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
+	pop["close"].pressed.connect(func() -> void: UiKit.close_popup(pop["dim"]))
 
 # ------------------------------------------------------- invite box (v7)
 # A side panel on the right of the home screen: incoming invites
@@ -1607,10 +1607,7 @@ func _fmt(n: int) -> String:
 	return s + out
 
 func _on_sound_pressed() -> void:
-	Save.sound_on = not Save.sound_on
-	Sfx.set_enabled(Save.sound_on)
-	Ads.apply_ad_audio_settings() # v10 ads: ad audio follows the game mute.
-	Save.save()
+	Save.set_sound_on(not Save.sound_on) # Dec 17 fix6: one truth
 	refresh()
 
 ## v11 re-sign-in entry: Main owns the screen switch — this screen
@@ -1952,7 +1949,7 @@ func _open_settings_popup() -> void:
 	howto.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	howto.custom_minimum_size = Vector2(420, 96)
 	howto.pressed.connect(func() -> void:
-		pop["dim"].queue_free()
+		UiKit.close_popup(pop["dim"])
 		open_howto.emit())
 	box.add_child(howto)
 	var ach := UiKit.dark_button("ACHIEVEMENTS", 22)
@@ -1960,8 +1957,8 @@ func _open_settings_popup() -> void:
 	ach.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	ach.custom_minimum_size = Vector2(420, 96)
 	ach.pressed.connect(func() -> void:
-		pop["dim"].queue_free()
+		UiKit.close_popup(pop["dim"])
 		achievements_chosen.emit())
 	box.add_child(ach)
 	box.add_child(UiKit.muted_label("BMS Carrom " + APP_VERSION + "  •  Free to play  •  by BMS buddhika", 15))
-	pop["close"].pressed.connect(func() -> void: pop["dim"].queue_free())
+	pop["close"].pressed.connect(func() -> void: UiKit.close_popup(pop["dim"]))

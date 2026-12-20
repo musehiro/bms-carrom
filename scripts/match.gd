@@ -4,6 +4,7 @@ extends Node2D
 ## v10 launch: our brand helper (preload, no class_name — no
 ## --import refresh needed).
 const BmsBrand := preload("res://scripts/bms_brand.gd")
+const MatchDisplaySet := preload("res://scripts/match_display_set.gd")
 
 ## v10.5 top drop (Dec 7, boss): the phone's top layer (status bar /
 ## punch-hole camera, ~40 px on his 720x1640 phone) hid the top of
@@ -14,7 +15,24 @@ const BmsBrand := preload("res://scripts/bms_brand.gd")
 ## The board top is ~y245 and the 2p assist chip ends at y=250 after
 ## the drop (it just touches the board frame); the 4p turn pill
 ## already overlaps the board frame by design (see the 2v2 render).
-const TOP_HUD_DROP := 30.0
+const TOP_HUD_DROP := 40.0 # Dec 15 v126 (user): HUD below the status bar, never cut at top
+## Dec 16 (user, arrow 6383): the white 10 / black 10 / red +25
+## points set moves from below the board to a neat centred row
+## ABOVE the board (in the band the YOUR TURN pill used to sit
+## in, under the stake/pot row). The board drops this much to
+## make the space; everything tied to the board (turn banner,
+## chat/menu corners, touch mapping) drops with it. Board
+## width/scale never shrink. Dec 18 (user screenshot 6475): on a
+## tall phone the board also sits near-centred instead of
+## hugging the HUD with all the empty wood below it — see
+## board_drop_for: on a tall phone the board rides UP under the
+## HUD (Dec 19 night, user screenshot 6578 + 21:14 correction:
+## v14.5 only moved the YOUR TURN label, NOT the board — raise
+## the whole board itself up to where the label was, label a
+## bit further up). Centre ~676 on 720x1640, board top ~320,
+## inside the old label band (286-330); slider/aim clear by
+## even more. The 1280 layout is unchanged.
+const BOARD_DROP := 64.0
 
 ## The match scene: board + physics + rules + turns + AI + HUD + result.
 ## Local player is always the bottom seat (seat 0); the opponent is the top
@@ -28,13 +46,52 @@ class Dots:
 	var filled := 0
 	var total := 9
 	var color := Color(0.94, 0.92, 0.86)
+	# Dec 16 (user): right-hand player's dots fill right-to-left,
+	# the exact mirror of the left player's left-to-right fill.
+	var mirror := false
 	func _draw() -> void:
 		var step := size.x / float(total)
 		for i in range(total):
 			var x := step * (float(i) + 0.5)
-			var c := color if i < filled else Color(1, 1, 1, 0.18)
+			var is_filled := i >= total - filled if mirror else i < filled
+			var c := color if is_filled else Color(1, 1, 1, 0.18)
 			draw_circle(Vector2(x, 11), 6.5, c)
 			draw_arc(Vector2(x, 11), 6.5, 0, TAU, 16, Color(0, 0, 0, 0.4), 1.5)
+
+## Dec 15 12:33 (user correction, red-arrow sample): ONLY this
+## player's own piece colour — ONE exact board piece (equipped
+## set colour) up near their profile picture. NOT the queen and
+## NOT both colours: two pieces shown meant players could not
+## tell what to hit. The WHITE/BLACK word rides in the
+## points/count row just above the board.
+class PieceChip:
+	extends Control
+	var own_colour := "white"
+	var own_base := Color(0.97, 0.97, 0.95)
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(36, 30)
+	func set_piece(colour: String, base: Color) -> void:
+		own_colour = colour
+		own_base = base
+		queue_redraw()
+	func _draw_piece_at(c: Vector2, r: float, base: Color) -> void:
+		draw_circle(c + Vector2(1, 2), r, Color(0, 0, 0, 0.45), true, -1.0, true)
+		draw_circle(c, r, base, true, -1.0, true)
+		# Dec 19 Gemini grooves, same-colour shading like the board.
+		var groove := base.darkened(0.38) if base.get_luminance() > 0.16 else base.lightened(0.30)
+		for gr in [r * 0.80, r * 0.62, r * 0.42]:
+			draw_arc(c, gr, 0, TAU, 32, Color(groove, 0.55), 1.3, true)
+		draw_circle(c + Vector2(-r * 0.34, -r * 0.34), r * 0.36, base.lightened(0.35), true, -1.0, true)
+		draw_circle(c + Vector2(-r * 0.42, -r * 0.42), r * 0.16, Color(1, 1, 1, 0.85), true, -1.0, true)
+		draw_arc(c, r, 0, TAU, 28, base.darkened(0.4), 1.4, true)
+	func _draw() -> void:
+		# One big unmistakable piece, gold ring so it reads on the
+		# red banner at a glance.
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 1.5
+		draw_arc(c, r + 1.5, 0, TAU, 36, Color(0.95, 0.76, 0.30), 2.0, true)
+		_draw_piece_at(c, r, own_base)
 
 ## v9-match: a small chat-bubble glyph drawn in code (own drawing).
 ## Colour emoji (💬) render as tofu boxes: this project bundles no
@@ -81,10 +138,12 @@ class ShieldBadge:
 			Vector2(w * 0.5, 8), Vector2(w - 8, h * 0.28), Vector2(w - 8, h * 0.54),
 			Vector2(w * 0.5, h - 8), Vector2(8, h * 0.54), Vector2(8, h * 0.28)])
 		draw_colored_polygon(inner, Color(0.55, 0.38, 0.05))
-		var font := ThemeDB.fallback_font
+		var font := preload("res://art/royal/Cinzel-Bold.ttf")
 		var star := "★"
 		var fs := 20
 		var ts := font.get_string_size(star, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)
+		draw_string_outline(font, Vector2((w - ts.x) * 0.5, h * 0.5 + ts.y * 0.35), star,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0.14, 0.04, 0.01, 0.92))
 		draw_string(font, Vector2((w - ts.x) * 0.5, h * 0.5 + ts.y * 0.35), star,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.85, 0.35))
 
@@ -120,6 +179,18 @@ var pot_from_pairing := 0
 # match (a new MatchScreen is built for every match).
 var last_result_won := false
 var last_result_pot := 0
+## Dec 15 win-rewards claim: how the pot stands when leaving for
+## Main's Win page. credited = already in the balance (COLLECT /
+## DOUBLE on this screen); held = still held, claimable by tapping
+## the coins pedestal on the Win page (Save.pending_pot keeps it
+## kill-safe meanwhile); unconfirmed = online win not yet confirmed
+## (held, NOT claimable until recovery at the next match).
+var last_result_credited := 0
+var last_result_held := 0
+var last_result_unconfirmed := false
+var last_result_info := "" # mode/XP/level/board-score line for Win/Lose window
+var last_result_xp := 0 # Dec 17 fix 3/6: XP this match really paid (0 unless real online)
+var _gems_credited := false
 # F13 Phase 2 (v11): true when the server verified both stakes and put
 # them in the matched payload (verified_stakes=true) — the pot then
 # uses ONLY the server-sent stakes, never the claimed ones. False for
@@ -128,6 +199,68 @@ var stakes_verified := false
 var practice := false # true for the labelled BOT fallback match (zero coins)
 var opponent_name := "Computer"
 var opponent_level := 1
+## Dec 15 v126: matched opponent identity (name-only bot fallback):
+## freshly-made profile pic colours + country flag for the HUD.
+var opponent_identity: Dictionary = {}
+## Dec 16 + Dec 18 (user): the matchmaking fallback bot shows ONLY
+## a normal player name — never BOT, (BOT) or any label revealing
+## it, anywhere: VS, HUD, win/lose, profile popup. This covers
+## EVERY random matchmaking mode/page (Classic, Same Level, Disc
+## Pool, stage tables, 4-player doubles and World Tour stages):
+## real players are searched first for 10 s, then a disguised bot
+## fills the seat(s). Internally it still runs as mode "tour"
+## (local AI, mirrored stake), but every player-facing text treats
+## it exactly like an online match (_shows_as_online); a World
+## Tour stage keeps its stage name (the page the player chose),
+## never a BOT tag on the opponent. ONLY direct Bot / Freestyle /
+## practice — chosen knowingly — keeps the plain BOT label.
+var opponent_is_matchmaking_bot := false
+## Dec 18: 4-player matchmaking fallback — seat -> identity for the
+## three disguised bots filling the other seats (partner included).
+## Empty in every other match. Each bot plays at its own level /
+## difficulty from its own baseline (see _run_ai rotation).
+var bot_seats: Dictionary = {}
+var opponent_world_rank := 0 # Dec 16: real world rank if known (1/2/3 frame)
+## Dec 16 night (user): the opponent's bought board + puck set, as
+## sent with the match (join/queue payload, or a bot's set). ONLY
+## while playing: the higher-level player's set is displayed to
+## both; Save.equipped_board/puck are never touched by this.
+var opponent_board := ""
+var opponent_puck := ""
+## Dec 18 (user): the opponent's OWN disc (striker id from their
+## join/queue payload, or a bot's level disc). Shown only on THEIR
+## turns; my disc shows only on mine — never shared either way,
+## whatever the levels/prices. "" = older build sent none.
+var opponent_striker := ""
+var display_board := "" # board actually shown this match
+var display_puck := "" # puck set actually shown this match
+var display_borrowed := false # true = another player's set, match-only
+var _board_image_rect: TextureRect = null
+
+## Player-facing online behaviour (labels, points, counters).
+func _shows_as_online() -> bool:
+	return mode == "online" or opponent_is_matchmaking_bot
+
+## Dec 17 + Dec 18 (user): ONLY direct Bot / Freestyle (solo)
+## earn 0 XP. A match that shows as online earns the normal
+## online XP — real online, World Tour (searched like every
+## matchmaking mode since Dec 18) AND the matchmaking fallback
+## bot alike, because the player believes that named opponent is
+## a real person: XP, level progress, coins/pot and match points
+## exactly as vs a real player, with no revealing difference.
+func _earns_xp() -> bool:
+	return _shows_as_online()
+
+## Short mode label for the Win/Lose window's result line. A
+## World Tour stage reads World Tour (the page chosen — the
+## opponent is still name only, never BOT); any other matchmaking
+## bot reads Online; direct Bot reads Practice beside BOT.
+func _result_mode_label() -> String:
+	if tour_stage_id != "" or (mode == "tour" and not opponent_is_matchmaking_bot):
+		return "Mode: World Tour"
+	if _shows_as_online():
+		return "Mode: Online"
+	return "Mode: Practice"
 var net: NetClient = null
 # 4-player doubles (v6): player_count 2 = singles, 4 = doubles.
 # players4 is seat-ordered [{name, level, stake, seat}]; stakes4 is the
@@ -175,8 +308,8 @@ var phase := "place" # place | shooting | over
 var local_seat := 0
 var is_break := true
 var break_misses := 0
-var turn_time_left := 20.0
-var turn_time_max := 20.0
+var turn_time_left := 25.0
+var turn_time_max := 25.0
 var timeouts_in_a_row := 0
 var remote_timeouts := 0
 ## v8.4 TURN/RESULT AUTHORITY (Dec 2 mirrored-win fix): ONE phone
@@ -186,9 +319,11 @@ var remote_timeouts := 0
 ## phone NEVER decides: it displays the timer the authority
 ## broadcasts, applies turns only from sequenced authority messages,
 ## and renders results only from the authoritative result message.
-## A fixed 20 s turn applies online (never the local striker's
-## _shot_time, which differed per phone and desynced the timers).
-const TURN_TIME_SECONDS := 20.0
+## A fixed 25 s turn applies online (Dec 18 user: 20 -> 25;
+## never the local striker's _shot_time, which differed per phone
+## and desynced the timers). Solo/tour use the striker's Time stat
+## on the same 25 s base (ShopData.shot_time).
+const TURN_TIME_SECONDS := 25.0
 ## v8.4: the opponent has 10 s to come back after a disconnect
 ## before the non-authority phone awards the win on its own (the
 ## authority normally decides at once; a gone authority cannot).
@@ -253,6 +388,28 @@ var local_covered_queen := false
 ## counted early.
 var _my_coins_pocketed := 0
 var _my_queen_pending := false
+## Dec 17 fix 2/6 POWERS: the ONE equipped power (Save.equipped_power)
+## taken into this match. CONSUMABLE (user Dec 17 07:51): tapping
+## its button spends exactly ONE bought charge for this match;
+## at zero it is gone and must be bought again. Unused = kept. _power_armed = tapped and
+## waiting for its moment (my shot / rival turn / queen cover);
+## _freeze_seat = seat whose next striker is 30% slower (-1 none);
+## _shield_seat = seat whose queen cover is shielded (-1 none);
+## _magnet_shot/_magnet_colour = the stroke now rolling is magnetised
+## for that colour's coins. Online the armed power rides the shot
+## message ("pwr"), Time rides the aim message ("ptime"), and the
+## freeze/shield seats ride the state snapshot — no new protocol.
+var _power_id := ""
+var _power_used := false
+var _power_left := 0 # charges remaining after this match's use
+var _power_armed := false
+var _power_button: Button = null
+var _freeze_seat := -1
+var _shield_seat := -1
+var _magnet_shot := false
+var _magnet_colour := ""
+var _shot_power := "" # power armed for the stroke now resolving
+var _time_power_turn := false # Time bought this turn: aim msgs carry ptime
 var _points_label: Label = null
 # Gold-check round 3 (F2/F1/F5): intro banner + point legend + mode-hint
 # swap + non-turn name dimming. Nodes are created in _build_hud.
@@ -267,37 +424,20 @@ var entry_paid := false
 var _striker = null
 var _dragging := false
 var _drag_mode := ""
-# Gesture reconciliation (v4, 2026-11-30): pressing the striker is
-# AMBIGUOUS — a sideways drag is both "slide the striker" (the old
-# way, before aim-rotate) and "pull to aim sideways" (the aim-rotate
-# fix). Geometry alone cannot separate them — the two drags trace
-# the same path — so TIME does: a press HELD for AIM_ARM_MS arms aim
-# (pull any way after that, incl. sideways/back); a drag started
-# sooner slides when it runs along the baseline, and aims at once
-# when it runs across it (a cross-baseline pull can only be an aim
-# pull). "pending" = pressed on the striker, not yet resolved.
-# Pressing the baseline away from the striker, and the track slider
-# under the board, still slide immediately.
+# Dec 18 (user, screenshot 6475 — SUPERSEDES the Nov 30 gesture
+# reconciliation): the disc sits ON the board, so the player must
+# NOT drag it side to side on the board itself. Side-to-side
+# positioning happens ONLY from the bottom slider. A press on/near
+# the disc is therefore purely an aim pull: drag any way (incl.
+# sideways/back) and it aims, the disc itself never moves; a press
+# anywhere else on the board (baseline included) does nothing.
+# "pending" = pressed on the disc, finger still inside the
+# deadzone; the first real movement (or a still hold) arms aim.
 const AIM_ARM_MS := 300
 const DRAG_DEADZONE := 14.0
-## v10.1 (user 2026-12-03: the drag BREAKS / stutters mid-drag, the
-## aim flies around when the pull direction flips side to side):
-## the old pending resolver committed slide-vs-aim on the FIRST
-## drag event past the deadzone, comparing |dx| vs |dy| of that one
-## noisy 14 px sample — a pull-down that started a few px sideways
-## (normal finger wobble) locked the whole gesture to "slide", and
-## a slide that started slightly diagonal locked to "aim" and froze
-## the striker mid-slide. Now a gesture commits only when one axis
-## clearly dominates (DRAG_RESOLVE_RATIO), or when the finger has
-## moved far enough that the angle is signal, not noise
-## (DRAG_RESOLVE_MAX_LEN) — a true diagonal still resolves, at 32 px.
-const DRAG_RESOLVE_RATIO := 1.5
-const DRAG_RESOLVE_MAX_LEN := 32.0
 ## The 300 ms hold arms aim ONLY while the finger is truly still
-## (within this of the press point). Before, a slow careful slide
-## that took >300 ms to cross the deadzone armed aim mid-gesture,
-## so the striker stopped following the finger and the aim line
-## popped up instead — the visible mid-drag "break".
+## (within this of the press point), so a slow careful pull never
+## pops the guide up mid-gesture before the finger has moved.
 const HOLD_STILL_RADIUS := 8.0
 ## A pull shorter than this cannot steer: the aim direction is the
 ## pull direction normalised, and near the striker a few px of
@@ -320,9 +460,24 @@ var _shot_start_pos := {}
 var _ai_wait := 0.0
 var _ai_shot := {}
 var _ai_stage := 0
+# Dec 17 (user): human-like bot aiming — one rolled timeline per
+# shot (think / search slide / pause / slide to final / settled
+# aim), sampled by CarromAI.human_pose. Dec 18: no dots/arrow
+# while sliding; guide only briefly at the settled aiming point.
+# Presentation only; the fired shot is the exact chosen shot.
+var _ai_plan := {}
+var _ai_t := 0.0
+var _ai_seat := 1 # seat whose shot _ai_plan is playing (4p bots: 1/2/3)
 var _accum := 0.0
 # F8: max physics catch-up steps per _physics_process frame.
 const MAX_PHYSICS_STEPS := 3
+# Dec 17 (user physics spec): the shot impulse is QUEUED by _shoot
+# (input/AI/remote handlers) and applied at the start of the next
+# _physics_process tick, never mid-render-frame — impulses belong
+# to the physics process. Same velocity on both phones; only the
+# application point moved to the tick boundary.
+var _pending_impulse := Vector2.ZERO
+var _has_pending_impulse := false
 # v8 motion smoothing (remote render, 2026-12-01): the receiver gets one
 # "shot" + one end-of-shot "state" per stroke and replays the shot
 # locally. Four defects made that replay choppy on the other phone —
@@ -412,6 +567,71 @@ var _msg_label: Label
 var _turn_pill: PanelContainer
 var _msg_pill: PanelContainer
 var _opp_avatar_label: Label
+var _my_avatar_pic: TextureRect
+var _opp_avatar_pic: TextureRect
+var _opp_frame_overlay: ProfileFrame.Overlay = null # Dec 16 level-tier frame
+var _my_frame_overlay: ProfileFrame.Overlay = null
+var _profile_pop_dim: ColorRect = null # Dec 16 profile-pic popup (one at a time)
+# Dec 16 (user 10:02): the board sits close to BOTH screen
+# edges so it looks much bigger, like his reference. The whole
+# board (image + pieces) scales about its centre; physics
+# coordinates never change, and _unhandled_input converts the
+# finger back into board coordinates, so aiming/sliding feel
+# exactly the same on every phone size.
+var _board_scale := 1.0
+var _board_root: Node2D = null
+
+## Board scale for a viewport width: the 680 board image fills
+## the width with a 4 px margin each side (was 20), capped so
+## a wide/short phone never pushes it into the HUD or slider.
+static func board_scale_for(vp: Vector2) -> float:
+	return clampf((vp.x - 8.0) / 680.0, 1.0, 1.08)
+
+## Dec 18 (user screenshot 6475): board drop for a viewport.
+## Design height (1280) keeps the Dec 16 drop exactly.
+## Dec 19 night (user screenshot 6578, 21:14 correction, angry:
+## v14.5 only moved the YOUR TURN label up, NOT the board
+## itself — move the label a bit further up AND raise the
+## whole board itself up to where the label was): the tall-
+## phone share above the board drops 40% -> 6%, lifting the
+## board another ~122 px on his 720x1640 (top y~442 -> ~320,
+## centre ~798 -> ~676, bottom ~1154 -> ~1032; board size and
+## proportions unchanged). The board top now sits inside the
+## old YOUR TURN band (286-330); the label re-stacks above it
+## (2p 262-306, under the legend; 4p 248-292, under the grid
+## panel) and the aim-assist chip moves to the free band below
+## the board. A full-power aim pull (280 board px down from
+## the striker) now ends at finger y~1187, far clear of the
+## slider strip (top ~1323), and the board bottom clears the
+## strip by ~291 px. Chat/menu corners ride the board bottom
+## via _board_drop as always. Pure — tests pin it.
+static func board_drop_for(vp: Vector2) -> float:
+	return BOARD_DROP + maxf(0.0, vp.y - 1280.0) * 0.06
+
+## Dec 19 night: aim-assist chip top for a viewport — in the
+## free band BELOW the raised board (the band above it now
+## holds legend + YOUR TURN only), clear of the slider track.
+static func assist_chip_top_for(vp: Vector2) -> float:
+	return CarromPhysics.BOARD_CENTER.y + board_drop_for(vp) \
+		+ 340.0 * board_scale_for(vp) + 14.0
+
+func _board_drop() -> float:
+	return board_drop_for(get_viewport_rect().size)
+
+## Screen point -> board (physics) point under the scale.
+func _to_board_pos(screen_pos: Vector2) -> Vector2:
+	var c := CarromPhysics.BOARD_CENTER
+	var screen_c := c + Vector2(0, _board_drop())
+	return c + (screen_pos - screen_c) / _board_scale
+
+## Board (physics) point -> screen point: the exact inverse of
+## _to_board_pos, board drop included (Dec 17 fix 4: the old
+## round-trip check omitted the drop and failed by exactly 64 px;
+## one shared inverse so tutorial/tests can never drift again).
+func _to_screen_pos(board_pos: Vector2) -> Vector2:
+	var c := CarromPhysics.BOARD_CENTER
+	var screen_c := c + Vector2(0, _board_drop())
+	return screen_c + (board_pos - c) * _board_scale
 var _opp_coins_label: Label
 # v8.5 HUD: the top bar holds BOTH players side by side (opponent
 # left, owner right), each with a numeric score under the name.
@@ -422,14 +642,76 @@ var _my_top_name_label: Label = null
 var _my_top_level_label: Label = null
 var _opp_score_label: Label = null
 var _my_score_label: Label = null
+# Dec 15 (user): each player's piece colour shown just below/near
+# that player in the match HUD — a coloured disc + WHITE/BLACK
+# chip under each name (2p score row; 4p beside each row's level),
+# so everyone knows which pieces to hit.
+var _opp_colour_chip: PieceChip = null
+var _my_colour_chip: PieceChip = null
+var _colour_chips_4p: Array = []
+# Dec 19 (user, screenshot 6569): 4p player cells in slot order
+# [me, partner, next opponent, other opponent] — me+partner LEFT
+# column, opponents RIGHT column, top/bottom rows. Each cell:
+# {root, style, avatar_label, avatar_pic, frame_overlay, name,
+# level, chip, score}. Filled per-seat in _update_hud.
+var _cells4: Array = []
 var _my_top_dots: Dots = null
 var _score_row: HBoxContainer = null
-var _timer_bar: ProgressBar
+var _points_panel: PanelContainer = null # Dec 15 12:38: points/count row above the board
+var _opp_colour_word: Label = null
+var _my_colour_word: Label = null
+# Dec 16 (user, arrow 6386): NO yellow timer bar under the
+# YOUR TURN pill / above the board — removed entirely. The
+# turn clock still runs internally (_tick_timer); only the
+# visible bar is gone. The bottom power bar stays.
 var _power_bar: ProgressBar
-# Power-bar easing target (Grok plan step 5, adapted): the drag sets
-# this target directly and _process eases the visible bar toward it,
-# so the bar glides instead of snapping. Aiming itself stays 1:1.
+var _power_fill: StyleBoxFlat # Dec 16: fill recoloured by pull fraction
+# Kept in step with the bar value (fill matches the pull exactly,
+# no easing lag — Dec 16 user rule), so nothing reads a stale target.
 var _power_target := 0.0
+
+## Dec 16 (user): power pull bar colour comes from the ACTUAL pull
+## fraction, continuously — small pull green, growing pull yellow
+## then orange, full pull red. Piecewise lerp through the stops so
+## every in-between pull has its own in-between colour.
+static func power_bar_color(frac: float) -> Color:
+	var f := clampf(frac, 0.0, 1.0)
+	var green := Color(0.20, 0.85, 0.30)
+	var yellow := Color(1.0, 0.85, 0.10)
+	var orange := Color(1.0, 0.50, 0.08)
+	var red := Color(0.95, 0.15, 0.10)
+	if f < 0.45:
+		return green.lerp(yellow, f / 0.45)
+	if f < 0.75:
+		return yellow.lerp(orange, (f - 0.45) / 0.30)
+	return orange.lerp(red, (f - 0.75) / 0.25)
+
+## Show the pull on the bar: fill amount AND colour both from the
+## same pull fraction, set directly (no easing) so what he sees is
+## exactly how hard the shot will go.
+func _set_power_bar(frac: float) -> void:
+	var f := clampf(frac, 0.0, 1.0)
+	_power_target = f * 100.0
+	if _power_bar == null:
+		return
+	_power_bar.visible = true
+	_power_bar.value = _power_target
+	if _power_fill != null:
+		_power_fill.bg_color = power_bar_color(f)
+
+## Reset after release AND after cancel (pull pushed back under the
+## deadzone): bar hidden, empty, green again, aim power zero — the
+## next shot never starts stuck red/green or fires a stale pull.
+func _reset_power_bar() -> void:
+	_aim_power = 0.0
+	_power_target = 0.0
+	if board_view != null:
+		board_view.aim_power = 0.0
+	if _power_bar != null:
+		_power_bar.visible = false
+		_power_bar.value = 0.0
+	if _power_fill != null:
+		_power_fill.bg_color = power_bar_color(0.0)
 var _assist_chip: Label
 var _opp_panel: PanelContainer
 var _control_row: HBoxContainer # v10.1: slim row above the ad bar —
@@ -448,7 +730,7 @@ var _aim_toggle: Button # aim-line switch (2026-11-30): control row,
 	# right side, next to pause — toggles the guide line on/off.
 var _striker_slider: StrikerSlider = null # striker slider (2026-11-30):
 	# long wooden track + circular handle directly under the board —
-	# drag the handle or tap the track to slide the striker.
+	# drag the handle to slide the striker (Dec 18: slider only).
 
 var _breaker_override := -1
 var _ready_done := false # F2 layer 2: true once _ready() has run — if
@@ -479,13 +761,33 @@ func _rebuild_pieces() -> void:
 	if board_view != null:
 		board_view.pieces = pieces
 
-func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false, p_game_mode: String = "classic") -> void:
+func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false, p_game_mode: String = "classic", p_identity: Dictionary = {}) -> void:
 	mode = p_mode
+	opponent_identity = p_identity
+	opponent_is_matchmaking_bot = bool(p_identity.get("is_matchmaking_bot", false))
+	_lose_delay_done = false
+	opponent_world_rank = int(p_identity.get("world_rank", 0))
+	opponent_board = String(p_identity.get("board", ""))
+	opponent_puck = String(p_identity.get("puck", ""))
+	opponent_striker = String(p_identity.get("striker", ""))
 	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
 	difficulty = p_difficulty
 	table = p_table
 	opponent_name = p_opp_name
 	opponent_level = p_opp_level
+	# Dec 17 avatars: a bot opponent (direct BOT / World Tour /
+	# matchmaking fallback) wears a cartoon icon unlocked at its
+	# own level, like a real player. Matchmaking identity already
+	# carries one; direct/tour get a stable pick from the name.
+	# A real online opponent's icon comes from their join payload
+	# (validated); never invent one for them.
+	if String(opponent_identity.get("avatar_id", "")) == "" and mode != "online":
+		var rng := RandomNumberGenerator.new()
+		rng.seed = absi((p_opp_name + str(p_opp_level)).hash())
+		opponent_identity["avatar_id"] = AvatarCatalog.random_unlocked_id(p_opp_level, rng)
+	elif mode == "online":
+		opponent_identity["avatar_id"] = AvatarCatalog.validated_peer_id(
+			String(opponent_identity.get("avatar_id", "")), p_opp_level)
 	net = p_net
 	_breaker_override = p_breaker
 	your_stake = p_your_stake
@@ -498,6 +800,7 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 	# timeout gates treat that board as unconfirmed.
 	_both_joined = p_both_joined
 	_lock_entry_stake()
+	_init_power()
 	# Refresh the HUD now that the opponent name/level are known —
 	# _ready() built the panels with the default "Computer" before
 	# setup() ran (v8 fix: the tour panel showed "Computer Lv 1").
@@ -509,11 +812,119 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 	else:
 		_update_hud()
 
+## Dec 18 (user): the disc a seat shoots with — ONLY their own.
+## Local seat: my selected disc. 4p: that seat's claimed disc from
+## the roster. 2p opponent: their claimed disc, or a bot's own
+## level disc. Missing/invalid (older build): starter striker01,
+## NEVER my disc. Pure read; Save is never written here.
+func striker_for_seat(seat: int) -> String:
+	if seat == local_seat:
+		return MatchDisplaySet.disc_for_seat(seat, local_seat,
+			Save.equipped_striker, "")
+	if player_count == 4 and seat >= 0 and seat < players4.size():
+		return MatchDisplaySet.disc_for_seat(seat, local_seat,
+			Save.equipped_striker,
+			String((players4[seat] as Dictionary).get("striker", "")))
+	var claimed := opponent_striker
+	if claimed == "" and mode != "online":
+		claimed = String(MatchDisplaySet.bot_set_for_level(
+			opponent_level)["striker"])
+	return MatchDisplaySet.disc_for_seat(seat, local_seat,
+		Save.equipped_striker, claimed)
+
+## Point the board at the CURRENT turn seat's own disc (art + aim
+## profile both follow board_view.striker_id). Called from every
+## turn placement, so the disc switches with the turn — mine on my
+## turn, theirs on theirs, each 4p seat its own.
+func _apply_turn_disc() -> void:
+	if board_view == null or rules_state.is_empty():
+		return
+	board_view.striker_id = striker_for_seat(int(rules_state.get("turn", local_seat)))
+	board_view.queue_redraw()
+
+## Dec 16 night (user): pick the board + puck set BOTH players see
+## this match — the higher-level player's bought set (equal levels:
+## the breaker's, so both phones still agree on ONE board). Display
+## only: Save's own selection is read, never written, so after the
+## match the lower-level player keeps their own board/pucks.
+func _apply_display_set() -> void:
+	var breaker := _breaker_override
+	if breaker < 0 and not rules_state.is_empty():
+		breaker = int(rules_state.get("breaker", local_seat))
+	var roster: Array = []
+	if player_count == 4 and players4.size() == 4:
+		for i in range(4):
+			var e: Dictionary = players4[i]
+			roster.append({"seat": i, "level": int(e.get("level", 1)),
+				"board": Save.equipped_board if i == local_seat else String(e.get("board", "")),
+				"puck": Save.equipped_puck if i == local_seat else String(e.get("puck", ""))})
+	else:
+		var ob := opponent_board
+		var op := opponent_puck
+		if (ob == "" or op == "") and mode != "online":
+			# Bot opponent (solo/tour/matchmaking bot): its bought
+			# set for its level. A real online opponent on an older
+			# build sent nothing — never invent their set; the
+			# resolver falls back to my own board/pucks.
+			var bs: Dictionary = MatchDisplaySet.bot_set_for_level(opponent_level)
+			if ob == "":
+				ob = String(bs["board"])
+			if op == "":
+				op = String(bs["puck"])
+		roster = [
+			{"seat": 0, "level": Save.level(), "board": Save.equipped_board, "puck": Save.equipped_puck},
+			{"seat": 1, "level": opponent_level, "board": ob, "puck": op}]
+	var r: Dictionary = MatchDisplaySet.resolve(roster, local_seat if player_count == 4 else 0,
+		breaker, Save.equipped_board, Save.equipped_puck)
+	display_board = String(r["board"])
+	display_puck = String(r["puck"])
+	display_borrowed = bool(r["borrowed"])
+	if board_view != null:
+		board_view.board_id = display_board
+		board_view.apply_equipment(display_puck, Save.equipped_trail, Save.equipped_pocket)
+		board_view.queue_redraw()
+	if _board_image_rect != null:
+		_board_image_rect.texture = load("res://art/boards20h/%s.jpg" % display_board)
+	# Colour chips show the DISPLAY set's faces, so each player can
+	# see exactly which colour is theirs on this board.
+	_refresh_colour_chips()
+
+## Re-point every colour chip at the display puck set (called by
+## _apply_display_set; chips may not exist yet — guarded).
+func _refresh_colour_chips() -> void:
+	if not rules_state.is_empty() and (_my_colour_chip != null or _opp_colour_chip != null):
+		_update_hud()
+
+## Dec 16 night (user): the ACTUAL colour word for a side in THIS
+## match's display puck set — a bought gold/green set is never
+## labelled WHITE. colour is the internal "white"/"black" side.
+func _colour_word(colour: String) -> String:
+	var set_id := display_puck if display_puck != "" else Save.equipped_puck
+	return EquipmentData.colour_word(set_id, colour == "white")
+
+func _face_colour(colour: String) -> Color:
+	var set_id := display_puck if display_puck != "" else Save.equipped_puck
+	return EquipmentData.face_color(set_id, colour == "white")
+
+## Colour WORD text colour: the actual face colour, lightened
+## when the dark face would vanish on the dark HUD panel
+## (DARK GOLD on near-black was unreadable — Dec 16 night eye
+## check). The word still reads as that colour family.
+func _word_colour(colour: String) -> Color:
+	var c := _face_colour(colour)
+	if c.get_luminance() < 0.30:
+		return c.lerp(Color(1.0, 0.92, 0.75), 0.62)
+	return c
+
 ## 4-player doubles setup (v6): p_players is seat-ordered
 ## [{name, level, stake, seat}]; p_your_seat is the local player's seat;
 ## p_breaker_seat is the seat that breaks (their team plays white).
-func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient, p_both_joined: bool = false, p_game_mode: String = "classic") -> void:
-	mode = "online"
+func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: NetClient, p_both_joined: bool = false, p_game_mode: String = "classic", p_local_bots: bool = false) -> void:
+	# Dec 18: p_local_bots = the 4-player matchmaking fallback after
+	# the 10 s real search — the other three seats are disguised
+	# bots (name only) played locally, so the match runs as "tour"
+	# (local AI, mirrored stakes, no peer) while showing as online.
+	mode = "tour" if p_local_bots else "online"
 	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
 	player_count = 4
 	players4 = p_players
@@ -524,11 +935,20 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 	_breaker_override = p_breaker_seat
 	your_stake = int(stakes4[p_your_seat]) if p_your_seat < stakes4.size() else 0
 	opp_stake = 0 # 2p field unused in 4p; the pot is Stakes.pot_4p(stakes4)
-	net = p_net
-	_both_joined = p_both_joined # v8: see setup() — same proof.
+	net = null if p_local_bots else p_net
+	_both_joined = true if p_local_bots else p_both_joined # v8: see setup() — same proof.
+	_init_power()
 	# Opponent panel header shows the partner (seat+2) — set in _update_hud.
 	opponent_name = String(p_players[(p_your_seat + 2) % 4].get("name", "Partner")) + " (partner)"
 	opponent_level = int(p_players[(p_your_seat + 2) % 4].get("level", 1))
+	opponent_world_rank = int(p_players[(p_your_seat + 2) % 4].get("world_rank", 0))
+	opponent_is_matchmaking_bot = p_local_bots
+	bot_seats = {}
+	if p_local_bots:
+		for i in range(p_players.size()):
+			var e: Dictionary = p_players[i]
+			if i != p_your_seat and bool(e.get("is_matchmaking_bot", false)):
+				bot_seats[i] = e
 	_lock_entry_stake()
 	# F2 layer 2: if _ready() already ran, re-derive FIRST (it ends
 	# with _update_hud) — see setup() for why the order matters.
@@ -544,9 +964,20 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 ## add_child order cannot silently ship 2-player rules or a
 ## client-rolled breaker. Safe to call at construction time only:
 ## no shot has been taken yet, so nothing is lost by rebuilding.
+## Dec 17 (user): the bot can never win on pieces alone — it must
+## pocket AND cover the red queen itself. Stamp that requirement
+## on the bot's team for every bot match (direct BOT / World Tour /
+## matchmaking bot); real online boards keep pure ICF rules.
+func _apply_bot_queen_rule() -> void:
+	if (player_count == 2 and (mode != "online" or opponent_is_matchmaking_bot)) \
+			or (player_count == 4 and opponent_is_matchmaking_bot):
+		rules_state["queen_cover_required_team"] = CarromRules.team_of(rules_state, (local_seat + 1) % player_count)
+
 func _rederive_after_setup() -> void:
 	var breaker := _pick_breaker()
 	rules_state = CarromRules.fresh_state(breaker, player_count, game_mode)
+	_apply_bot_queen_rule()
+	_apply_display_set()
 	_rebuild_pieces()
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
@@ -631,7 +1062,7 @@ func _show_breaker_message(breaker: int) -> void:
 	var bname := opponent_name
 	if player_count == 4:
 		bname = String(players4[breaker].get("name", "Player")) if breaker < players4.size() else "Player"
-	_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count), 2.5)
+	_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count, _colour_word("white"), _colour_word("black")), 2.5)
 
 ## Gold-check round 3 (F2): full-width "Your Turn" intro banner at match
 ## start (measured arc: fade-in 0.3 s, hold 1.3 s, fade-out 0.5 s). Their
@@ -664,7 +1095,7 @@ func _update_hint_swap() -> void:
 		return
 	var show_hint := _hint_timer > 0.0
 	_mode_hint_label.visible = show_hint
-	if _points_label != null and mode == "online":
+	if _points_label != null and _shows_as_online():
 		_points_label.visible = not show_hint
 
 ## Lock (deduct) the entry stake now that mode + stakes are known.
@@ -700,14 +1131,28 @@ func _is_local_ai_mode() -> bool:
 func _is_staked_mode() -> bool:
 	return mode == "online" or mode == "tour"
 
+func _exit_tree() -> void:
+	# Dec 19 night crash-again: background invite/group polling
+	# resumes the moment the match screen leaves, however it
+	# leaves (result, cancel, back, _clear) — never left paused.
+	Friends.match_active = false
+	Ads.hide_match_banner()
+
 func _ready() -> void:
 	randomize()
+	Friends.match_active = true # pause background polls (friends.gd)
 	_build_hud()
 	board_view = BoardView.new()
-	board_view.board_id = Save.equipped_board
+	# Dec 16 night: display set first (higher-level player's bought
+	# board + pucks, match-only) — board_view/_board_image_rect are
+	# pointed at it by _apply_display_set below once both exist.
+	_apply_display_set()
+	board_view.board_id = display_board
+	# Dec 18: placeholder until rules_state exists below — the
+	# _place_striker_for_turn after fresh_state points it at the
+	# breaker's own disc (theirs when they break, never mine).
 	board_view.striker_id = Save.equipped_striker
-	# v10-equipment: the equipped puck finish, trail and pocket rim.
-	board_view.apply_equipment(Save.equipped_puck, Save.equipped_trail, Save.equipped_pocket)
+	board_view.apply_equipment(display_puck, Save.equipped_trail, Save.equipped_pocket)
 	board_view.aim_mode = Save.aim_guide_effective()
 	# Dec 15: his gameplay background + the selected NEW clean
 	# board as TextureRects behind the pieces (the old code-drawn
@@ -721,26 +1166,42 @@ func _ready() -> void:
 	bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bg_rect.z_index = -20
 	add_child(bg_rect)
-	var clean_board := Save.equipped_board if (Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7) else "board01"
+	var clean_board := display_board
+	# Dec 16 (user): edge-to-edge big board — image + pieces in
+	# one scaled root about the board centre (see _board_scale).
+	_board_scale = board_scale_for(get_viewport_rect().size)
+	_board_root = Node2D.new()
+	_board_root.name = "BoardRoot"
+	_board_root.position = CarromPhysics.BOARD_CENTER + Vector2(0, _board_drop())
+	_board_root.scale = Vector2.ONE * _board_scale
+	_board_root.z_index = -10
+	add_child(_board_root)
 	var board_rect := TextureRect.new()
-	board_rect.texture = load("res://art/boards20c/%s.jpg" % clean_board)
+	board_rect.name = "BoardImage"
+	# Dec 16 night (user: board clear, no blur, like his
+	# videos): hi-res 1440 lossless+mipmap board (boards20h),
+	# anisotropic filtering — the 720px ETC2 boards20c image
+	# upscaled on his phone was the blur. Shop thumbnails keep
+	# the light boards20c set; only this one board is resident.
+	board_rect.texture = load("res://art/boards20h/%s.jpg" % clean_board)
+	board_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	board_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	board_rect.stretch_mode = TextureRect.STRETCH_SCALE
-	board_rect.position = Vector2(20, 250)
+	board_rect.position = Vector2(20, 250) - CarromPhysics.BOARD_CENTER
 	board_rect.size = Vector2(680, 680)
 	board_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	board_rect.z_index = -10
-	add_child(board_rect)
+	_board_image_rect = board_rect
+	_board_root.add_child(board_rect)
 	board_view.draw_backdrop = false
 	board_view.draw_board_image = false
-	add_child(board_view)
-	# Place the board behind the HUD.
-	move_child(board_view, 2)
+	board_view.position = -CarromPhysics.BOARD_CENTER
+	_board_root.add_child(board_view)
 	_rebuild_pieces()
 	# F3: the breaker comes from setup() (server-assigned) when it ran
 	# before add_child; only solo/tour/BOT matches roll locally.
 	var breaker := _pick_breaker()
 	rules_state = CarromRules.fresh_state(breaker, player_count, game_mode)
+	_apply_bot_queen_rule()
 	_place_striker_for_turn()
 	turn_time_max = _shot_time()
 	turn_time_left = turn_time_max
@@ -779,6 +1240,18 @@ func _ready() -> void:
 	# _cancel_unstarted_match / the exit paths below.
 	Ads.match_banner_loaded.connect(_on_match_banner_loaded)
 	Ads.match_banner_failed_to_load.connect(_on_match_banner_failed_to_load)
+	# Dec 19 lag/crash fix, hardened Dec 19 night (v14.7: board
+	# shown, then the app closes): the banner still starts 0.6 s
+	# after entry, never on the entry frame — and since tonight
+	# show_match_banner() itself refuses to initialize the native
+	# SDK (ads.gd): if no explicit ad use has started it yet, the
+	# labelled placeholder simply stays and no native ad code
+	# runs at match entry at all.
+	get_tree().create_timer(0.6).timeout.connect(_show_banner_deferred)
+
+func _show_banner_deferred() -> void:
+	if result_shown or phase == "over":
+		return
 	Ads.show_match_banner()
 
 ## v10.1 match banner: a real banner is up over the ad-bar slot —
@@ -806,6 +1279,175 @@ func _hide_match_banner() -> void:
 	if _ad_placeholder != null:
 		_ad_placeholder.visible = true
 
+## Dec 17 (user, screenshot 6416): the in-match corner buttons
+## (chat bottom-left, menu bottom-right) belong to live play only —
+## on every Win/Lose result picture they still showed at the sides
+## and are useless there. Take both fully off the result screen:
+## hidden, disabled and mouse-ignored, so no invisible tap target
+## is left behind; an open quick-chat panel closes with them.
+## Called from _show_result and _cancel_unstarted_match, so every
+## result variant (online, matchmaking bot, direct Bot, World
+## Tour, practice, opponent-didn't-join) is covered. A fresh match
+## builds fresh buttons, so live play keeps them as before.
+func _hide_corner_buttons() -> void:
+	for b in [_chat_button, _menu_button]:
+		if b != null:
+			b.visible = false
+			b.disabled = true
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _quick_chat != null:
+		_quick_chat.is_open = false
+		_quick_chat.visible = false
+
+## Dec 17 (user, screenshot 6418): after winning/losing, ALL
+## leftover match HUD is useless on the result page — the top
+## profile/name/level bar of both players, points/stake/pot bar,
+## YOUR TURN banner, white/black/red count row, striker slider +
+## power bar, AIM ON, pause, POINTS line (chat/menu already gone
+## above). The result page shows only the result design. Every
+## match-HUD node lives under _hud_root, while the result window
+## (WinLoseFlow / cancel popup) is added to _hud itself, so hiding
+## the root takes the whole HUD off without touching the result.
+## Named pieces are also hidden/disabled one by one, so a late
+## _update_hud (state snapshot after the whistle) cannot bring any
+## of them back, and no invisible tap target is left behind.
+## Called from _show_result and _cancel_unstarted_match, so every
+## variant is covered (online, matchmaking bot, direct Bot, World
+## Tour, practice/freestyle, opponent-didn't-join). Live play is
+## untouched: a fresh match builds a fresh HUD.
+func _hide_match_hud() -> void:
+	_hide_corner_buttons()
+	for c in [_opp_panel, _turn_pill, _turn_banner, _point_legend,
+			_msg_pill, _assist_chip, _power_bar, _control_row,
+			_ad_bar]:
+		if c != null:
+			c.visible = false
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _striker_slider != null:
+		_striker_slider.visible = false
+		_striker_slider.slider_disabled = true
+		_striker_slider.set_process_input(false)
+		_striker_slider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Control-row buttons (POINTS line neighbours: power, AIM ON,
+	# pause) — disabled + mouse-ignored, not just hidden.
+	if _control_row != null:
+		for ch in _control_row.get_children():
+			if ch is Button:
+				ch.disabled = true
+				ch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for b in [_aim_toggle, _power_button]:
+		if b != null:
+			b.visible = false
+			b.disabled = true
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _points_label != null:
+		_points_label.visible = false
+	if _mode_hint_label != null:
+		_mode_hint_label.visible = false
+	# Board leftovers: no aim line, no your-turn striker halo.
+	if board_view != null:
+		board_view.aim_visible = false
+		board_view.your_turn = false
+		board_view.queue_redraw()
+	# Whole HUD root last: bubbles, tutorial, 4p strip, anything
+	# added under it later — all off the result page.
+	if _hud_root != null:
+		_hud_root.visible = false
+		_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+## Dec 17 consumable: only an equipped power WITH a charge left
+## comes in; entering a match spends nothing (unused = kept).
+func _init_power() -> void:
+	_power_id = Save.equipped_power if Save.power_count(Save.equipped_power) > 0 else ""
+	_power_left = Save.power_count(_power_id) if _power_id != "" else 0
+	_power_used = false
+	_power_armed = false
+	_freeze_seat = -1
+	_shield_seat = -1
+	_magnet_shot = false
+	_shot_power = ""
+	_time_power_turn = false
+	_refresh_power_button()
+
+func _power_name(id: String) -> String:
+	var d := ShopData.power_by_id(id)
+	return String(d.get("name", id)).to_upper()
+
+## The control-row power button: name + charge state, always honest.
+## "⚡ FREEZE ×1" ready, "⚡ FREEZE ARMED" waiting, "FREEZE USED"
+## spent for this match. Hidden when no power is equipped.
+func _refresh_power_button() -> void:
+	if _power_button == null:
+		return
+	_power_button.visible = _power_id != ""
+	if _power_id == "":
+		return
+	var nm := _power_name(_power_id)
+	if _power_used and not _power_armed:
+		_power_button.text = nm + (" USED · x%d" % _power_left if _power_left > 0 else " USED — GONE")
+	elif _power_armed:
+		_power_button.text = "⚡ " + nm + " ARMED"
+	else:
+		_power_button.text = "⚡ " + nm + " ×%d" % _power_left
+	_power_button.disabled = _power_used or phase != "place" or result_shown
+	var bg := RoyalUi.DEEP_RED if _power_used and not _power_armed else RoyalUi.GREEN
+	var sb := RoyalUi.card_style(bg, 22, 3)
+	for st in ["normal", "hover", "pressed", "disabled"]:
+		_power_button.add_theme_stylebox_override(st, sb)
+	_power_button.add_theme_color_override("font_color",
+		RoyalUi.GOLD_LIGHT if _power_used and not _power_armed else RoyalUi.DARK_TEXT)
+	_power_button.add_theme_color_override("font_disabled_color",
+		RoyalUi.GOLD_LIGHT if _power_used and not _power_armed else RoyalUi.DARK_TEXT)
+	# Precision armed: the long aim line + coin path show at once.
+	if board_view != null and _power_armed and _power_id == "precision":
+		board_view.aim_assist = true
+
+## Tap = use it: spends exactly one charge NOW (Save.consume_power
+## saves at once, clears the selection at zero; _power_used blocks
+## any double-tap second spend). Time pays out at once;
+## the others arm and fire at their moment (see _shoot/_resolve_shot).
+func _on_power_pressed() -> void:
+	if _power_id == "" or _power_used or phase != "place" or result_shown:
+		return
+	if not _is_local_turn():
+		_show_message("Use your power on your turn", 1.6)
+		return
+	if not Save.consume_power(_power_id):
+		_power_id = ""
+		_refresh_power_button()
+		return
+	_power_left = Save.power_count(_power_id)
+	_power_used = true
+	match _power_id:
+		"time":
+			_time_power_turn = true
+			turn_time_left += ShopData.TIME_BONUS
+			turn_time_max += ShopData.TIME_BONUS
+			_show_message("TIME +10 seconds!", 2.0)
+			# Online: the authority owns the clock — tell the peer my
+			# new time_left at once (aim message "ptime"), or their
+			# timer would expire my turn early.
+			_aim_last_sent = {}
+			_maybe_send_aim(1.0)
+		"freeze":
+			_power_armed = true
+			_show_message("FREEZE armed — rival striker 30% slower next turn", 2.2)
+		"force":
+			_power_armed = true
+			_show_message("FORCE armed — this shot hits 20% harder", 2.2)
+		"precision":
+			_power_armed = true
+			_show_message("PRECISION armed — long aim line this shot", 2.2)
+		"shield":
+			_power_armed = true
+			_shield_seat = local_seat
+			_show_message("SHIELD armed — one extra shot if you miss the queen cover", 2.2)
+		"magnet":
+			_power_armed = true
+			_show_message("MAGNET armed — your coins near a pocket lean in", 2.2)
+	Sfx.tap()
+	_refresh_power_button()
+
 func _shot_time() -> float:
 	# v8.4: ONE fixed turn length online — the old per-phone striker
 	# time (+5 s aim-assist) gave the two phones different timers,
@@ -825,6 +1467,10 @@ func _find_piece(kind: String):
 
 func _place_striker_for_turn(smooth: bool = false) -> void:
 	var seat: int = rules_state["turn"]
+	# Dec 18: every turn setup funnels through here (shot resolve,
+	# timeout, remote state/turn, resync, match start) — the disc
+	# on the board is always the turn seat's OWN disc.
+	_apply_turn_disc()
 	_striker["active"] = true
 	_striker["vel"] = Vector2.ZERO
 	# baseline_pos works for every seat (bottom/top/left/right); for
@@ -844,7 +1490,7 @@ func _place_striker_for_turn(smooth: bool = false) -> void:
 	# GLIDES the striker to the baseline instead of snapping it
 	# there — the old snap was the visible hitch at the end of every
 	# shot. Every other caller places directly (match start, resync).
-	var target := CarromPhysics.baseline_pos(seat)
+	var target := CarromPhysics.baseline_pos(seat, player_count)
 	if smooth:
 		_glide_striker_to(target, SETTLE_GLIDE_DURATION)
 	else:
@@ -866,8 +1512,8 @@ func _place_striker_for_turn(smooth: bool = false) -> void:
 	_refresh_slider_state()
 
 ## Slide the striker to fraction t (0..1) along the local seat's
-## baseline — the ONE positioning path shared by the board drag and
-## the slider below the board, so both controls can never disagree.
+## baseline — the ONE positioning path, driven ONLY by the slider
+## below the board (Dec 18: no board drag positioning).
 ## t = 0 is one end of the baseline, t = 1 the other; out-of-range
 ## values clamp to the ends (the striker never leaves the baseline).
 func _slide_striker_to(t: float) -> void:
@@ -880,9 +1526,9 @@ func _slide_striker_to(t: float) -> void:
 	# toward the glide path mid-drag. The glide is a settle
 	# animation, never the player's live input — input wins.
 	_cancel_striker_glide()
-	var base := CarromPhysics.baseline_pos(local_seat)
+	var base := CarromPhysics.baseline_pos(local_seat, player_count)
 	var coord := StrikerSlider.fraction_to_coord(t)
-	if CarromPhysics.baseline_axis(local_seat) == "x":
+	if CarromPhysics.baseline_axis(local_seat, player_count) == "x":
 		_striker["pos"].x = CarromPhysics.BOARD_CENTER.x + coord
 		_striker["pos"].y = base.y
 	else:
@@ -894,7 +1540,7 @@ func _slide_striker_to(t: float) -> void:
 ## sync when the striker moves another way).
 func _striker_baseline_fraction() -> float:
 	var coord: float
-	if CarromPhysics.baseline_axis(local_seat) == "x":
+	if CarromPhysics.baseline_axis(local_seat, player_count) == "x":
 		coord = float(_striker["pos"].x) - CarromPhysics.BOARD_CENTER.x
 	else:
 		coord = float(_striker["pos"].y) - CarromPhysics.BOARD_CENTER.y
@@ -911,7 +1557,10 @@ func _sync_slider_to_striker() -> void:
 ## shooting or on the opponent's turn it dims and ignores input.
 func _refresh_slider_state() -> void:
 	if _striker_slider != null:
-		_striker_slider.slider_disabled = not _is_local_turn()
+		# Dec 17 clean result: slider stays dead once over, even
+		# if a late snapshot refreshes the HUD.
+		_striker_slider.slider_disabled = phase == "over" \
+			or result_shown or not _is_local_turn()
 
 ## Slider handler: the handle (or a tap on the track) moves the
 ## striker through the shared slide path. Guarded to the local
@@ -955,18 +1604,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		pos = event.position
 		dragged = true
+	# Dec 16 edge-to-edge board: finger -> board coordinates.
+	if pressed or dragged:
+		pos = _to_board_pos(pos)
 	if pressed:
 		if _striker["active"]:
-			# The press point decides the gesture, not the drag
-			# direction: on/near the striker -> aim CANDIDATE
-			# (pending — the hold in _process, or the first drag in
-			# _handle_drag, resolves it into aim or slide); on the
-			# baseline away from the striker -> slide at once.
-			# Deciding the aim/slide split at the press would make a
-			# sideways aim pull slide the striker, and deciding it
-			# from the drag alone would make a striker slide aim —
-			# so the striker press stays pending until time or the
-			# drag direction resolves it.
+			# Dec 18 slider-only positioning: on/near the disc ->
+			# aim pull (pending until the finger really moves or
+			# holds still); anywhere else on the board, baseline
+			# included, starts nothing — the disc can never be
+			# dragged side to side on the board itself.
 			var mode := drag_mode_for_press(_striker["pos"], pos, local_seat)
 			if mode != "":
 				_dragging = true
@@ -992,82 +1639,38 @@ func _unhandled_input(event: InputEvent) -> void:
 			_shoot(_aim_dir, _aim_power, true)
 		board_view.aim_visible = false
 		board_view.pocket_glow = -1
-		_power_bar.visible = false
-		_power_bar.value = 0.0
-		_power_target = 0.0
+		_reset_power_bar()
 
 static func drag_mode_for_press(striker_pos: Vector2, press: Vector2, seat: int) -> String:
-	# Which gesture does this press start? Pressing on (or near) the
-	# striker is an AIM CANDIDATE — "aim" here means pending: held
-	# for AIM_ARM_MS it arms aim in any direction; dragged along the
-	# baseline it slides instead; dragged across the baseline it aims
-	# at once. Pressing on the baseline band away from the striker
-	# slides it along the baseline (the forgiving v2 grab, so the
-	# striker stays easy to move on a phone). Anything else is not
-	# a drag. Bottom/top seats slide along x; left/right seats along y.
+	# Dec 18 (user): which gesture does this press start? Pressing
+	# on (or near) the disc is an AIM pull — any drag direction
+	# aims, the disc never moves. Pressing anywhere else on the
+	# board (the baseline band included) starts NOTHING: side-to-
+	# side positioning is the bottom slider's job alone, on every
+	# seat. `seat` stays in the signature for callers/tests.
 	if press.distance_to(striker_pos) < 70.0:
 		return "aim"
-	var base := CarromPhysics.baseline_pos(seat)
-	if CarromPhysics.baseline_axis(seat) == "x":
-		if absf(press.y - base.y) < 55.0 and absf(press.x - CarromPhysics.BOARD_CENTER.x) <= CarromPhysics.BASELINE_HALF_LEN + 40.0:
-			return "slide"
-	else:
-		if absf(press.x - base.x) < 55.0 and absf(press.y - CarromPhysics.BOARD_CENTER.y) <= CarromPhysics.BASELINE_HALF_LEN + 40.0:
-			return "slide"
 	return ""
 
 func _handle_drag(pos: Vector2) -> void:
 	if _drag_mode == "pending":
-		# First real movement off the striker resolves the pending
-		# press — but NOT on one noisy sample (v10.1: the old code
-		# compared |dx| vs |dy| of the first event past the 14 px
-		# deadzone, so a pull-down starting a few px sideways
-		# locked the gesture to "slide" and a slide starting
-		# slightly diagonal locked to "aim" — the mid-drag break).
-		# Commit only when one axis clearly dominates, or when the
-		# finger has moved far enough (32 px) that the angle is
-		# signal, not wobble. In the ambiguous diagonal band the
-		# press stays pending — the finger only has to move a bit
-		# further to disambiguate, and the 300 ms hold still arms
-		# aim for a deliberate holder. The resolving drag falls
-		# through to its branch below, so it applies immediately.
-		var delta := pos - _press_pos
-		if delta.length() < DRAG_DEADZONE:
+		# First real movement arms the aim pull — any direction,
+		# sideways included (Dec 18: a sideways board drag is an
+		# aim, never a slide; positioning is slider-only). Inside
+		# the deadzone nothing resolves, so finger jitter on the
+		# disc neither aims nor moves it. The resolving drag falls
+		# through to the aim branch below, so it applies at once.
+		if pos.distance_to(_press_pos) < DRAG_DEADZONE:
 			return
-		var along: float
-		var across: float
-		if CarromPhysics.baseline_axis(local_seat) == "x":
-			along = absf(delta.x)
-			across = absf(delta.y)
-		else:
-			along = absf(delta.y)
-			across = absf(delta.x)
-		if along >= across * DRAG_RESOLVE_RATIO:
-			_drag_mode = "slide"
-		elif across >= along * DRAG_RESOLVE_RATIO:
-			_drag_mode = "aim"
-		elif delta.length() >= DRAG_RESOLVE_MAX_LEN:
-			_drag_mode = "slide" if along >= across else "aim"
-		else:
-			return
-	if _drag_mode == "slide":
-		# The pointer's position along the baseline as a 0..1
-		# fraction, then through the shared slide path (the slider
-		# below the board drives the same helper, so both controls
-		# position the striker identically) — and the handle follows.
-		var t: float
-		if CarromPhysics.baseline_axis(local_seat) == "x":
-			t = (pos.x - (CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN)) / (2.0 * CarromPhysics.BASELINE_HALF_LEN)
-		else:
-			t = (pos.y - (CarromPhysics.BOARD_CENTER.y - CarromPhysics.BASELINE_HALF_LEN)) / (2.0 * CarromPhysics.BASELINE_HALF_LEN)
-		_slide_striker_to(t)
-		_sync_slider_to_striker()
-	elif _drag_mode == "aim":
+		_drag_mode = "aim"
+	if _drag_mode == "aim":
 		var pull: Vector2 = _striker["pos"] - pos
 		if pull.length() < 12.0:
+			# Cancelled pull: reset power too, or releasing now
+			# would fire the stale full pull he just took back.
+			_aim_power = 0.0
 			board_view.aim_visible = false
-			_power_bar.visible = false
-			_power_target = 0.0
+			_reset_power_bar()
 			return
 		# v10.1: the aim direction holds steady at short pulls.
 		# The direction is the pull normalised, and near the
@@ -1093,10 +1696,9 @@ func _handle_drag(pos: Vector2) -> void:
 		board_view.aim_from = _striker["pos"]
 		board_view.aim_dir = dir
 		board_view.aim_power = _aim_power
-		board_view.aim_assist = Save.aim_assist_active()
+		board_view.aim_assist = Save.aim_assist_active() or (_power_armed and _power_id == "precision")
 		board_view.pocket_glow = _lined_up_pocket(dir)
-		_power_bar.visible = true
-		_power_target = _aim_power * 100.0
+		_set_power_bar(_aim_power)
 
 func _lined_up_pocket(dir: Vector2) -> int:
 	# Deflection preview: does the first coin hit send a coin near a pocket?
@@ -1168,13 +1770,43 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 	var spd := speed_override
 	if spd <= 0.0:
 		spd = power * ShopData.max_speed(Save.equipped_striker)
-	_striker["vel"] = dir * spd
+	# Dec 17 powers fire here. Only a LOCALLY-decided stroke adjusts
+	# its speed (local player or bot): a remote replay already carries
+	# the shooter's true "spd", so applying Force/Freeze again would
+	# double-count. Magnet/shield/freeze-arm are state, set for every
+	# stroke from whoever armed them (mine, or the peer's via "pwr").
+	var shooter_seat: int = int(rules_state["turn"])
+	_shot_power = ""
+	_magnet_shot = false
+	if by_local and _power_armed:
+		_shot_power = _power_id
+		_power_armed = false
+		match _power_id:
+			"force":
+				spd *= ShopData.FORCE_FACTOR
+			"magnet":
+				_magnet_shot = true
+				_magnet_colour = CarromRules.own_color(rules_state, shooter_seat)
+			"freeze":
+				# The NEXT rival seat to shoot is frozen (skips my
+				# partner in 4p; in 2p simply the opponent).
+				_freeze_seat = (shooter_seat + 1) % player_count
+			"shield":
+				_shield_seat = shooter_seat
+	if _freeze_seat == shooter_seat:
+		if speed_override <= 0.0:
+			spd *= ShopData.FREEZE_FACTOR
+		_freeze_seat = -1
+		_show_message("FROZEN — striker 30% slower this turn", 2.0)
+	_pending_impulse = CarromPhysics.clamp_speed(dir * spd)
+	_has_pending_impulse = true
+	board_view.interp_active = true
 	_shot_pocketed.clear()
 	_shot_striker_pocketed = false
 	_shot_start_pos.clear()
 	for i in range(pieces.size()):
 		_shot_start_pos[i] = pieces[i]["pos"]
-	_prev_striker_vel = _striker["vel"]
+	_prev_striker_vel = _pending_impulse
 	Sfx.click(power)
 	if Save.vibration_on:
 		Input.vibrate_handheld(30)
@@ -1188,11 +1820,16 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		# dedupes replays and never silently drops a shot (see
 		# _on_remote_shot).
 		_shot_seq += 1
-		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "seq": _shot_seq})
+		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "seq": _shot_seq, "pwr": _shot_power})
 
 func _physics_process(delta: float) -> void:
 	if phase != "shooting":
 		return
+	# Dec 17: apply the queued shot impulse on the physics tick.
+	if _has_pending_impulse:
+		_has_pending_impulse = false
+		_striker["vel"] = _pending_impulse
+		_pending_impulse = Vector2.ZERO
 	_accum += delta
 	# F8: cap the catch-up (max 3 steps per frame, drop the rest).
 	# Without this, one hitch (ad load, GC, a slow frame) banks time
@@ -1210,9 +1847,53 @@ func _physics_process(delta: float) -> void:
 			for pp in pieces:
 				if String(pp["kind"]) != "striker" and bool(pp["active"]):
 					pre_speed[pp] = (pp["vel"] as Vector2).length()
-		var hit := CarromPhysics.step(pieces, CarromPhysics.FIXED_DT)
+		# Dec 17 Magnet: the shooter's own coins within reach of a
+		# pocket lean in — a gentle pull, own colour only, never the
+		# queen/striker/opponent coins, only while this stroke rolls.
+		if _magnet_shot:
+			var pockets := CarromPhysics.pocket_centers()
+			for mp in pieces:
+				if not bool(mp["active"]) or String(mp["kind"]) != _magnet_colour:
+					continue
+				for pc in pockets:
+					var to_p: Vector2 = pc - (mp["pos"] as Vector2)
+					var dist := to_p.length()
+					if dist > 1.0 and dist <= ShopData.MAGNET_RADIUS and (mp["vel"] as Vector2).length() < 340.0:
+						var nv: Vector2 = (mp["vel"] as Vector2) + to_p / dist * ShopData.MAGNET_ACCEL * CarromPhysics.FIXED_DT
+						# Floor the lean speed: one step's pull alone is
+						# under the physics MIN_SPEED and would be zeroed
+						# every step, so a still coin would never move.
+						if nv.length() < 80.0:
+							nv = to_p / dist * 80.0
+						mp["vel"] = nv
+						break
+		var phys_events: Array = []
+		var hit := CarromPhysics.step(pieces, CarromPhysics.FIXED_DT, phys_events)
 		for p in hit:
 			_on_piece_pocketed(p)
+		# Dec 15 (user): REAL piece-hit sound at the actual
+		# collision moment, loudness from the impact force.
+		# Strongest hit per step only, so a break is a clack
+		# cascade across steps, not 20 sounds in one frame.
+		# Dec 17 wooden hits: striker-on-coin is the bigger,
+		# lower disc; coin-on-coin is smaller/higher; cushion
+		# is the dull frame knock. Each force-scaled from the
+		# real impact speed, strongest of each kind per step.
+		var strongest := 0.0
+		var strongest_striker := false
+		var wall_hit := 0.0
+		for ev in phys_events:
+			if String(ev["type"]) == "collision":
+				if float(ev["force"]) > strongest:
+					strongest = float(ev["force"])
+					strongest_striker = bool(ev.get("striker", false))
+			else:
+				wall_hit = maxf(wall_hit, float(ev["force"]))
+		if strongest > 0.0:
+			Sfx.piece_hit(clampf(strongest / 900.0, 0.05, 1.0),
+				strongest_striker)
+		if wall_hit > 90.0 and (strongest <= 0.0 or wall_hit > 260.0):
+			Sfx.cushion(clampf(wall_hit / 900.0, 0.05, 1.0))
 		# Fire flash on the first hard impact of this step.
 		if board_view.striker_has_fire():
 			for pp in pieces:
@@ -1223,18 +1904,16 @@ func _physics_process(delta: float) -> void:
 				if before < 20.0 and after > 150.0:
 					board_view.spawn_fire_flash(pp["pos"])
 					break
-		# Cushion click: striker velocity flipped on an axis.
-		var v: Vector2 = _striker["vel"]
-		if (v.x > 0.0) != (_prev_striker_vel.x > 0.0) and absf(v.x) > 60.0:
-			Sfx.cushion()
-		elif (v.y > 0.0) != (_prev_striker_vel.y > 0.0) and absf(v.y) > 60.0:
-			Sfx.cushion()
-		_prev_striker_vel = v
+		# Cushion sound comes from the physics wall event above
+		# (force-scaled, every piece). The old striker velocity-
+		# flip check here double-played it at fixed volume.
+		_prev_striker_vel = _striker["vel"]
 	# F8: capped above — drop whatever time is still banked so the
 	# next frame does not re-pay it (the spiral-of-death remainder).
 	if steps >= MAX_PHYSICS_STEPS:
 		_accum = 0.0
-	if CarromPhysics.all_stopped(pieces):
+	if CarromPhysics.all_stopped(pieces) and not _has_pending_impulse:
+		board_view.interp_active = false
 		phase = "settling"
 		_resolve_shot()
 
@@ -1251,30 +1930,54 @@ func _on_piece_pocketed(p: Dictionary) -> void:
 	elif p["kind"] == "striker":
 		col = Color(0.85, 0.68, 0.25)
 		_shot_striker_pocketed = true
-	board_view.spawn_puff(p["pos"], col)
-	Sfx.pocket()
+	board_view.spawn_puff(p["pos"], col, String(p["kind"]))
+	# Dec 15 (user): the piece stays visible small in the pocket,
+	# stacking on the ones already there (queen too).
+	board_view.add_to_pocket(String(p["kind"]), int(p.get("pocket_idx", 0)))
+	Sfx.pocket(String(p["kind"]))
 	if Save.vibration_on:
 		Input.vibrate_handheld(60)
 
 func _free_spot_near(pos: Vector2) -> Vector2:
-	var offsets := [Vector2.ZERO, Vector2(30, 0), Vector2(-30, 0), Vector2(0, 30), Vector2(0, -30),
-		Vector2(30, 30), Vector2(-30, -30), Vector2(30, -30), Vector2(-30, 30), Vector2(60, 0), Vector2(-60, 0)]
+	# Dec 18 bigger coins (r 16): spots clear a full coin diameter.
+	var step := CarromPhysics.COIN_R * 2.0 + 2.0
+	var offsets := [Vector2.ZERO, Vector2(step, 0), Vector2(-step, 0), Vector2(0, step), Vector2(0, -step),
+		Vector2(step, step), Vector2(-step, -step), Vector2(step, -step), Vector2(-step, step), Vector2(step * 2.0, 0), Vector2(-step * 2.0, 0)]
 	for off in offsets:
 		var off_v: Vector2 = off
 		var cand: Vector2 = pos + off_v
 		var ok := true
 		for p in pieces:
-			if p["active"] and cand.distance_to(p["pos"]) < 30.0:
+			if p["active"] and cand.distance_to(p["pos"]) < CarromPhysics.COIN_R * 2.0 + 2.0:
 				ok = false
 				break
 		if ok:
 			return cand
-	return pos + Vector2(90, 0)
+	return pos + Vector2(102, 0)
+
+## Due/penalty placing (Laws 78/84/89b): inside the outer circle,
+## never covering the centre circle. Deterministic ring spots
+## (outer radius ~70px on the 612px surface, coin r 16) so both
+## phones place the returned coin identically.
+func _due_spot() -> Vector2:
+	for radius in [44.0, 56.0]:
+		for i in range(12):
+			var a := TAU * float(i) / 12.0 + 0.26
+			var cand: Vector2 = CarromPhysics.BOARD_CENTER + Vector2(cos(a), sin(a)) * radius
+			var ok := true
+			for p in pieces:
+				if p["active"] and cand.distance_to(p["pos"]) < CarromPhysics.COIN_R * 2.0 + 2.0:
+					ok = false
+					break
+			if ok:
+				return cand
+	return CarromPhysics.BOARD_CENTER + Vector2(44, 0)
 
 func _reactivate(kind: String, near: Vector2) -> void:
 	for p in pieces:
 		if not p["active"] and p["kind"] == kind:
 			p["active"] = true
+			board_view.remove_from_pocket(kind) # returned piece leaves the pocket stack
 			p["vel"] = Vector2.ZERO
 			p["pos"] = _free_spot_near(near)
 			return
@@ -1288,6 +1991,8 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 	# Break contact check: did the striker touch any coin? A turn
 	# timeout never counts as a missed break — no shot was taken (F11a).
 	var break_passed := false
+	var break_retry := false
+	var break_no_touch_striker := false
 	if is_break and not from_timeout:
 		var touched := false
 		for i in range(pieces.size()):
@@ -1297,30 +2002,56 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 					touched = true
 					break
 		if not touched and kinds.is_empty() and not _shot_striker_pocketed:
+			# Law 45a/b (Dec 16 night championship audit): a break
+			# that touches nothing is NOT made — the SAME player
+			# tries again, up to 3 attempts. Only after all 3 does
+			# the right to break pass to the opponent (colours do
+			# not change: breaker side stays light, opponent dark),
+			# who gets their own 3 attempts, until a break is made.
 			break_misses += 1
 			if break_misses >= 3:
-				# 3 missed breaks: the break passes to the opponent and
-				# the break phase ends (is_break clears) — the counter
-				# resets so it can never climb to (4/3), (5/3)… (F11b).
 				break_misses = 0
-				is_break = false
 				break_passed = true
-				_show_message("3 missed breaks — break over, opponent's turn", 2.5)
+				_show_message("3 break attempts missed — break passes to the opponent", 2.5)
 			else:
-				_show_message("Break missed — striker touched nothing (%d/3)" % break_misses, 2.0)
+				break_retry = true
+				_show_message("Break touched nothing — try again (%d/3)" % break_misses, 2.0)
 		else:
-			is_break = false
+			# Law 45c: break striker pocketed touching nothing = lose
+			# turn, no due (rules flag); the break is still not made,
+			# so the opponent now attempts it. A touched break is
+			# made (Law 44) and play continues normally.
+			break_no_touch_striker = not touched and kinds.is_empty() and _shot_striker_pocketed
+			if not break_no_touch_striker:
+				is_break = false
 			break_misses = 0
 	var shooter: int = rules_state["turn"]
-	var res: Dictionary = CarromRules.resolve_shot(rules_state, kinds, _shot_striker_pocketed)
+	# Shield guards ONLY the cover stroke: queen already pending for
+	# this shooter before the stroke. Arming it before pocketing the
+	# queen keeps it ready for the cover; it is spent by that cover
+	# stroke (covered or shielded; a disc foul spends it too —
+	# Dec 18 rule: no extra chance after pocketing your disc).
+	var queen_pending_before := String(rules_state.get("queen", "")) == "pending" and int(rules_state.get("queen_owner", -1)) == int(rules_state["turn"])
+	var shield_now := _shield_seat == int(rules_state["turn"]) and queen_pending_before and not from_timeout
+	var res: Dictionary = CarromRules.resolve_shot(rules_state, kinds, _shot_striker_pocketed, break_no_touch_striker, shield_now)
+	if shield_now:
+		_shield_seat = -1
+	_time_power_turn = false
+	_magnet_shot = false
+	_shot_power = ""
+	_refresh_power_button()
 	_apply_events(res["events"], shooter)
+	if break_no_touch_striker:
+		_show_message("Break: striker pocketed, touched nothing — no due, turn passes.", 2.5)
 	_update_hud()
 	if bool(rules_state["over"]):
 		_show_result()
 		return
+	if break_retry:
+		# Law 45a: same player breaks again — undo the turn pass.
+		rules_state["turn"] = shooter
 	if break_passed:
-		# The breaker really changes: force the turn to the next seat
-		# even if this stroke's foul rules would have kept it.
+		# Law 45b: the right to break passes to the next seat.
 		rules_state["turn"] = (shooter + 1) % int(rules_state.get("players", player_count))
 	phase = "place"
 	# v9-match: the settle GLIDES the striker to the next baseline
@@ -1393,7 +2124,8 @@ func _apply_events(events: Array, shooter: int) -> void:
 					_queue_toast("Pot one more puck to cover the Red", 2.5)
 				else:
 					_show_message("Opponent pocketed the Red — they must cover it with another puck", 2.5)
-				Sfx.pocket()
+				# No pocket sound here: _on_piece_pocketed already
+				# played the real fall when she dropped.
 				if Save.vibration_on:
 					Input.vibrate_handheld(60)
 				if shooter == local_seat:
@@ -1408,28 +2140,38 @@ func _apply_events(events: Array, shooter: int) -> void:
 					# toast during the match; no-ops while signed out).
 					PlayGames.report_queen_covered()
 			"queen_early":
-				_show_message("Queen too early — back to the centre.", 2.5)
+				if String(e.get("reason", "")) == "due":
+					_show_message("Queen while a due is owed — back to the centre.", 2.5)
+				else:
+					_show_message("Queen too early — back to the centre.", 2.5)
 				_reactivate("queen", CarromPhysics.BOARD_CENTER)
 			"queen_returned":
 				# v9-match: the cover FAILED — say so plainly, to the
 				# shooter. (The old "Queen NOT covered" line never
 				# said whose cover it was.)
-				if shooter == local_seat:
+				if String(e.get("reason", "")) == "striker":
+					_show_message("Queen + disc pocketed — queen back to the centre, turn passes.", 2.5)
+				elif shooter == local_seat:
 					_show_message("You were unable to cover Red", 2.5)
 				else:
 					_show_message("%s could not cover the Red" % opponent_name, 2.5)
 				if shooter == local_seat:
 					_my_queen_pending = false
 				_reactivate("queen", CarromPhysics.BOARD_CENTER)
+			"queen_shielded":
+				_shield_seat = -1
+				_show_message("SHIELD held the queen — cover her with this shot!", 2.5)
+				if shooter == local_seat:
+					_my_queen_pending = true
 			"foul_striker":
-				_show_message("FOUL! Striker pocketed.", 2.5)
+				_show_message("FOUL! Disc pocketed — one piece returns, turn passes.", 2.5)
 				Sfx.foul()
 			"coins_returned":
 				for i in range(int(e["count"])):
-					_reactivate(own, CarromPhysics.BOARD_CENTER)
+					_reactivate(own, _due_spot())
 				_show_message("%d coin(s) returned (foul)." % int(e["count"]), 2.0)
 			"due_paid":
-				_reactivate(own, CarromPhysics.BOARD_CENTER)
+				_reactivate(own, _due_spot())
 			"opp_pocketed":
 				_show_message("Opponent's coin pocketed — helps them!", 2.0)
 			"turn_kept":
@@ -1445,8 +2187,9 @@ func _serialize_state() -> Dictionary:
 	# + my sequence number, so the peer applies the timer from the
 	# authority and can tell a fresh snapshot from a stale replay.
 	_state_seq += 1
-	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break,
-		"turn_time_max": turn_time_max, "seq": _state_seq}
+	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break, "break_misses": break_misses,
+		"turn_time_max": turn_time_max, "seq": _state_seq,
+		"pwr_freeze_seat": _freeze_seat, "pwr_shield_seat": _shield_seat}
 
 ## v8.4: broadcast the current turn from the authority. Only the
 ## authority sends these; the peer applies them in _on_turn_message.
@@ -1587,7 +2330,7 @@ func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 		var shooter_seat := int(data.get("seat", 1 - local_seat))
 		# v8.4: the seat travels in the SENDER's frame — translate
 		# it (2p frames are mirrored) before taking the baseline.
-		target = CarromPhysics.baseline_pos(clampi(_translate_remote_seat(shooter_seat), 0, 3))
+		target = CarromPhysics.baseline_pos(clampi(_translate_remote_seat(shooter_seat), 0, 3), player_count)
 	# v8 motion: the striker GLIDES to the shooter's slide position
 	# instead of teleporting there — it waits at the baseline centre
 	# and the shooter may have slid it up to a full baseline away.
@@ -1620,7 +2363,31 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 	# v8.5: the direction travels in the SENDER's frame — mirror it
 	# (2p online), so a shot aimed "up" from their bottom plays
 	# "down" from the top here.
+	# Dec 17 powers: the peer's armed power rides the shot ("pwr") so
+	# both phones resolve the same stroke — Magnet pulls in the
+	# replay, Shield guards their cover in the rules, Freeze lands
+	# on MY next turn. Force already rides in "spd".
+	var peer_pwr := String(data.get("pwr", ""))
+	var peer_seat: int = int(rules_state["turn"])
+	if peer_pwr == "magnet":
+		_magnet_shot = true
+		_magnet_colour = CarromRules.own_color(rules_state, peer_seat)
+		_show_message("Rival used MAGNET", 2.0)
+	elif peer_pwr == "shield":
+		_shield_seat = peer_seat
+		_show_message("Rival used SHIELD", 2.0)
+	elif peer_pwr == "freeze":
+		_freeze_seat = local_seat
+		_show_message("Rival used FREEZE — your next striker is 30% slower", 2.2)
+	elif peer_pwr == "force":
+		_show_message("Rival used FORCE", 2.0)
+	elif peer_pwr == "precision":
+		_show_message("Rival used PRECISION", 2.0)
 	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)))
+	# _shoot resets _magnet_shot for a local arm; restore the peer's.
+	if peer_pwr == "magnet":
+		_magnet_shot = true
+		_magnet_colour = CarromRules.own_color(rules_state, peer_seat)
 
 ## Play a remote shot that arrived while the board was settling (see
 ## _on_remote_shot). Called at the end of _resolve_shot, once the
@@ -1657,6 +2424,12 @@ func _on_remote_aim(data: Dictionary) -> void:
 		return
 	if _striker == null or board_view == null:
 		return
+	# Dec 17 Time power: the shooter bought +10 s — adopt their longer
+	# clock so the authority never expires that turn early.
+	var ptime := float(data.get("ptime", 0.0))
+	if ptime > turn_time_left:
+		turn_time_left = ptime
+		turn_time_max = maxf(turn_time_max, ptime)
 	# A state ease in progress owns the piece positions — finish it
 	# first (it snaps to its targets), or it would drag the striker
 	# back toward the placed spot while the aim moves it.
@@ -1728,7 +2501,7 @@ func _maybe_send_aim(delta: float) -> void:
 		_aim_send_accum = 0.0
 		_aim_last_sent = {"pos": pos, "dir": dir, "power": power, "aiming": aiming}
 		_aim_broadcast_on = aiming
-		net.send_aim({"sx": pos.x, "sy": pos.y, "dx": dir.x, "dy": dir.y, "power": power, "aiming": aiming})
+		net.send_aim({"sx": pos.x, "sy": pos.y, "dx": dir.x, "dy": dir.y, "power": power, "aiming": aiming, "ptime": turn_time_left if _time_power_turn else 0.0})
 
 func _cancel_striker_glide() -> void:
 	_striker_glide_shot = {}
@@ -1823,12 +2596,13 @@ func _on_remote_state(data: Dictionary) -> void:
 	# it (2p frames are mirrored) before it becomes my rules.
 	rules_state = _translate_remote_rules(data["rules"])
 	is_break = bool(data["is_break"])
+	break_misses = int(data.get("break_misses", 0))
 	for i in range(mini(data["pieces"].size(), pieces.size())):
 		var sp: Dictionary = data["pieces"][i]
 		(pieces[i] as Dictionary)["active"] = bool(sp["active"])
 	_place_striker_for_turn()
 	# v8.4: the timer comes from the AUTHORITY's snapshot when it
-	# carries one (fixed 20 s online) — never the local striker's
+	# carries one (fixed 25 s online) — never the local striker's
 	# _shot_time(), which differed per phone.
 	if data.has("turn_time_max"):
 		turn_time_max = float(data["turn_time_max"])
@@ -2065,10 +2839,9 @@ func _process(delta: float) -> void:
 		_hint_timer -= delta
 		if _hint_timer <= 0.0:
 			_update_hint_swap()
-	# Power bar eases toward its target instead of snapping (smooth
-	# feel; the drag still sets the target directly, so aiming stays 1:1).
-	if _power_bar != null and _power_bar.visible:
-		_power_bar.value = lerpf(_power_bar.value, _power_target, minf(1.0, delta * 14.0))
+	# Power bar fill/colour are set directly from the pull in
+	# _set_power_bar (Dec 16) — no easing, so the fill he sees is
+	# the pull he has, never a lagging fraction behind his finger.
 	if phase == "place" and not result_shown:
 		# Turn timer (local player only in solo/tour; both seats online).
 		# v8.4: online, ONLY the authority runs the deciding timer.
@@ -2103,7 +2876,6 @@ func _process(delta: float) -> void:
 		# v8.5: broadcast my live aim/slide to the peer (online
 		# only) — the peer renders my aiming on the far side.
 		_maybe_send_aim(delta)
-	_update_timer_bar()
 	# v8.4: the authority re-sends its result every 2 s until the
 	# peer acks it (the relay is best-effort — a dropped result
 	# must not strand the peer on an unconfirmed win screen).
@@ -2202,41 +2974,132 @@ func _tick_timer(delta: float) -> void:
 		phase = "settling"
 		_resolve_shot(true)
 
+## Dec 18 (4-player matchmaking fallback), Dec 19 seat sides:
+## CarromAI geometry is written for the TOP baseline. A bot on
+## any other side plays the SAME shot choice in a rotated frame
+## — pieces rotated so its baseline becomes the top, then the
+## chosen striker spot + direction rotated back. Pure coordinate
+## change: shot choice, difficulty and human timeline are
+## identical on every seat. 4p seats go round the board (0
+## bottom, 1 right, 2 top, 3 left — physics.seat_side); the 2p
+## bot is the top seat (1) and needs no rotation.
+static func _ai_frame_side(seat: int, player_count: int) -> String:
+	return CarromPhysics.seat_side(seat, player_count)
+
+static func ai_frame_point(seat: int, pos: Vector2, player_count: int = 4) -> Vector2:
+	var d := pos - CarromPhysics.BOARD_CENTER
+	match _ai_frame_side(seat, player_count):
+		"left": # left -> top
+			return CarromPhysics.BOARD_CENTER + Vector2(-d.y, d.x)
+		"right": # right -> top
+			return CarromPhysics.BOARD_CENTER + Vector2(d.y, -d.x)
+		"bottom": # bottom -> top (180)
+			return CarromPhysics.BOARD_CENTER - d
+		_:
+			return pos
+
+static func ai_frame_dir(seat: int, dir: Vector2, player_count: int = 4) -> Vector2:
+	match _ai_frame_side(seat, player_count):
+		"left":
+			return Vector2(-dir.y, dir.x)
+		"right":
+			return Vector2(dir.y, -dir.x)
+		"bottom":
+			return -dir
+		_:
+			return dir
+
+## Inverse of ai_frame_point/dir: a top-frame point/direction back
+## onto the seat's own baseline.
+static func ai_unframe_point(seat: int, pos: Vector2, player_count: int = 4) -> Vector2:
+	var d := pos - CarromPhysics.BOARD_CENTER
+	match _ai_frame_side(seat, player_count):
+		"left":
+			return CarromPhysics.BOARD_CENTER + Vector2(d.y, -d.x)
+		"right":
+			return CarromPhysics.BOARD_CENTER + Vector2(-d.y, d.x)
+		"bottom":
+			return CarromPhysics.BOARD_CENTER - d
+		_:
+			return pos
+
+static func ai_unframe_dir(seat: int, dir: Vector2, player_count: int = 4) -> Vector2:
+	match _ai_frame_side(seat, player_count):
+		"left":
+			return Vector2(dir.y, -dir.x)
+		"right":
+			return Vector2(-dir.y, dir.x)
+		"bottom":
+			return -dir
+		_:
+			return dir
+
 func _run_ai(delta: float) -> void:
 	if _ai_stage == 0:
-		_ai_wait += delta
-		if _ai_wait >= 0.9:
-			_ai_wait = 0.0
-			var own := CarromRules.own_color(rules_state, 1 - local_seat)
-			_ai_shot = CarromAI.choose_shot(pieces, own, difficulty, rules_state, is_break, 1 - local_seat)
-			_ai_stage = 1
-	elif _ai_stage == 1:
-		# Slide the striker to the chosen x, then shoot.
-		var target_x: float = _ai_shot["striker_x"]
-		_striker["pos"].x = move_toward(_striker["pos"].x, target_x, 900.0 * delta)
-		# v8.5: the bot's aim is VISIBLE on its (top) side — the same
-		# orange arrow + dotted guide the player sees while aiming,
-		# from the bot's striker position, so the player watches the
-		# bot line the shot up instead of the striker just firing.
-		# _shoot clears the guide the moment the stroke starts.
-		var bdir: Vector2 = _ai_shot["dir"]
+		# Roll this shot + its human timeline once, then play it.
+		# Matchmaking/tour bots carry a real level: error fine-scales
+		# inside the tier by level (Dec 17). Direct BOT = tier only.
+		# Dec 18: in a 4-player fallback each seat is its own bot —
+		# own level, own difficulty, own baseline (rotated frame).
+		_ai_seat = int(rules_state["turn"])
+		var seat_diff := difficulty
+		var bot_level := opponent_level if (opponent_is_matchmaking_bot or mode == "tour") else -1
+		if player_count == 4 and bot_seats.has(_ai_seat):
+			var who: Dictionary = bot_seats[_ai_seat]
+			seat_diff = int(who.get("difficulty", difficulty))
+			bot_level = int(who.get("level", bot_level))
+		var own := CarromRules.own_color(rules_state, _ai_seat)
+		var frame_pieces: Array = pieces
+		var ai_framed := _ai_frame_side(_ai_seat, player_count) != "top"
+		if ai_framed:
+			frame_pieces = []
+			for pc in pieces:
+				var copy: Dictionary = (pc as Dictionary).duplicate()
+				copy["pos"] = ai_frame_point(_ai_seat, pc["pos"], player_count)
+				frame_pieces.append(copy)
+		_ai_shot = CarromAI.choose_shot(frame_pieces, own, seat_diff, rules_state, is_break, _ai_seat, bot_level)
+		# The plan slides along the top-frame x; the real striker
+		# spot/direction are unframed when the pose is applied.
+		var start_frame := ai_frame_point(_ai_seat, _striker["pos"], player_count)
+		_ai_plan = CarromAI.human_plan(_ai_shot, seat_diff, start_frame.x)
+		_ai_t = 0.0
+		_ai_stage = 1
+		return
+	_ai_t += delta
+	var pose := CarromAI.human_pose(_ai_plan, _ai_t)
+	_striker["pos"] = ai_unframe_point(_ai_seat,
+		Vector2(float(pose["x"]), CarromPhysics.baseline_y(1)), player_count) \
+		if _ai_frame_side(_ai_seat, player_count) != "top" else Vector2(float(pose["x"]), _striker["pos"].y)
+	# The bot searches like a person (Dec 17): thinks, slides the
+	# striker around considering spots, pauses, slides to the final
+	# spot with a small overshoot. Dec 18 (user): while the disc is
+	# moving side to side there are NO aim dots/arrow — the guide
+	# (same arrow + dots the player sees) shows only once the disc
+	# has settled at the aiming point, briefly, while the pull
+	# builds and the last small correction lands, then the shot.
+	# Never instant aim, never fixed timing — after the 10 s
+	# matchmaking wait nothing here should read as a bot.
+	# _shoot clears the guide the moment the stroke starts.
+	if bool(pose.get("guide_visible", false)):
+		var frame_dir: Vector2 = (_ai_shot["dir"] as Vector2).rotated(deg_to_rad(float(pose["angle_offset_deg"])))
+		var bdir := ai_unframe_dir(_ai_seat, frame_dir, player_count)
 		board_view.aim_visible = true
 		board_view.aim_from = _striker["pos"]
 		board_view.aim_dir = bdir
-		board_view.aim_power = float(_ai_shot["power"])
+		board_view.aim_power = float(_ai_shot["power"]) * float(pose["power_frac"])
 		board_view.aim_assist = false
-		board_view.pocket_glow = _lined_up_pocket(bdir)
-		if absf(_striker["pos"].x - target_x) < 2.0:
-			_ai_stage = 0
-			_shoot(_ai_shot["dir"], _ai_shot["power"], false)
-
-func _update_timer_bar() -> void:
-	if phase == "place" and not result_shown:
-		_timer_bar.visible = true
-		_timer_bar.max_value = turn_time_max
-		_timer_bar.value = turn_time_left
+		# Pocket glow only once really lined up, like a player's.
+		board_view.pocket_glow = _lined_up_pocket(bdir) if absf(float(pose["angle_offset_deg"])) < 1.5 else -1
 	else:
-		_timer_bar.visible = false
+		board_view.aim_visible = false
+		board_view.pocket_glow = -1
+	if bool(pose["done"]):
+		_ai_stage = 0
+		_ai_plan = {}
+		_striker["pos"] = ai_unframe_point(_ai_seat,
+			Vector2(float(_ai_shot["striker_x"]), CarromPhysics.baseline_y(1)), player_count) \
+			if _ai_frame_side(_ai_seat, player_count) != "top" else Vector2(float(_ai_shot["striker_x"]), _striker["pos"].y)
+		_shoot(ai_unframe_dir(_ai_seat, _ai_shot["dir"], player_count), _ai_shot["power"], false)
 
 # -------------------------------------------------------------------- result
 
@@ -2254,6 +3117,7 @@ func _cancel_unstarted_match() -> void:
 	# v10.1 match banner: the match is over before it started —
 	# the banner comes down with it.
 	_hide_match_banner()
+	_hide_match_hud() # Dec 17: clean result page, no match HUD
 	result_shown = true # block any later _show_result (e.g. a late opponent_left)
 	phase = "over"
 	# F5: a result must never leave the tree paused — the cancel
@@ -2288,12 +3152,39 @@ func _cancel_unstarted_match() -> void:
 	pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
 	home.pressed.connect(func() -> void: exit_to_home.emit())
 
+var _lose_delay_done := false
 func _show_result() -> void:
 	if result_shown:
+		return
+	# Dec 17 (user phone test): losing jumped straight to the Lose
+	# page. Hold the finished board for 1 second after a loss so
+	# the player sees the last pocket settle, THEN show the page.
+	# result_shown blocks duplicates during the hold; the timer
+	# re-enters once. Wins/draws/phantom cancels are untouched.
+	if not _lose_delay_done and int(rules_state.get("winner", -1)) >= 0 \
+			and CarromRules.team_of(rules_state, int(rules_state["winner"])) != CarromRules.team_of(rules_state, local_seat) \
+			and not (mode == "online" and not _any_real_shot):
+		_lose_delay_done = true
+		result_shown = true
+		phase = "over"
+		# Dec 18 check-everything: the match is finished and the
+		# stake settled NOW, not after the hold — clear the
+		# unsettled record and take the HUD/banner down at once
+		# (board stays visible for the hold; a kill during the
+		# hold must not refund a lost stake at next launch).
+		Save.pending_stake = 0
+		_hide_match_banner()
+		_hide_match_hud()
+		_show_message("Opponent wins — result in a moment…", 1.0)
+		get_tree().create_timer(1.0).timeout.connect(func() -> void:
+			if is_instance_valid(self):
+				result_shown = false
+				_show_result())
 		return
 	# v10.1 match banner: the result screen is up — the banner
 	# comes down (it must never sit over the result popup).
 	_hide_match_banner()
+	_hide_match_hud() # Dec 17: clean result page, no match HUD
 	# v8 phantom-win fix: an online result with no real shot ever
 	# played is a match that never started (opponent never joined /
 	# never moved, forfeit before the first stroke, opponent left
@@ -2416,12 +3307,15 @@ func _show_result() -> void:
 		if won:
 			Save.solo_wins += 1
 	elif won:
-		if mode == "tour":
+		# Dec 18: a World Tour stage win counts whoever filled the
+		# other seat after the 10 s search — a real player (mode
+		# online) or the disguised bot (mode tour + matchmaking
+		# identity). Stage unlocks must never stall on that.
+		if tour_stage_id != "":
 			Save.tour_wins += 1
-			# v10-tourpass: record the win on the stage it was won on
-			# (drives later stage unlocks + the per-stage progress).
-			if tour_stage_id != "":
-				TourStages.record_stage_win(tour_stage_id)
+			TourStages.record_stage_win(tour_stage_id)
+		elif mode == "tour" and not opponent_is_matchmaking_bot:
+			Save.tour_wins += 1
 		else:
 			Save.online_wins += 1
 		_pot_pending = my_share
@@ -2434,18 +3328,24 @@ func _show_result() -> void:
 	elif is_draw:
 		coins_earned = my_share # refund of own stake
 	# v11 match points (§4, per-coin formula): 10 pts per OWN coin
-	# pocketed + 25 for a covered queen + 50 win bonus. Computed
-	# BEFORE the XP line — points FEED the XP/level system, so an
-	# online match's XP is the base XP + the points earned. Solo/tour
-	# pay no points (and no XP from points), like they pay no coins.
+	# pocketed + 25 for a covered queen + 50 win bonus. Points are
+	# paid wherever the match shows as online (real online AND the
+	# matchmaking bot). Dec 17 (user 08:47): XP follows the same
+	# line (_earns_xp = _shows_as_online) — real online and the
+	# matchmaking bot both earn base + win/queen + points XP and
+	# level progress; only direct Bot/Freestyle earn 0 XP
+	# (Dec 18: World Tour searches like matchmaking, so it earns).
 	var mp_earned := 0
-	if mode == "online":
+	if _shows_as_online():
 		mp_earned = MatchPoints.points_for_coins(_my_coins_pocketed, local_covered_queen, won)
 		Save.match_points += mp_earned
 		if is_draw:
 			Save.online_draws += 1
-	var xp_earned := Save.XP_PER_MATCH + (Save.XP_PER_WIN if won else 0) + (Save.XP_PER_QUEEN if local_covered_queen else 0) + mp_earned
-	var new_level := Save.add_xp(xp_earned)
+	var xp_earned := 0
+	if _earns_xp():
+		xp_earned = Save.XP_PER_MATCH + (Save.XP_PER_WIN if won else 0) + (Save.XP_PER_QUEEN if local_covered_queen else 0) + mp_earned
+	last_result_xp = xp_earned
+	var new_level := Save.add_xp(xp_earned) if xp_earned > 0 else 0
 	Save.add_coins(coins_earned)
 	Save.matches_played += 1
 	if won:
@@ -2483,395 +3383,85 @@ func _show_result() -> void:
 		"match_points": mp_earned,
 		"match_points_total": Save.match_points,
 	})
-	# Interstitial policy: only after every 3rd match.
-	var show_ad := Save.interstitial_counter % AdsConfig.INTERSTITIAL_EVERY_N_MATCHES == 0
-	if won:
-		_show_premium_win(my_share, pot, xp_earned, new_level, winner, mp_earned)
-	else:
-		var lines: Array = []
-		if mode == "solo":
-			lines.append("Practice loss — no coins lost.")
-		elif is_draw:
-			lines.append("Draw — your stake ◉ %d refunded" % your_stake)
-		else:
-			if player_count == 4:
-				lines.append("Your team lost — the pot ◉ %d goes to the other team" % pot)
-			else:
-				lines.append("Your stake ◉ %d  •  Opponent stake ◉ %d" % [your_stake, opp_stake])
-				if mode == "tour":
-					lines.append("World Tour loss — %s wins your stake ◉ %d" % [opponent_name, your_stake])
-				else:
-					lines.append("Online loss — you lost your stake ◉ %d" % your_stake)
-		lines.append("XP: +%d" % xp_earned)
-		if mode == "online":
-			lines.append(MatchPoints.result_line(mp_earned, Save.match_points))
-		if new_level > 0:
-			lines.append("LEVEL UP! Now Lv %d · %s" % [new_level, Save.rank_name()])
-		if winner >= 0:
-			lines.append("Board score: %d" % CarromRules.board_score(rules_state, winner))
-		if rules_state.get("lose_reason", "") != "":
-			lines.append("Reason: %s" % String(rules_state["lose_reason"]).replace("_", " "))
-		var pop: Dictionary = UiKit.popup_window("DRAW" if is_draw else "You Lost", Vector2(560, 560))
-		_hud.add_child(pop["dim"])
-		var box: VBoxContainer = pop["box"]
-		box.add_child(UiKit.body_label("\n".join(lines), 24))
-		var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
-		var home := UiKit.dark_button("HOME", 26)
-		# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
-		again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		again.custom_minimum_size = Vector2(420, 96)
-		home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		home.custom_minimum_size = Vector2(420, 96)
-		box.add_child(again)
-		box.add_child(home)
-		pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
-		home.pressed.connect(func() -> void: exit_to_home.emit())
-		again.pressed.connect(func() -> void: rematch_requested.emit())
-	if show_ad:
-		Ads.maybe_show_interstitial()
-
-## Premium win screen (v6, redesigned v10): fireworks burst on win, the
-## amount BIG and beautiful in the centre, TWO BIG chunky 3D buttons —
-## (1) COLLECT with the winnings total BIG in the middle, (2) WATCH 2
-## ADS to DOUBLE the winnings. The pot is HELD (not credited) until the
-## player collects, doubles, or leaves the screen — leaving without
-## collecting credits the base pot, so coins are never lost.
-## Pot 0 (stake 0, or a friendly match): NEVER a bare "◉ 0" — the big
-## button is the earn path instead (WATCH 2 ADS -> EARN the next two
-## ladder steps). The stake line shows no numbers at all when the pot
-## is 0. Clean-UI rule: no duplicate buttons — the old solo "PRACTICE
-## WIN / TAP TO CONTINUE" button is gone (it duplicated REMATCH).
-func _show_premium_win(my_share: int, pot: int, xp_earned: int, new_level: int, winner: int, mp_earned: int = 0) -> void:
-	_earn_mode = false
-	var has_pot := _is_staked_mode() and my_share > 0
-	var pop_size := Vector2(620, 780) if has_pot or not _is_staked_mode() else Vector2(620, 660)
-	var pop: Dictionary = UiKit.popup_window("MATCH RESULT", pop_size)
-	_result_pop = pop
-	_hud.add_child(pop["dim"])
-	var box: VBoxContainer = pop["box"]
-	# Merge fix (2026-12-03): the v9 winner additions (stage row +
-	# avatar row + mode label) pushed this popup's content to ~1005 px
-	# and the HOME button was cut off at the 1280 edge (render-measured).
-	# Tighten the gaps so the whole screen fits 720x1280 with slack.
-	box.add_theme_constant_override("separation", 6)
-	# Fireworks over the whole screen (mouse-transparent, so the win
-	# buttons underneath keep working).
-	_fireworks = Fireworks.new()
-	UiKit.full_rect(_fireworks)
-	_hud.add_child(_fireworks)
-	_fireworks.start_celebration()
-	# v9-match: stage badge on top — small shield (own drawing) +
-	# stage name text.
-	var stage_row := HBoxContainer.new()
-	stage_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	stage_row.add_theme_constant_override("separation", 10)
-	box.add_child(stage_row)
-	var shield := ShieldBadge.new()
-	shield.name = "StageShield"
-	stage_row.add_child(shield)
-	var stage_l := Label.new()
-	stage_l.name = "StageName"
-	stage_l.text = _stage_name()
-	stage_l.add_theme_font_size_override("font_size", 22)
-	stage_l.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	stage_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	stage_row.add_child(stage_l)
-	var big := Label.new()
-	big.text = "★ WINNER ★"
-	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	big.add_theme_font_size_override("font_size", 44)
-	big.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	big.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	big.add_theme_constant_override("shadow_offset_x", 3)
-	big.add_theme_constant_override("shadow_offset_y", 3)
-	box.add_child(big)
-	# v9-match: winner + opponent avatars under the gold "Winner" —
-	# a small chat-bubble badge rides on the winner's avatar, a
-	# green add-friend badge on the opponent's.
-	var av_row := HBoxContainer.new()
-	av_row.name = "WinnerAvatars"
-	av_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	av_row.add_theme_constant_override("separation", 64)
-	box.add_child(av_row)
-	var win_cell := VBoxContainer.new()
-	win_cell.add_theme_constant_override("separation", 4)
-	av_row.add_child(win_cell)
-	# Look pass (v10.1): the tag used to read "Winner" directly under
-	# the big "★ WINNER ★" title — a stutter. Both cells now carry the
-	# player's NAME on top and their role underneath, so the avatars
-	# stay level and "Winner" appears once as the role caption.
-	var win_tag := Label.new()
-	win_tag.name = "WinnerTag"
-	win_tag.text = Save.player_name
-	win_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	win_tag.add_theme_font_size_override("font_size", 20)
-	win_tag.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	win_cell.add_child(win_tag)
-	win_cell.add_child(_avatar_with_badge(Save.player_name.substr(0, 1).to_upper(), "CHAT", Color(0.15, 0.15, 0.15)))
-	var win_name := Label.new()
-	win_name.text = "Winner"
-	win_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	win_name.add_theme_font_size_override("font_size", 18)
-	win_name.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	win_cell.add_child(win_name)
-	var opp_cell := VBoxContainer.new()
-	opp_cell.add_theme_constant_override("separation", 4)
-	av_row.add_child(opp_cell)
-	var opp_tag := Label.new()
-	opp_tag.name = "OppTag"
-	opp_tag.text = opponent_name
-	opp_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	opp_tag.add_theme_font_size_override("font_size", 20)
-	opp_tag.add_theme_color_override("font_color", UiKit.MUTED)
-	opp_cell.add_child(opp_tag)
-	opp_cell.add_child(_avatar_with_badge(opponent_name.substr(0, 1).to_upper(), "+", Color(0.20, 0.70, 0.30)))
-	var opp_sub := Label.new()
-	opp_sub.text = "Opponent"
-	opp_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	opp_sub.add_theme_font_size_override("font_size", 18)
-	opp_sub.add_theme_color_override("font_color", UiKit.MUTED)
-	opp_cell.add_child(opp_sub)
-	# v10-social: the green "+" badge is now a working button in a
-	# 2-player online match with a known opponent id — it sends a
-	# friend request to this opponent. Bot / tour / 4-player / LAN
-	# have no single online opponent id, so there the badge stays
-	# visual-only and no button is shown.
-	if _opponent_account_id() != "":
-		_add_friend_button = UiKit.dark_button("+ ADD FRIEND", 18)
-		_add_friend_button.custom_minimum_size = Vector2(0, 52)
-		_add_friend_button.pressed.connect(_on_add_friend_pressed)
-		opp_cell.add_child(_add_friend_button)
-		_refresh_add_friend_button()
-	# Win-screen honesty: a forfeit win used to look identical to a clean
-	# win. When the loser forfeited (rules_state["lose_reason"] is set),
-	# say so plainly, naming the opponent — mirroring the lose screen's
-	# "Reason:" line. Clean wins (lose_reason == "") show nothing here.
-	# Look pass (v10.1): these status lines (forfeit reason, stake
-	# lines, "Practice win — no coins earned.") were left-aligned
-	# body_labels in an otherwise centred popup — the one line hugged
-	# the panel's left edge. Centred like everything else around them.
-	var status_line: Callable = func(text: String) -> void:
-		var l := UiKit.body_label(text, 18)
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		box.add_child(l)
-	var lose_reason := String(rules_state.get("lose_reason", ""))
-	if lose_reason != "":
-		var reason_text := ""
-		# 4p: opponent_name is the PARTNER's name (setup_4p), and the
-		# forfeiter's seat is not recorded in rules_state — so name the
-		# other team, not a person. 2p: the forfeiter is the opponent.
-		if lose_reason == "last_coin_queen_on_board":
-			if player_count == 4:
-				reason_text = "You win — the other team pocketed their last coin with the queen still on the board."
-			else:
-				reason_text = "You win — %s pocketed their last coin with the queen still on the board." % opponent_name
-		elif lose_reason == "pocketed_opponent_last":
-			if player_count == 4:
-				reason_text = "You win — the other team pocketed your team's last coin."
-			else:
-				reason_text = "You win — %s pocketed your last coin." % opponent_name
-		elif lose_reason == "timeout_forfeit":
-			# v8.4: the authority's decision — the opponent ran out of
-			# time twice in a row (consecutive timeouts, no shot).
-			if player_count == 4:
-				reason_text = "You win — the other team ran out of time twice."
-			else:
-				reason_text = "You win — %s ran out of time twice." % opponent_name
-		elif lose_reason == "opponent_left":
-			if player_count == 4:
-				reason_text = "You win — a player on the other team left the match."
-			else:
-				reason_text = "You win — %s left the match." % opponent_name
-		else:
-			reason_text = "You win — %s (%s)." % [opponent_name, lose_reason.replace("_", " ")]
-		status_line.call(reason_text)
-	if _is_staked_mode():
-		if my_share > 0:
-			if player_count == 4:
-				status_line.call("Your team wins!  Pot ◉ %d (4 stakes) — your team's half ◉ %d" % [pot, my_share])
-			else:
-				# v8.4: named per-player stake lines + the pot total —
-				# "Your stake ◉ 100 + Opponent stake ◉ 100" never said
-				# WHO put in what, and the pot total was not shown.
-				status_line.call("You put in ◉ %d — %s" % [your_stake, Save.player_name])
-				status_line.call("%s put in ◉ %d" % [opponent_name, opp_stake])
-				status_line.call("Pot ◉ %d — winner takes all" % pot)
-			if mode == "tour":
-				# The opponent is a computer — say so right on the win screen.
-				status_line.call("World Tour — you beat %s" % opponent_name)
-		else:
-			# Stake 0: a friendly match — no numbers at all, never ◉ 0.
-			if mode == "tour":
-				status_line.call("World Tour — you beat %s (friendly match, no stake)" % opponent_name)
-			elif player_count == 4:
-				status_line.call("Friendly doubles — no stakes.")
-			else:
-				status_line.call("Friendly match — no stake.")
-	else:
-		status_line.call("Practice win — no coins earned.")
-	# Button 1 — COLLECT (staked, pot > 0): the TOTAL big in the middle.
-	if _is_staked_mode():
-		if my_share > 0:
-			var collect := _stacked_button([
-				{"text": "◉ %d" % my_share, "size": 48, "color": Color(0.12, 0.10, 0.02)},
-				{"text": "TAP TO COLLECT", "size": 20, "color": Color(0.12, 0.10, 0.02)}], "gold")
-			_collect_button = collect["button"]
-			_collect_amount_label = collect["labels"][0]
-			_collect_button.pressed.connect(_on_collect_pot)
-			box.add_child(_collect_button)
-			# Button 2 — DOUBLE (only when there is a pot to double).
-			var dbl := _stacked_button([
-				{"text": "WATCH 2 ADS", "size": 26, "color": Color(1, 1, 1)},
-				{"text": "DOUBLE TO ◉ %d" % (my_share * 2), "size": 36, "color": UiKit.GOLD_LIGHT}], "purple")
-			_double_button = dbl["button"]
-			_double_button.pressed.connect(_on_double_pressed)
-			box.add_child(_double_button)
-			_double_amount_label = dbl["labels"][1] # "DOUBLE TO ◉ N" line
-			_double_label = UiKit.muted_label("2 ads double your winnings — each ad also pays the ad ladder.", 17)
-			_double_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			# v10 launch (render fix): this line is ~470 px and the XP
-			# line below wider still — without wrapping, the widest
-			# label forces the popup wider than 620 and its right edge
-			# runs off the screen. Wrap so the popup stays centred.
-			_double_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			box.add_child(_double_label)
-		else:
-			# Pot 0: no COLLECT, no DOUBLE — ONE big earn button. Two
-			# ads pay the next two ladder steps (the amount shown).
-			_earn_mode = true
-			_earn_coins_before = Save.ad_coins_today
-			var first := Save.ad_next_reward()
-			if first > 0:
-				var earn_amount := first + Save.ad_reward_at(Save.ad_count_today + 1)
-				var earn := _stacked_button([
-					{"text": "WATCH 2 ADS", "size": 26, "color": Color(1, 1, 1)},
-					{"text": "EARN ◉ %d" % earn_amount, "size": 36, "color": UiKit.GOLD_LIGHT}], "pink")
-				_double_button = earn["button"]
-				_double_button.pressed.connect(_on_double_pressed)
-				box.add_child(_double_button)
-				_double_label = UiKit.muted_label("Two ads pay the ad ladder twice — no stake needed.", 17)
-				_double_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				_double_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				box.add_child(_double_label)
-			else:
-				var capped := UiKit.muted_label("Ad limit reached today — come back tomorrow for ad coins.", 17)
-				capped.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				box.add_child(capped)
-	else:
-		# v8: a solo win pays no coins — but the player may watch ONE ad
-		# to earn the ladder amount (same ladder as the FREE COINS panel).
-		# The ladder itself is paid by Main's rewarded handler; this
-		# button is only the offer. Capped days show "come back tomorrow".
-		var earn_amount := Save.ad_next_reward()
-		if earn_amount > 0:
-			var earn := _stacked_button([
-				{"text": "WATCH 1 AD", "size": 26, "color": Color(1, 1, 1)},
-				{"text": "EARN ◉ %d" % earn_amount, "size": 36, "color": UiKit.GOLD_LIGHT}], "pink")
-			_solo_earn_button = earn["button"]
-			_solo_earn_label = earn["labels"][1]
-			_solo_earn_button.pressed.connect(_on_solo_earn_pressed)
-			box.add_child(_solo_earn_button)
-			var earn_note := UiKit.muted_label("One ad pays the current ladder amount.", 17)
-			earn_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(earn_note)
-		else:
-			var capped := UiKit.muted_label("Ad limit reached today — come back tomorrow for ad coins.", 17)
-			capped.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(capped)
-	# v8.4: an online win the authority has not confirmed yet holds
-	# its pot — COLLECT / DOUBLE stay disabled until the authoritative
-	# result arrives (see _confirm_result). The buttons enable then;
-	# the exit backstop still cannot credit until confirmation either.
-	if mode == "online" and net != null and not _result_confirmed:
-		if _collect_button != null:
-			_collect_button.disabled = true
-		if _double_button != null:
-			_double_button.disabled = true
-		if _double_label != null:
-			_double_label.text = "Waiting for result confirmation…"
-	# v8.4: balance + cloud-sync lines, filled in by _on_collect_pot
-	# (and the double path) — the old screen never showed the balance
-	# change, so a collect looked like nothing happened.
-	_balance_label = UiKit.muted_label("", 18)
-	_balance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_balance_label)
-	_sync_label = UiKit.muted_label("", 17)
-	_sync_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_sync_label)
-	_sync_retry_button = UiKit.dark_button("RETRY SYNC", 20)
-	_sync_retry_button.visible = false
-	_sync_retry_button.pressed.connect(_retry_cloud_sync)
-	box.add_child(_sync_retry_button)
-	# Info line: XP / level / board score / match points.
-	var info := "XP: +%d" % xp_earned
-	if mode == "online":
-		info += "  •  " + MatchPoints.result_line(mp_earned, Save.match_points)
+	# Dec 16 (user): the OLD purple/pink MATCH RESULT window (and
+	# the old YOU LOST popup) must not appear anywhere — after a Bot
+	# match or any match the player lands DIRECTLY on the already-
+	# built Win page / proper Lose window (Main's WinLoseFlow),
+	# with the result info carried over so everything stays visible.
+	# No every-3rd interstitial here any more: closing that window
+	# with X/HOME/CONTINUE always plays the long interstitial.
+	# Dec 17: the Win/Lose line names the mode and the XP earned.
+	# Bot/Freestyle/World Tour say why it is 0; a match shown as
+	# online (real or matchmaking bot) shows Mode: Online and its
+	# normal XP, name only, nothing revealing.
+	var xp_text := "XP +%d" % xp_earned
+	if xp_earned == 0 and not opponent_is_matchmaking_bot:
+		xp_text += " — online matches only"
+	var info_parts: Array = [_result_mode_label(), xp_text]
 	if new_level > 0:
-		info += "  •  LEVEL UP! Now Lv %d · %s" % [new_level, Save.rank_name()]
-	if winner >= 0:
-		info += "  •  Board score: %d" % CarromRules.board_score(rules_state, winner)
-	var info_l := UiKit.muted_label(info, 18)
-	info_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	# v10 launch (render fix): with XP + match points + a level-up
-	# this line is ~645 px in-game — wider than the 620 popup — so
-	# it forced the popup wider and its right edge off the screen.
-	# Wrap it instead; the popup stays centred and on-screen.
-	info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(info_l)
-	# v9-match: mode label at the bottom of the win screen.
-	var mode_l := UiKit.muted_label(_mode_label_text(), 18)
-	mode_l.name = "ModeLabel"
-	mode_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(mode_l)
-	# v10 launch: our name on the winner screen, under the mode line.
-	var brand_l := BmsBrand.brand_label(18)
-	brand_l.name = "BrandLabel"
-	box.add_child(brand_l)
-	var again := UiKit.gold_button("REMATCH" if mode == "solo" else "FIND REMATCH", 28)
-	var home := UiKit.dark_button("HOME", 26)
-	# Dec 7 (boss): thin long buttons -> the Disc Pool size, 420x96 centred.
-	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	again.custom_minimum_size = Vector2(420, 96)
-	home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	home.custom_minimum_size = Vector2(420, 96)
-	box.add_child(again)
-	box.add_child(home)
-	pop["close"].pressed.connect(func() -> void: _exit_result_home())
-	home.pressed.connect(func() -> void: _exit_result_home())
-	again.pressed.connect(func() -> void: _exit_result_rematch())
+		info_parts.append("LEVEL UP! Lv %d" % new_level)
+	if String(rules_state.get("lose_reason", "")) == "pieces_only_no_queen_cover":
+		info_parts.append("Bot cleared pieces without covering the Red")
+	elif String(rules_state.get("lose_reason", "")) == "last_coin_queen_on_board":
+		info_parts.append("Last coin before the Red was covered")
+	# Dec 19 (user): 4P win — name the pot and YOUR share on the Win
+	# page, so the maths is plain: 4 x 500 = pot 2000, each winning
+	# partner is credited 1000 (balance rises 500 net, the entry was
+	# already paid at board open). Replaces the board-score part in
+	# this case so the line keeps its length and never clips.
+	if won and player_count == 4 and _is_staked_mode() and pot > 0:
+		info_parts.append("Pot ◉%d, your share ◉%d" % [pot, my_share])
+	elif winner >= 0:
+		info_parts.append("Official board score %d" % CarromRules.board_score(rules_state, winner))
+	if is_draw:
+		info_parts.append("Draw — stake refunded")
+	# Solo loss needs no extra part: "Mode: Practice" + entry fee
+	# 0 on the Lose window already say no coins were lost, and the
+	# longer line clipped at the window edge (Dec 17 eye check).
+	last_result_info = "  •  ".join(info_parts)
+	_exit_result_home()
+
+## Dec 16 (user): the old purple/pink MATCH RESULT premium-win
+## window is DELETED — a win lands directly on the built Win page
+## (see _show_result). Its COLLECT/DOUBLE helpers below stay only
+## for the held-pot bookkeeping (_collect_pot_if_pending etc.).
 
 ## v9-match: stage name for the win screen's shield badge.
 ## v10-tourpass: a tour match ON a stage shows that stage's name
 ## (with the pot, like the online line) — a tour match with no stage
 ## keeps the plain "World Tour".
 func _stage_name() -> String:
-	if mode == "tour":
-		if tour_stage_id != "":
-			var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
-			if not stage.is_empty():
-				if your_stake + opp_stake > 0:
-					return "%s  •  ◉ %d pot" % [String(stage.get("name", "World Tour")), your_stake + opp_stake]
-				return String(stage.get("name", "World Tour"))
+	var pot := Stakes.pot_4p(stakes4) if player_count == 4 else your_stake + opp_stake
+	if tour_stage_id != "":
+		var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
+		if not stage.is_empty():
+			if pot > 0:
+				return "%s  •  ◉ %d pot" % [String(stage.get("name", "World Tour")), pot]
+			return String(stage.get("name", "World Tour"))
 		return "World Tour"
-	if mode == "online":
-		if your_stake + opp_stake > 0:
-			return "Online Match  •  ◉ %d pot" % (your_stake + opp_stake)
+	if mode == "tour" and not opponent_is_matchmaking_bot:
+		return "World Tour" # stage-less plain tour board
+	if _shows_as_online():
+		if pot > 0:
+			return "Online Match  •  ◉ %d pot" % pot
 		return "Online Match"
 	return "Practice Match"
 
 ## v9-match: mode label for the bottom of the win screen.
 ## v10 Disc Pool: the label names the game mode, so a Disc Pool win
 ## never reads as a Classic one.
-## v10-tourpass: a staged tour match names its stage here too.
+## Dec 18: a staged World Tour match names its stage here too —
+## opponent name only, never BOT, real or disguised alike.
 func _mode_label_text() -> String:
 	var gm := "Disc Pool" if _is_discpool() else "Classic"
-	if mode == "tour":
-		if tour_stage_id != "":
-			var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
-			if not stage.is_empty():
-				return "Mode: World Tour — %s  •  %s  •  vs %s" % [String(stage.get("name", "World Tour")), gm, opponent_name]
+	if tour_stage_id != "":
+		var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
+		if not stage.is_empty():
+			return "Mode: World Tour — %s  •  %s  •  vs %s" % [String(stage.get("name", "World Tour")), gm, opponent_name]
 		return "Mode: World Tour  •  %s  •  vs %s" % [gm, opponent_name]
-	if mode == "online":
+	if mode == "tour" and not opponent_is_matchmaking_bot:
+		return "Mode: World Tour  •  %s  •  vs %s" % [gm, opponent_name]
+	if _shows_as_online():
 		return "Mode: Online  •  %s  •  %d Players" % [gm, player_count]
 	return "Mode: Practice  •  %s  •  vs %s" % [gm, opponent_name]
 
@@ -2881,29 +3471,19 @@ func _mode_label_text() -> String:
 ## green "+" add-friend for the opponent. v10-social: the opponent's
 ## badge is backed by a real "+ ADD FRIEND" button below it (2-player
 ## online only — see _show_result); the badge itself stays visual.
-func _avatar_with_badge(initial: String, badge_text: String, badge_bg: Color) -> Control:
+func _avatar_with_badge(initial: String, badge_text: String, badge_bg: Color, level: int = 1, world_rank: int = 0) -> Control:
 	var wrap := Control.new()
 	# Merge fix (2026-12-03): 64 px, not 76 — the v9 avatar row was
 	# part of why the win popup overflowed 720x1280 (HOME cut off).
 	wrap.custom_minimum_size = Vector2(64, 64)
 	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var av := PanelContainer.new()
-	av.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 32, 2))
-	av.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	av.offset_left = 6
-	av.offset_top = 6
-	av.offset_right = 58
-	av.offset_bottom = 58
-	av.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	wrap.add_child(av)
-	var il := Label.new()
-	il.text = initial
-	il.add_theme_font_size_override("font_size", 26)
-	il.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-	il.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	il.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	il.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	av.add_child(il)
+	# Dec 16 (user): round profile frame at this player's level
+	# tier here too (was a plain gold disc).
+	var av := _framed_avatar(initial, 52.0, {}, level, world_rank)
+	var av_holder: Control = av[0]
+	av_holder.position = Vector2(6, 6)
+	av_holder.size = Vector2(52, 52)
+	wrap.add_child(av_holder)
 	var badge := PanelContainer.new()
 	badge.add_theme_stylebox_override("panel", UiKit.panel_style(badge_bg, Color(1, 1, 1, 0.7), 14, 2))
 	badge.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -3024,6 +3604,7 @@ func apply_server_settlement(data: Dictionary) -> void:
 ## used by COLLECT and by every exit path, so coins are never lost).
 func _collect_pot_if_pending() -> void:
 	if _pot_pending > 0 and not _pot_credited:
+		last_result_credited = _pot_pending
 		Save.add_coins(_pot_pending)
 		_pot_credited = true
 		_pot_pending = 0
@@ -3130,6 +3711,7 @@ func on_double_ad_watched() -> void:
 		# the win screen and the tests) — 2 ads double the SETTLED pot
 		# (which a server settlement may already have re-priced).
 		var doubled := Stakes.doubled_winnings(_pot_pending, _double_ads)
+		last_result_credited = doubled
 		var before := Save.coins
 		_pot_credited = true
 		_pot_pending = 0
@@ -3190,9 +3772,15 @@ func _exit_result_home() -> void:
 	# again before the home screen is built).
 	_hide_match_banner()
 	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
+		last_result_unconfirmed = true
 		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
-	else:
-		_collect_pot_if_pending()
+	elif _pot_pending > 0 and not _pot_credited:
+		# Dec 15 (user): the Win page rewards are tap-to-claim, so a
+		# still-held pot is handed to Main's Win page UNPAID and the
+		# coins pedestal credits exactly that amount on tap (leaving
+		# the Win page claims it too). Save.pending_pot already holds
+		# it, so a kill before claiming still recovers it next match.
+		last_result_held = _pot_pending
 	exit_to_home.emit()
 
 func _exit_result_rematch() -> void:
@@ -3201,43 +3789,453 @@ func _exit_result_rematch() -> void:
 	# (main._clear frees this node before the new match is built).
 	_hide_match_banner()
 	if _pot_pending > 0 and mode == "online" and net != null and not _result_confirmed:
+		last_result_unconfirmed = true
 		_show_message("Winnings held until the result is confirmed — they will be recovered at your next match.", 3.0)
 	else:
+		# Rematch skips the Win page, so pay everything here: the
+		# held pot plus the same small gem amount the Win page
+		# would have shown (gems_for_pot), each exactly once.
 		_collect_pot_if_pending()
+		if last_result_won and not _gems_credited:
+			_gems_credited = true
+			var g := WinLoseFlow.gems_for_pot(last_result_pot)
+			if g > 0:
+				Save.add_gems(g)
 	rematch_requested.emit()
 
 # ---------------------------------------------------------------------- HUD
 
 ## Dec 14: profile photo inside the user's gold frame — used for
 ## both players at the top of the gameplay screen.
-func _framed_avatar(initial: String, px: float) -> Array:
+func _framed_avatar(initial: String, px: float, identity: Dictionary = {}, level: int = 1, world_rank: int = 0) -> Array:
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(px, px)
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var disc := Panel.new()
+	disc.name = "FramePhoto" # centred in the frame hole by overlay
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.35, 0.06, 0.10)
 	sb.set_corner_radius_all(int(px * 0.5))
 	disc.add_theme_stylebox_override("panel", sb)
-	disc.position = Vector2(px, px) * 0.14
-	disc.size = Vector2(px, px) * 0.72
+	var pr := ProfileFrame.photo_rect(level, world_rank, Vector2(px, px))
+	disc.position = pr.position
+	disc.size = pr.size
 	holder.add_child(disc)
+	# Dec 17: cartoon icon / Google / uploaded photo inside the
+	# supplied frame; initial only when no picture is known.
+	var pic := TextureRect.new()
+	pic.texture = RoyalUi.avatar_texture(String(identity.get("avatar_id", "")))
+	pic.name = "FramePhoto"
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pic.position = pr.position
+	pic.size = pr.size
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.visible = pic.texture != null
+	holder.add_child(pic)
 	var lab := Label.new()
-	lab.text = initial
-	lab.add_theme_font_size_override("font_size", int(px * 0.42))
+	lab.text = "" if pic.visible else initial
+	lab.add_theme_font_override("font", RoyalUi.FONT)
+	lab.add_theme_font_size_override("font_size", int(px * 0.36))
 	lab.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lab.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.add_child(lab)
 	var frame := TextureRect.new()
-	frame.texture = preload("res://art/royal/profile_frame.png")
+	frame.texture = ProfileFrame.texture_for(level, world_rank)
 	frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	frame.stretch_mode = TextureRect.STRETCH_SCALE
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(frame)
-	return [holder, lab]
+	# Dec 16 (user): frame tier by THIS player's level (the bot
+	# wears its own level's frame, name only). Flag stays on top.
+	var overlay := ProfileFrame.apply(frame, holder, level, world_rank)
+	if identity.has("flag_stripes"):
+		# Small country flag beside the profile pic (user).
+		RoyalUi.flag_badge(holder, Rect2(-4, px - 20, 34, 22),
+			identity["flag_stripes"], bool(identity.get("flag_vertical", false)),
+			String(identity.get("flag_kind", "")))
+	return [holder, lab, overlay, pic]
+
+## Dec 16 (user): tapping a profile pic in the match opens a
+## SMALL centred window with that player's details — level, XP,
+## matches played, wins, achievements — every line centred, with
+## a close button (red X + CLOSE + tap outside). The match is NOT
+## paused (online timer stays fair); the dim blocks board input
+## while the window is open. My details are the real Save numbers.
+## A bot persona (matchmaking fallback / BOT / tour) shows stats
+## derived from its own XP + level, consistent for that persona.
+## A real online opponent only shares name + level with us today,
+## so the rest honestly reads "—" instead of invented numbers.
+func _make_avatar_tappable(holder: Control, who: String) -> void:
+	var tap := Button.new()
+	tap.name = "ProfileTapOpp" if who == "opp" else "ProfileTapMe"
+	tap.flat = true
+	tap.focus_mode = Control.FOCUS_NONE
+	tap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Slightly bigger touch target than the 58 px pic itself.
+	tap.offset_left = -10
+	tap.offset_top = -10
+	tap.offset_right = 10
+	tap.offset_bottom = 10
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		tap.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	tap.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	tap.pressed.connect(func() -> void: _show_profile_popup(who))
+	holder.add_child(tap)
+
+func _achievement_lines(matches: int, wins: int, queens: int,
+		best_streak: int, coins_pocketed: int) -> Array:
+	var out: Array = []
+	if best_streak >= 3:
+		out.append("★ Hat-Trick — %d wins in a row" % best_streak)
+	if queens > 0:
+		out.append("★ Pocket the Queen ×%d" % queens)
+	if wins >= 1:
+		out.append("★ First Win")
+	if matches >= 1:
+		out.append("★ First Flick")
+	if coins_pocketed > 0:
+		out.append("★ Sharpshooter — %d coins pocketed" % coins_pocketed)
+	if out.is_empty():
+		out.append("No achievements yet")
+	return out
+
+## Plausible, stable stats for a bot persona from its XP: about
+## 115 XP a match (100 a match + win/queen bonuses), win rate in
+## the 42–59% band, same numbers every time this persona is tapped.
+func _persona_stats(seed_text: String, xp: int) -> Dictionary:
+	var h := absi(seed_text.hash())
+	var matches := maxi(1, int(round(float(xp) / 115.0)) + (h % 5) - 2)
+	var win_pct := 42 + (h / 7) % 18
+	var wins := clampi(int(round(float(matches) * float(win_pct) / 100.0)),
+		0, matches)
+	return {"matches": matches, "wins": wins, "queens": wins / 3,
+		"best_streak": (3 + h % 3) if wins >= 8 else mini(wins, 2),
+		"coins_pocketed": matches * 4 + (h % 9)}
+
+## Dec 16 (user 10:00, reference video): the profile popup is
+## the big panel from his video, built from his supplied
+## elements (scripts/profile_popup.gd). Details carry every
+## field that panel shows; unknown stays unknown ("—").
+func _striker_card_data(striker_id: String) -> Dictionary:
+	var st: Dictionary = ShopData.striker_by_id(striker_id)
+	var art := String(st.get("art", ""))
+	if art == "":
+		art = "res://art/striker_%s.png" % striker_id
+	return {"name": String(st.get("name", "Striker")), "art": art,
+		"force": int(st.get("force", 100)),
+		"aim": int(st.get("aim", 100)),
+		"time": int(st.get("time", 20))}
+
+func _puck_card_data(puck_id: String) -> Dictionary:
+	var pk: Dictionary = EquipmentData.puck_by_id(puck_id)
+	return {"name": String(pk.get("name", "Classic Set")),
+		"rarity": String(pk.get("rarity", "Standard")),
+		"white": pk.get("white", Color(0.97, 0.97, 0.95)),
+		"black": pk.get("black", Color(0.05, 0.05, 0.06))}
+
+## A bot persona's equipment, stable for that persona and
+## fitting its level (a Lv 25 persona does not carry the
+## starter disc; a Lv 2 one does not carry Diamond). Dec 18: the
+## disc shown is the bot's OWN match disc (bot_set_for_level) —
+## the same one it shoots with on its turns, never the player's.
+func _persona_equipment(seed_text: String, level: int) -> Dictionary:
+	var h := absi(seed_text.hash())
+	var puck_ids := ["classic", "ember", "ocean", "neon", "royal_gold"]
+	return {"striker": _striker_card_data(String(
+			MatchDisplaySet.bot_set_for_level(level)["striker"])),
+		"puck": _puck_card_data(puck_ids[h % puck_ids.size()])}
+
+func _profile_details(who: String) -> Dictionary:
+	if who == "me":
+		return {"name": Save.player_name, "level": Save.level(),
+			"world_rank": Save.world_rank,
+			"xp": Save.xp, "known": true,
+			"id_text": "%s_%s" % [Save.player_name,
+				ProfileScreen.profile_number(Save.account_id)],
+			"rank": Save.rank_name(), "country": "",
+			"matches": Save.matches_played, "wins": Save.matches_won,
+			"streak_cur": Save.win_streak,
+			"streak_best": maxi(Save.best_win_streak, Save.win_streak),
+			"winnings": Save.total_match_winnings,
+			"balance_coins": Save.coins, "balance_gems": Save.gems,
+			"striker": _striker_card_data(Save.equipped_striker),
+			"puck": _puck_card_data(Save.equipped_puck),
+			"achievements": _achievement_lines(Save.matches_played,
+				Save.matches_won, Save.queens_covered,
+				maxi(Save.best_win_streak, Save.win_streak),
+				Save.total_coins_pocketed),
+			"identity": {"avatar_id": Save.effective_avatar_id()}}
+	if player_count == 4:
+		# The top pic is the first-listed other player (see
+		# _update_hud); a real online player shares name + level.
+		for s in range(4):
+			if s != local_seat and s < players4.size():
+				var p: Dictionary = players4[s]
+				var lv4 := int(p.get("level", 1))
+				if bool(p.get("is_matchmaking_bot", false)):
+					# Dec 18: disguised 4p bot — full persona, name only.
+					var xp4 := int(p.get("xp", (lv4 - 1) * Save.XP_PER_LEVEL))
+					var seed4 := String(p.get("name", "Player")) + str(int(p.get("identity_index", s)))
+					var st4 := _persona_stats(seed4, xp4)
+					var equip4 := _persona_equipment(seed4, lv4)
+					return {"name": String(p.get("name", "Player")),
+						"level": lv4, "world_rank": 0,
+						"xp": xp4, "known": true,
+						"id_text": "%s_%s" % [String(p.get("name", "Player")),
+							ProfileScreen.profile_number(seed4)],
+						"rank": Save.rank_name(lv4),
+						"country": String(p.get("country", "")),
+						"matches": int(st4["matches"]), "wins": int(st4["wins"]),
+						"streak_cur": mini(int(st4["best_streak"]), absi(seed4.hash()) % 4),
+						"streak_best": int(st4["best_streak"]),
+						"winnings": int(st4["wins"]) * 400 + absi(seed4.hash()) % 900,
+						"balance_coins": -1,
+						"striker": equip4["striker"], "puck": equip4["puck"],
+						"achievements": _achievement_lines(int(st4["matches"]),
+							int(st4["wins"]), int(st4["queens"]),
+							int(st4["best_streak"]), int(st4["coins_pocketed"])),
+						"identity": {"avatar_id": String(p.get("avatar_id", "")),
+							"flag_stripes": p.get("flag_stripes", []),
+							"flag_vertical": bool(p.get("flag_vertical", false)),
+							"flag_kind": String(p.get("flag_kind", ""))}}
+				return {"name": String(p.get("name", "Player")),
+					"level": lv4, "world_rank": int(p.get("world_rank", 0)),
+					"xp": 0, "known": false,
+					"id_text": "—", "rank": Save.rank_name(lv4),
+					"country": "", "matches": 0, "wins": 0,
+					"streak_cur": 0, "streak_best": 0,
+					"winnings": -1, "balance_coins": -1,
+					"striker": _striker_card_data(striker_for_seat(s))
+						if MatchDisplaySet.valid_striker_id(
+							String(p.get("striker", ""))) != "" else {},
+					"puck": {},
+					"achievements": ["Details not shared yet"],
+					"identity": {"avatar_id": AvatarCatalog.validated_peer_id(
+						String(p.get("avatar_id", "")), lv4)}}
+	var level := maxi(1, opponent_level)
+	if opponent_identity.has("xp"):
+		var xp := int(opponent_identity["xp"])
+		var seed := opponent_name + str(
+			int(opponent_identity.get("identity_index", 0)))
+		var st := _persona_stats(seed, xp)
+		var equip := _persona_equipment(seed, level)
+		return {"name": opponent_name, "level": level, "xp": xp,
+			"world_rank": opponent_world_rank,
+			"known": true,
+			"id_text": "%s_%s" % [opponent_name,
+				ProfileScreen.profile_number(seed)],
+			"rank": Save.rank_name(level),
+			"country": String(opponent_identity.get("country", "")),
+			"matches": int(st["matches"]), "wins": int(st["wins"]),
+			"streak_cur": mini(int(st["best_streak"]),
+				absi(seed.hash()) % 4),
+			"streak_best": int(st["best_streak"]),
+			"winnings": int(st["wins"]) * 400
+				+ absi(seed.hash()) % 900,
+			"balance_coins": -1,
+			"striker": equip["striker"], "puck": equip["puck"],
+			"achievements": _achievement_lines(int(st["matches"]),
+				int(st["wins"]), int(st["queens"]),
+				int(st["best_streak"]), int(st["coins_pocketed"])),
+			"identity": opponent_identity}
+	if mode == "online":
+		return {"name": opponent_name, "level": level, "xp": 0,
+			"world_rank": opponent_world_rank,
+			"known": false, "id_text": "—",
+			"rank": Save.rank_name(level), "country": "",
+			"matches": 0, "wins": 0, "streak_cur": 0,
+			"streak_best": 0, "winnings": -1, "balance_coins": -1,
+			# Dec 18: their own disc rides the join payload now —
+			# show THAT, never mine; unknown stays unknown.
+			"striker": _striker_card_data(opponent_striker)
+				if MatchDisplaySet.valid_striker_id(opponent_striker) != "" else {},
+			"puck": {},
+			"achievements": ["Details not shared yet"],
+			"identity": {"avatar_id": String(opponent_identity.get("avatar_id", ""))}}
+	# BOT / World Tour bot persona: XP sits inside its level band.
+	var xp2 := (level - 1) * Save.XP_PER_LEVEL + absi(
+		opponent_name.hash()) % 420
+	var st2 := _persona_stats(opponent_name, xp2)
+	var equip2 := _persona_equipment(opponent_name, level)
+	return {"name": opponent_name, "level": level, "xp": xp2,
+		"world_rank": opponent_world_rank,
+		"known": true,
+		"id_text": "%s_%s" % [opponent_name,
+			ProfileScreen.profile_number(opponent_name)],
+		"rank": Save.rank_name(level), "country": "",
+		"matches": int(st2["matches"]), "wins": int(st2["wins"]),
+		"streak_cur": mini(int(st2["best_streak"]),
+			absi(opponent_name.hash()) % 4),
+		"streak_best": int(st2["best_streak"]),
+		"winnings": int(st2["wins"]) * 400
+			+ absi(opponent_name.hash()) % 900,
+		"balance_coins": -1,
+		"striker": equip2["striker"], "puck": equip2["puck"],
+		"achievements": _achievement_lines(int(st2["matches"]),
+			int(st2["wins"]), int(st2["queens"]),
+			int(st2["best_streak"]), int(st2["coins_pocketed"])),
+		"identity": {"avatar_id": String(opponent_identity.get("avatar_id", "")),
+			"flag_stripes": opponent_identity.get("flag_stripes", []),
+			"flag_vertical": bool(opponent_identity.get("flag_vertical", false)),
+			"flag_kind": String(opponent_identity.get("flag_kind", ""))}}
+
+func _show_profile_popup(who: String) -> void:
+	if _profile_pop_dim != null and is_instance_valid(_profile_pop_dim):
+		return # one window at a time, never stacked
+	var d := _profile_details(who)
+	var av := _framed_avatar(
+		String(d["name"]).substr(0, 1).to_upper(), 124.0,
+		d["identity"], int(d["level"]), int(d.get("world_rank", 0)))
+	var pop: Dictionary = ProfilePopup.build(d, av[0],
+		get_viewport_rect().size)
+	var dim: ColorRect = pop["dim"]
+	_profile_pop_dim = dim
+	_hud.add_child(dim)
+	var win: Control = pop["win"]
+	var close_pop := func() -> void:
+		_profile_pop_dim = null
+		dim.queue_free()
+	(pop["close"] as Button).pressed.connect(close_pop)
+	(pop["red_x"] as Button).pressed.connect(close_pop)
+	# Tap outside the window closes it too.
+	dim.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed \
+				and not win.get_global_rect().has_point(event.position):
+			close_pop.call())
+
+## Dec 15 (user 11:22): actual piece images in real colours —
+## own piece (equipped set colour) + red queen — near each player.
+func _colour_chip(chip_name: String) -> PieceChip:
+	var chip := PieceChip.new()
+	chip.name = chip_name
+	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_set_colour_chip(chip, "white")
+	return chip
+
+func _set_colour_chip(chip: PieceChip, colour: String) -> void:
+	if chip == null:
+		return
+	var pset: Dictionary = EquipmentData.puck_by_id(display_puck if display_puck != "" else Save.equipped_puck)
+	var base: Color = pset["white"] if colour == "white" else pset["black"]
+	chip.set_piece(colour, base)
+
+
+## Dec 19 (user, screenshot 6569): ONE 4p player cell — profile
+## pic in its frame, name + team tag, level, that player's OWN
+## piece chip and points. All four players get a cell (the old
+## rows gave a profile pic to only the first-listed player and
+## clipped the rest on the banner ornament).
+func _make_cell4(cell_name: String) -> Dictionary:
+	var cell := PanelContainer.new()
+	cell.name = cell_name
+	cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := UiKit.panel_style(Color(0.10, 0.05, 0.03, 0.85), Color(0.55, 0.42, 0.18, 0.9), 14, 1)
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	cell.add_theme_stylebox_override("panel", style)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cell.add_child(row)
+	var av := _framed_avatar("?", 44.0, {}, 1, 0)
+	row.add_child(av[0])
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 1)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(col)
+	var nm := Label.new()
+	nm.name = "CellName"
+	nm.text = "Player"
+	nm.add_theme_font_size_override("font_size", 17)
+	nm.add_theme_color_override("font_color", UiKit.TEXT)
+	nm.clip_text = true
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(nm)
+	var sub := HBoxContainer.new()
+	sub.add_theme_constant_override("separation", 6)
+	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(sub)
+	var lv := Label.new()
+	lv.name = "CellLevel"
+	lv.text = "Lv 1"
+	lv.add_theme_font_size_override("font_size", 15)
+	lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub.add_child(lv)
+	var chip := _colour_chip("CellColour")
+	chip.custom_minimum_size = Vector2(26, 22)
+	sub.add_child(chip)
+	var sc := Label.new()
+	sc.name = "CellScore"
+	sc.text = "Points: 0"
+	sc.add_theme_font_size_override("font_size", 15)
+	sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub.add_child(sc)
+	return {"root": cell, "style": style, "avatar_label": av[1],
+		"frame_overlay": av[2], "avatar_pic": av[3], "name": nm,
+		"level": lv, "chip": chip, "score": sc}
+
+## Dec 19: build the 4p grid into OppBox — top row me (LEFT) +
+## next opponent (RIGHT), bottom row partner (LEFT) + other
+## opponent (RIGHT), then the two teams' pocketed dots (my team
+## left, opponents right, mirrored). The pot pill is inserted
+## between the grid and the dots by _ensure_pot_pill. Returns
+## nothing; cells land in _cells4 in slot order.
+func _build_grid4(opp_box: VBoxContainer) -> void:
+	_cells4 = []
+	var names := ["MeCell", "PartnerCell", "OppCellA", "OppCellB"]
+	for i in range(4):
+		_cells4.append(_make_cell4(names[i]))
+	var top_row := HBoxContainer.new()
+	top_row.name = "OppTop"
+	top_row.add_theme_constant_override("separation", 8)
+	top_row.add_child(_cells4[0]["root"])
+	top_row.add_child(_cells4[2]["root"])
+	opp_box.add_child(top_row)
+	var bot_row := HBoxContainer.new()
+	bot_row.name = "OppRow1"
+	bot_row.add_theme_constant_override("separation", 8)
+	bot_row.add_child(_cells4[1]["root"])
+	bot_row.add_child(_cells4[3]["root"])
+	opp_box.add_child(bot_row)
+	var dots_row := HBoxContainer.new()
+	dots_row.name = "DotsRow4p"
+	dots_row.add_theme_constant_override("separation", 8)
+	dots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_my_top_dots = Dots.new()
+	_my_top_dots.name = "MyDots4p"
+	_my_top_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_my_top_dots.color = Color(0.94, 0.92, 0.86)
+	_my_top_dots.custom_minimum_size = Vector2(0, 20)
+	_my_top_dots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dots_row.add_child(_my_top_dots)
+	_opp_dots = Dots.new()
+	_opp_dots.name = "OppDots4p"
+	_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_opp_dots.color = Color(0.15, 0.15, 0.17)
+	_opp_dots.mirror = true
+	_opp_dots.custom_minimum_size = Vector2(0, 20)
+	_opp_dots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dots_row.add_child(_opp_dots)
+	opp_box.add_child(dots_row)
+	# Legacy handles some paths still read: first opponent cell.
+	_opp_name_label = _cells4[2]["name"]
+	_opp_avatar_label = _cells4[2]["avatar_label"]
+	_opp_frame_overlay = _cells4[2]["frame_overlay"]
+	_opp_colour_chip = _cells4[2]["chip"]
+	_my_colour_chip = _cells4[0]["chip"]
+	_colour_chips_4p = [_cells4[0]["chip"], _cells4[1]["chip"],
+		_cells4[2]["chip"], _cells4[3]["chip"]]
 
 func _build_hud() -> void:
 	_hud = CanvasLayer.new()
@@ -3254,58 +4252,63 @@ func _build_hud() -> void:
 	# Premium: dark wood + gold border (reference in-game screen).
 	_opp_panel = PanelContainer.new()
 	_opp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_opp_panel.add_theme_stylebox_override("panel", RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 26.0))
+	if player_count == 4:
+		# Dec 19 (user, screenshot 6569): the 4p panel is a clean
+		# dark-wood/gold panel, NOT the red banner texture — the
+		# banner's ornament clipped the stacked player rows and
+		# cut the points off the right edge. All 4 players sit
+		# inside it in a 2x2 grid (see _build_grid4).
+		var style4 := UiKit.panel_style(Color(0.10, 0.05, 0.03, 0.94), UiKit.GOLD, 18, 2)
+		style4.content_margin_left = 12
+		style4.content_margin_right = 12
+		style4.content_margin_top = 8
+		style4.content_margin_bottom = 8
+		_opp_panel.add_theme_stylebox_override("panel", style4)
+	else:
+		var opp_style := RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 26.0)
+		# Dec 15 (user): content sits inside the banner's inner red
+		# area (24%-77% of its height) so the score row is never on
+		# the bottom ornament / cut.
+		opp_style.content_margin_top = 34
+		opp_style.content_margin_bottom = 2
+		# Dec 16 layout centre: 54+54 margins made the content's
+		# minimum width 694 > the 688 panel, pushing the whole HUD
+		# 3 px right of centre; 50+50 fits inside, panel exact centre.
+		opp_style.content_margin_left = 50
+		opp_style.content_margin_right = 50
+		_opp_panel.add_theme_stylebox_override("panel", opp_style)
 	_opp_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_opp_panel.offset_left = 16
 	_opp_panel.offset_right = -16
-	_opp_panel.offset_top = 12 + TOP_HUD_DROP
-	_opp_panel.offset_bottom = (186 if player_count == 4 else 142) + TOP_HUD_DROP
+	_opp_panel.offset_top = 6 + TOP_HUD_DROP
+	# 4p: 2 cell rows + pot pill + dots row inside the panel.
+	_opp_panel.offset_bottom = (202 if player_count == 4 else 110) + TOP_HUD_DROP
 	root.add_child(_opp_panel)
 	var opp_box := VBoxContainer.new()
 	opp_box.name = "OppBox"
+	opp_box.add_theme_constant_override("separation", 6 if player_count == 2 else 4)
 	_opp_panel.add_child(opp_box)
 	var opp_top := HBoxContainer.new()
 	opp_top.name = "OppTop"
-	opp_top.add_theme_constant_override("separation", 8)
-	# v8.5 HUD: the top bar holds BOTH players side by side — the
-	# opponent on the LEFT, the phone's owner on the RIGHT — each
+	opp_top.add_theme_constant_override("separation", 6)
+	# v8.5 HUD: the top bar holds BOTH players side by side, each
 	# with a numeric score underneath the name (ScoreRow below).
-	# Mirroring is automatic: the local frame always seats the local
-	# player at 0, so the owner group is built from Save.player_name
-	# on every phone and the other phone shows its own owner on the
-	# right.
+	# Dec 17 (user): the phone's owner is on the LEFT, the opponent
+	# on the RIGHT, on every phone — the owner group is built from
+	# Save.player_name, so the other phone shows ITS owner left.
 	# 2p avatars are 40 px (two groups share one row); the 4p row
 	# below keeps the old 52 px single-group layout untouched.
 	if player_count == 2:
-		var opp_av := _framed_avatar(opponent_name.substr(0, 1).to_upper(), 58.0)
-		_opp_avatar_label = opp_av[1]
-		opp_top.add_child(opp_av[0])
-		var opp_name := Label.new()
-		opp_name.text = "Opponent"
-		opp_name.name = "OppName"
-		opp_name.add_theme_font_size_override("font_size", 20)
-		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
-		# The name yields, never overflows: it expands into the free
-		# width and clips with an ellipsis (the v8.1 prompt lesson —
-		# clamp to the viewport instead of forcing the bar wider).
-		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_name.clip_text = true
-		opp_top.add_child(opp_name)
-		_opp_name_label = opp_name
-		var opp_lv := Label.new()
-		opp_lv.text = "Lv 1"
-		opp_lv.name = "OppLevel"
-		opp_lv.add_theme_font_size_override("font_size", 18)
-		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(opp_lv)
-		# Thin divider between the two player blocks.
-		var divider := ColorRect.new()
-		divider.color = Color(0.85, 0.65, 0.15, 0.55)
-		divider.custom_minimum_size = Vector2(2, 36)
-		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_top.add_child(divider)
-		var my_av := _framed_avatar(Save.player_name.substr(0, 1).to_upper(), 58.0)
+		# Dec 17 (user, screenshot 6415): on each player's OWN phone
+		# that player is on the LEFT, the opponent on the RIGHT —
+		# always, whatever the breaker/colour/seat. The right side
+		# is the exact mirror: piece chip innermost (by the divider),
+		# then Lv, then name hugging the pic, pic at the far edge.
+		var my_av := _framed_avatar(Save.player_name.substr(0, 1).to_upper(), 58.0, {"avatar_id": Save.effective_avatar_id()}, Save.level(), Save.world_rank)
+		_my_avatar_pic = my_av[3]
+		_my_frame_overlay = my_av[2]
 		opp_top.add_child(my_av[0])
+		_make_avatar_tappable(my_av[0], "me") # Dec 16 profile popup
 		var my_top_name := Label.new()
 		my_top_name.name = "MyTopName"
 		my_top_name.text = Save.player_name
@@ -3313,6 +4316,7 @@ func _build_hud() -> void:
 		my_top_name.add_theme_color_override("font_color", UiKit.TEXT)
 		my_top_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		my_top_name.clip_text = true
+		my_top_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		opp_top.add_child(my_top_name)
 		_my_top_name_label = my_top_name
 		var my_top_lv := Label.new()
@@ -3320,8 +4324,50 @@ func _build_hud() -> void:
 		my_top_lv.text = "Lv %d" % Save.level()
 		my_top_lv.add_theme_font_size_override("font_size", 18)
 		my_top_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		# Dec 16 (user): mirrored + balanced — both Lv boxes the
+		# same fixed width, text hugging the piece chip, so the
+		# divider stays exact centre whatever the levels are.
+		my_top_lv.custom_minimum_size = Vector2(54, 0)
+		my_top_lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		opp_top.add_child(my_top_lv)
 		_my_top_level_label = my_top_lv
+		_my_colour_chip = _colour_chip("MyPieceColour")
+		opp_top.add_child(_my_colour_chip)
+		# Thin divider between the two player blocks.
+		var divider := ColorRect.new()
+		divider.color = Color(0.85, 0.65, 0.15, 0.55)
+		divider.custom_minimum_size = Vector2(2, 36)
+		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		opp_top.add_child(divider)
+		_opp_colour_chip = _colour_chip("OppColour")
+		opp_top.add_child(_opp_colour_chip)
+		var opp_lv := Label.new()
+		opp_lv.text = "Lv 1"
+		opp_lv.name = "OppLevel"
+		opp_lv.add_theme_font_size_override("font_size", 18)
+		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		opp_lv.custom_minimum_size = Vector2(54, 0)
+		opp_lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		opp_top.add_child(opp_lv)
+		var opp_name := Label.new()
+		opp_name.text = "Opponent"
+		opp_name.name = "OppName"
+		opp_name.add_theme_font_size_override("font_size", 20)
+		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
+		# The name yields, never overflows: it expands into the free
+		# width and _fit_hud_labels shrinks the font so the WHOLE
+		# name shows (Dec 17: "NEWPLAYER" was cut to "NEWPLAYEI").
+		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_name.clip_text = true
+		opp_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		opp_top.add_child(opp_name)
+		_opp_name_label = opp_name
+		var opp_av := _framed_avatar(opponent_name.substr(0, 1).to_upper(), 58.0, opponent_identity, opponent_level, opponent_world_rank)
+		_opp_avatar_label = opp_av[1]
+		_opp_avatar_pic = opp_av[3]
+		_opp_frame_overlay = opp_av[2]
+		opp_top.add_child(opp_av[0])
+		_make_avatar_tappable(opp_av[0], "opp") # Dec 16 profile popup
 		# Coins (local balance, reference top bar) — refreshed in _update_hud.
 		_opp_coins_label = Label.new()
 		_opp_coins_label.text = "◉ %d" % Save.coins
@@ -3329,15 +4375,6 @@ func _build_hud() -> void:
 		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 		_opp_coins_label.visible = false # Dec 15: names must not clip
 		opp_top.add_child(_opp_coins_label)
-		# Look pass (v10.1): the colour line used to be its own row
-		# under the scores — a 4th row in the fixed 126 px panel.
-		# In a staked match the pot pill takes the 3rd row, so the
-		# colour row spilled below the panel and the turn pill
-		# covered its first letter ("OU ARE ● WHITE"). It rides in
-		# the names row now, like 4p already does ("no room for a
-		# third row") — same text, same refresh, inside the panel.
-		# 14 px here (4p keeps 16): at 16 the row runs ~20 px over
-		# and the opponent's name clips ("Medium Bo").
 		_my_color_label = Label.new()
 		_my_color_label.name = "MyColour"
 		_my_color_label.add_theme_font_size_override("font_size", 14)
@@ -3345,97 +4382,53 @@ func _build_hud() -> void:
 		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_my_color_label.visible = false # Dec 15: turn banner says the colour
 		opp_top.add_child(_my_color_label)
-		var hud_spacer := Control.new()
-		hud_spacer.custom_minimum_size = Vector2(36, 10)
-		hud_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_top.add_child(hud_spacer)
+	if player_count == 2:
+		opp_box.add_child(opp_top)
 	else:
-		# Gold avatar circle (reference top bar) — initial refreshed in
-		# _update_hud alongside the name.
-		var opp_avatar := PanelContainer.new()
-		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
-		opp_avatar.custom_minimum_size = Vector2(52, 52)
-		_opp_avatar_label = Label.new()
-		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
-		_opp_avatar_label.add_theme_font_size_override("font_size", 26)
-		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		opp_avatar.add_child(_opp_avatar_label)
-		opp_top.add_child(opp_avatar)
-		var opp_name := Label.new()
-		opp_name.text = "Opponent"
-		opp_name.name = "OppName"
-		opp_name.add_theme_font_size_override("font_size", 24)
-		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
-		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_name.clip_text = true
-		opp_top.add_child(opp_name)
-		_opp_name_label = opp_name
-		var opp_lv := Label.new()
-		opp_lv.text = "Lv 1"
-		opp_lv.name = "OppLevel"
-		opp_lv.add_theme_font_size_override("font_size", 20)
-		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(opp_lv)
-		# v10.1: the colour line rides in this row (the 4p panel is
-		# already full height — no room for a third row like 2p).
-		# Text and colour are refreshed in _update_hud, as before.
+		_build_grid4(opp_box)
 		_my_color_label = Label.new()
 		_my_color_label.name = "MyColour"
-		_my_color_label.add_theme_font_size_override("font_size", 16)
-		_my_color_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		_my_color_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_top.add_child(_my_color_label)
-		# Look pass (v10.1): NO spacer here. The old EXPAND_FILL
-		# spacer split the free width 50/50 with the expanding name,
-		# so "Saniya (OPP)" clipped to "Saniya (O" — the name gets
-		# all the free space now; the coins/score sit at the right
-		# edge anyway because the name expands to fill.
-		# Coins (local balance, reference top bar) — refreshed in _update_hud.
-		_opp_coins_label = Label.new()
-		_opp_coins_label.text = "◉ %d" % Save.coins
-		_opp_coins_label.add_theme_font_size_override("font_size", 22)
-		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(_opp_coins_label)
-		# v8.5: the first-listed player's team score at the row's end.
-		var opp_score_4p := Label.new()
-		opp_score_4p.name = "OppScore"
-		opp_score_4p.text = "Points: 0"
-		opp_score_4p.add_theme_font_size_override("font_size", 18)
-		opp_score_4p.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(opp_score_4p)
-	opp_box.add_child(opp_top)
+		_my_color_label.visible = false # turn banner says the colour
+		opp_box.add_child(_my_color_label)
 	# v8.5 (2p): numeric score under EACH name — one half per player,
 	# split exactly down the middle so each score sits under its own
 	# name. The dots ride in the same row. Scores come from the
 	# shared rules state (see _update_hud), so both phones show both
 	# scores live with no local-only counting.
 	if player_count == 2:
+		# Dec 15 12:38 (second red arrow): dedicated points/count
+		# row just above the board, below the profiles — its own
+		# dark gold-bordered strip (flows below the shrunken
+		# profile banner; the pot pill follows under it).
+		_points_panel = PanelContainer.new()
+		_points_panel.name = "PointsRow"
+		_points_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var points_style := UiKit.panel_style(Color(0.10, 0.05, 0.03, 0.92), UiKit.GOLD, 16, 2)
+		points_style.content_margin_left = 18
+		points_style.content_margin_right = 18
+		points_style.content_margin_top = 4
+		points_style.content_margin_bottom = 4
+		_points_panel.add_theme_stylebox_override("panel", points_style)
 		_score_row = HBoxContainer.new()
 		_score_row.name = "ScoreRow"
 		_score_row.add_theme_constant_override("separation", 12)
-		var opp_score_half := HBoxContainer.new()
-		opp_score_half.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_score_half.add_theme_constant_override("separation", 8)
-		_opp_score_label = Label.new()
-		_opp_score_label.name = "OppScore"
-		_opp_score_label.text = "Points: 0"
-		_opp_score_label.add_theme_font_size_override("font_size", 18)
-		_opp_score_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		_opp_score_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_opp_score_label.clip_text = true
-		_opp_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		opp_score_half.add_child(_opp_score_label)
-		_opp_dots = Dots.new()
-		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_opp_dots.color = Color(0.15, 0.15, 0.17)
-		_opp_dots.custom_minimum_size = Vector2(92, 20)
-		opp_score_half.add_child(_opp_dots)
-		_score_row.add_child(opp_score_half)
+		# Dec 17 (user): my points/count/dots LEFT under my name,
+		# the opponent's RIGHT under theirs — dots innermost by the
+		# centre on both sides, mirrored fill.
 		var my_score_half := HBoxContainer.new()
 		my_score_half.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		my_score_half.add_theme_constant_override("separation", 8)
+		my_score_half.add_theme_constant_override("separation", 6)
+		_my_colour_word = Label.new()
+		_my_colour_word.name = "MyColourWord"
+		_my_colour_word.text = "BLACK"
+		_my_colour_word.add_theme_font_size_override("font_size", 16)
+		_my_colour_word.add_theme_color_override("font_color", UiKit.TEXT)
+		_my_colour_word.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# Dec 16 (user): mirrored + balanced points row — both
+		# colour words the same fixed width (WHITE/BLACK differ).
+		_my_colour_word.custom_minimum_size = Vector2(98, 0)
+		_my_colour_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		my_score_half.add_child(_my_colour_word)
 		_my_score_label = Label.new()
 		_my_score_label.name = "MyScore"
 		_my_score_label.text = "Points: 0"
@@ -3444,51 +4437,50 @@ func _build_hud() -> void:
 		_my_score_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_my_score_label.clip_text = true
 		_my_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_my_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		my_score_half.add_child(_my_score_label)
 		_my_top_dots = Dots.new()
 		_my_top_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_my_top_dots.color = Color(0.94, 0.92, 0.86)
-		_my_top_dots.custom_minimum_size = Vector2(92, 20)
+		_my_top_dots.custom_minimum_size = Vector2(48, 22)
 		my_score_half.add_child(_my_top_dots)
 		_score_row.add_child(my_score_half)
-		opp_box.add_child(_score_row)
+		var opp_score_half := HBoxContainer.new()
+		opp_score_half.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opp_score_half.add_theme_constant_override("separation", 6)
+		_opp_dots = Dots.new()
+		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_dots.color = Color(0.15, 0.15, 0.17)
+		_opp_dots.custom_minimum_size = Vector2(48, 22)
+		_opp_dots.mirror = true
+		opp_score_half.add_child(_opp_dots)
+		_opp_score_label = Label.new()
+		_opp_score_label.name = "OppScore"
+		_opp_score_label.text = "Points: 0"
+		_opp_score_label.add_theme_font_size_override("font_size", 18)
+		_opp_score_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+		_opp_score_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_opp_score_label.clip_text = true
+		_opp_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		opp_score_half.add_child(_opp_score_label)
+		_opp_colour_word = Label.new()
+		_opp_colour_word.name = "OppColourWord"
+		_opp_colour_word.text = "WHITE"
+		_opp_colour_word.add_theme_font_size_override("font_size", 16)
+		_opp_colour_word.add_theme_color_override("font_color", UiKit.TEXT)
+		_opp_colour_word.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_opp_colour_word.custom_minimum_size = Vector2(98, 0)
+		_opp_colour_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		opp_score_half.add_child(_opp_colour_word)
+		_score_row.add_child(opp_score_half)
+		_points_panel.add_child(_score_row)
+		opp_box.add_child(_points_panel)
 		# Look pass (v10.1): with the colour line in the names row,
 		# the panel holds two rows in solo (three staked) — centre
 		# them in the fixed 126 px panel instead of pinning them to
 		# the top with a dark gap underneath.
-		opp_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	# 4p doubles: two more rows so all three other players are listed
-	# (partner + two opponents, seat order). Names are set in _update_hud.
-	if player_count == 4:
-		for k in range(1, 3):
-			var row := HBoxContainer.new()
-			row.name = "OppRow%d" % k
-			var nm := Label.new()
-			nm.name = "OppName%d" % k
-			nm.text = "Player"
-			nm.add_theme_font_size_override("font_size", 20)
-			nm.add_theme_color_override("font_color", UiKit.TEXT)
-			nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			nm.clip_text = true
-			row.add_child(nm)
-			var lv := Label.new()
-			lv.name = "OppLevel%d" % k
-			lv.text = "Lv 1"
-			lv.add_theme_font_size_override("font_size", 18)
-			lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-			row.add_child(lv)
-			# Look pass (v10.1): no EXPAND_FILL spacer — same clip
-			# class as the top row (a long partner/opponent name
-			# would lose half the free width to the spacer).
-			# v8.5: that player's team score at the row's end (names
-			# are set in _update_hud alongside the score).
-			var sc := Label.new()
-			sc.name = "OppScore%d" % k
-			sc.text = "Points: 0"
-			sc.add_theme_font_size_override("font_size", 18)
-			sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-			row.add_child(sc)
-			opp_box.add_child(row)
+		opp_box.alignment = BoxContainer.ALIGNMENT_BEGIN # Dec 15: rows inside banner inner area
 	# Online: show both stakes under the opponent name so the pot is
 	# visible for the whole match. Tour shows the same line (the bot
 	# mirrors your stake). v9-match: the stake line is a centred GOLD
@@ -3500,17 +4492,10 @@ func _build_hud() -> void:
 	if _is_staked_mode():
 		_ensure_pot_pill()
 		_refresh_pot_pill()
-	# 4p only: the dots ride under the rows. (2p dots live in the
-	# ScoreRow halves built above.)
-	if player_count == 4:
-		_opp_dots = Dots.new()
-		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_opp_dots.color = Color(0.15, 0.15, 0.17)
-		_opp_dots.custom_minimum_size = Vector2(200, 24)
-		opp_box.add_child(_opp_dots)
 	# Turn banner: dark pill with a gold border (reference in-game
 	# screen). The pill is the positioned node; the label lives inside
-	# it. Height 40 px fits the 40 px gap to the timer bar below.
+	# it. (Dec 16 arrow 6386: the yellow timer bar that sat
+	# under this pill is removed — nothing under YOUR TURN.)
 	# (Panel + banner sit 18 px lower than before — the avatar circle
 	# made the opponent panel taller.)
 	_turn_pill = PanelContainer.new()
@@ -3520,15 +4505,15 @@ func _build_hud() -> void:
 	turn_style.content_margin_bottom = 4
 	_turn_pill.add_theme_stylebox_override("panel", turn_style)
 	_turn_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	# Look pass (v10.1): the 4p band rides 48 px lower than the
-	# 2p band. The 4p panel holds 3 name rows + dots + the pot
-	# pill, so its content runs to ~y237 — past the old 196 turn
-	# line, and the turn pill covered the pot pill's lower half
-	# ("◉ 400 · Pot ◉ 400 — your team's half ◉ 200" cut in two).
-	# The board top is ~y310, so the band fits at 244–304 with
-	# room to spare; 2p is untouched (panel ends ~y126).
-	_turn_pill.offset_top = (244 if player_count == 4 else 152) + TOP_HUD_DROP
-	_turn_pill.offset_bottom = (284 if player_count == 4 else 192) + TOP_HUD_DROP
+	# Dec 19 night (user 21:14): YOUR TURN a bit further up and
+	# the board itself raised to where the label was (top ~320
+	# on 720x1640). 2p pill 262-306 (was 286-330), under the
+	# legend (214-262); 4p pill 248-292 (was 340-384), under
+	# the grid panel (ends 242) — the 4p panel holds the grid +
+	# dots + pot pill, so the pill must clear its bottom edge,
+	# and both clear the raised board top.
+	_turn_pill.offset_top = (144 if player_count == 4 else 158) + TOP_HUD_DROP + BOARD_DROP
+	_turn_pill.offset_bottom = (176 if player_count == 4 else 192) + TOP_HUD_DROP + BOARD_DROP
 	_turn_pill.offset_left = -238
 	_turn_pill.offset_right = 238
 	root.add_child(_turn_pill)
@@ -3539,23 +4524,6 @@ func _build_hud() -> void:
 	_turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_turn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_turn_pill.add_child(_turn_label)
-	# Timer bar.
-	_timer_bar = ProgressBar.new()
-	_timer_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_timer_bar.min_value = 0
-	_timer_bar.max_value = 20
-	_timer_bar.show_percentage = false
-	_timer_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_timer_bar.offset_top = (284 if player_count == 4 else 192) + TOP_HUD_DROP
-	_timer_bar.offset_left = -140
-	_timer_bar.offset_right = 140
-	_timer_bar.offset_bottom = (298 if player_count == 4 else 206) + TOP_HUD_DROP
-	_timer_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6, 0))
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = UiKit.GOLD
-	fill.set_corner_radius_all(6)
-	_timer_bar.add_theme_stylebox_override("fill", fill)
-	root.add_child(_timer_bar)
 	# Aim-assist chip.
 	_assist_chip = Label.new()
 	_assist_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3563,19 +4531,25 @@ func _build_hud() -> void:
 	_assist_chip.add_theme_color_override("font_color", Color(0.4, 0.9, 0.5))
 	_assist_chip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_assist_chip.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_assist_chip.offset_top = (304 if player_count == 4 else 196) + TOP_HUD_DROP
+	# Dec 19 night: below the raised board, clear of the slider.
+	_assist_chip.offset_top = assist_chip_top_for(get_viewport_rect().size)
 	_assist_chip.offset_left = -200
 	_assist_chip.offset_right = 200
 	root.add_child(_assist_chip)
-	# Gold-check round 3 (F1): point legend row in the free band between
-	# the timer bar and the board top (y 196-244, 2p only — the 4p HUD is
+	# Gold-check round 3 (F1): point legend row in the free band above
+	# the board top (2p only — the 4p HUD is
 	# taller and has no free band there). Online only; _update_hud hides
 	# it while the aim-assist chip occupies the same band.
 	if player_count == 2:
 		_point_legend = GoldCheckPointLegend.new()
 		_point_legend.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		_point_legend.offset_top = 196 + TOP_HUD_DROP
-		_point_legend.offset_bottom = 244 + TOP_HUD_DROP
+		# Dec 16 (user, arrow 6383): legend row ABOVE the board,
+		# under the stake/pot row. Dec 19 night re-stack for the
+		# raised board: pot ends ~212, legend 214-262, YOUR TURN
+		# 262-306, board top ~320 on 720x1640 — centred, full
+		# size, covered by nothing.
+		_point_legend.offset_top = 174 + TOP_HUD_DROP
+		_point_legend.offset_bottom = 174 + TOP_HUD_DROP + 48
 		_point_legend.offset_left = -180
 		_point_legend.offset_right = 180
 		_point_legend.visible = false
@@ -3584,8 +4558,8 @@ func _build_hud() -> void:
 	# the board middle (board centre y 590, height 150).
 	_turn_banner = GoldCheckTurnBanner.new()
 	_turn_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_turn_banner.offset_top = 515
-	_turn_banner.offset_bottom = 665
+	_turn_banner.offset_top = 515 + _board_drop()
+	_turn_banner.offset_bottom = 665 + _board_drop()
 	_turn_banner.offset_left = -360
 	_turn_banner.offset_right = 360
 	root.add_child(_turn_banner)
@@ -3640,16 +4614,17 @@ func _build_hud() -> void:
 	_power_bar.offset_top = -154
 	_power_bar.offset_bottom = -140
 	_power_bar.visible = false
-	var pfill := StyleBoxFlat.new()
-	pfill.bg_color = Color(0.3, 0.9, 0.4)
-	pfill.set_corner_radius_all(8)
-	_power_bar.add_theme_stylebox_override("fill", pfill)
+	_power_fill = StyleBoxFlat.new()
+	_power_fill.bg_color = power_bar_color(0.0)
+	_power_fill.set_corner_radius_all(8)
+	_power_bar.add_theme_stylebox_override("fill", _power_fill)
 	_power_bar.add_theme_stylebox_override("background", UiKit.panel_style(Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 8, 0))
 	root.add_child(_power_bar)
 	# Striker slider (user 2026-11-30): long wooden track + circular
 	# handle directly under the board — the reference look (Carrom
 	# Gold's 4P screen), recreated with our own art. Drag the handle
-	# or tap the track to slide the striker; board-drag still works.
+	# drag the handle to slide the striker (Dec 18: slider only,
+	# board drag never positions the disc).
 	# It sits in the free band between the board frame and the power
 	# bar, so it never overlaps the board, the power bar, the
 	# control row, or the ad bar at the bottom.
@@ -3658,14 +4633,21 @@ func _build_hud() -> void:
 	# the strip in the free band, so on a 1280 screen it stays
 	# where it was and on a tall phone it drops into the empty
 	# wood below the board.
-	var strip_top := StrikerSlider.strip_top_for_viewport(get_viewport_rect().size.y)
+	# Dec 17 fix 4: fit the strip between the real (scaled, dropped)
+	# board bottom and the power bar — see StrikerSlider.strip_layout.
+	# _build_hud runs before _board_scale is set, so derive it here.
+	var vp_size := get_viewport_rect().size
+	var board_bottom := CarromPhysics.BOARD_CENTER.y + board_drop_for(vp_size) \
+		+ 340.0 * board_scale_for(vp_size)
+	var strip := StrikerSlider.strip_layout(vp_size, board_bottom)
 	_striker_slider = StrikerSlider.new()
 	_striker_slider.name = "StrikerSlider"
+	_striker_slider.track_y_local = float(strip["track_y_local"])
 	_striker_slider.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_striker_slider.offset_left = 0
 	_striker_slider.offset_right = 0
-	_striker_slider.offset_top = strip_top
-	_striker_slider.offset_bottom = strip_top + (StrikerSlider.STRIP_BOTTOM - StrikerSlider.STRIP_TOP)
+	_striker_slider.offset_top = float(strip["top"])
+	_striker_slider.offset_bottom = float(strip["top"]) + float(strip["height"])
 	_striker_slider.value_changed.connect(_on_slider_value)
 	root.add_child(_striker_slider)
 	_refresh_slider_state()
@@ -3723,6 +4705,15 @@ func _build_hud() -> void:
 	# player is entitled to, OFF hides it. It sits below the board,
 	# so it never overlaps the board/striker area, the power bar
 	# above it, or the pot display at the top.
+	# Dec 17 powers: the equipped power's button, left of AIM ON.
+	# Hidden when nothing is equipped (_refresh_power_button).
+	_power_button = Button.new()
+	_power_button.name = "PowerButton"
+	_power_button.custom_minimum_size = Vector2(190, 44)
+	_power_button.add_theme_font_size_override("font_size", 18)
+	_power_button.pressed.connect(_on_power_pressed)
+	_control_row.add_child(_power_button)
+	_refresh_power_button()
 	_aim_toggle = Button.new()
 	_aim_toggle.name = "AimToggle"
 	_aim_toggle.toggle_mode = true
@@ -3776,20 +4767,25 @@ func _build_hud() -> void:
 	# through to _unhandled_input untouched.
 	_chat_button = _corner_button("", "ChatButton", true)
 	_chat_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_chat_button.offset_left = 20
-	_chat_button.offset_top = 900
-	_chat_button.offset_right = 68
-	_chat_button.offset_bottom = 948
+	_chat_button.offset_left = 6
+	_chat_button.offset_top = 902 + _board_drop()
+	_chat_button.offset_right = 54
+	_chat_button.offset_bottom = 950 + _board_drop()
 	_chat_button.pressed.connect(_on_chat_pressed)
 	root.add_child(_chat_button)
 	_menu_button = _corner_button("☰", "MenuButton")
-	_menu_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_menu_button.offset_left = 652
-	_menu_button.offset_top = 900
-	_menu_button.offset_right = 700
-	_menu_button.offset_bottom = 948
+	_menu_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_menu_button.offset_left = -54
+	_menu_button.offset_top = 902 + _board_drop()
+	_menu_button.offset_right = -6
+	_menu_button.offset_bottom = 950 + _board_drop()
 	_menu_button.pressed.connect(_on_pause_pressed)
 	root.add_child(_menu_button)
+	# Dec 15 (user): Cinzel for every HUD letter/number, and the
+	# HUD pieces pop in one by one, each its own element.
+	RoyalUi.apply_cinzel(root)
+	RoyalUi.animate_in(root, 0.06)
+	call_deferred("_fit_hud_labels") # Dec 17: whole names, once laid out
 
 ## v9-match: one floating round gold corner button (chat / menu).
 ## Gold fill, dark glyph, soft gold glow shadow — the reference feel.
@@ -3905,13 +4901,10 @@ func _on_pause_pressed() -> void:
 	box.add_child(forfeit)
 	var close_pause := func() -> void:
 		get_tree().paused = false
-		pop["dim"].queue_free()
+		UiKit.close_popup(pop["dim"])
 	resume.pressed.connect(close_pause)
 	sound.pressed.connect(func() -> void:
-		Save.sound_on = not Save.sound_on
-		Sfx.set_enabled(Save.sound_on)
-		Ads.apply_ad_audio_settings() # v10 ads: ad audio follows the game mute.
-		Save.save()
+		Save.set_sound_on(not Save.sound_on) # Dec 17 fix6: one truth
 		sound.text = "SOUND: ON" if Save.sound_on else "SOUND: OFF")
 	forfeit.pressed.connect(func() -> void:
 		close_pause.call()
@@ -4186,8 +5179,8 @@ func _build_tutorial() -> void:
 	_tutorial_sub.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	_tutorial_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tutorial_sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_tutorial_sub.offset_top = 932
-	_tutorial_sub.offset_bottom = 962
+	_tutorial_sub.offset_top = 932 + _board_drop() + 18
+	_tutorial_sub.offset_bottom = 962 + _board_drop() + 18
 	_tutorial_sub.offset_left = -200
 	_tutorial_sub.offset_right = 200
 	_hud_root.add_child(_tutorial_sub)
@@ -4265,123 +5258,60 @@ func _tick_tutorial(delta: float) -> void:
 		# to StrikerSlider.TRACK_Y — the finger sits just above it).
 		# v10.4: the strip moves down on tall phones, so the finger
 		# follows the slider's ACTUAL track, not the design Y.
-		var track_y := _striker_slider.offset_top + StrikerSlider.TRACK_Y_LOCAL if _striker_slider != null else StrikerSlider.TRACK_Y
+		var track_y := _striker_slider.offset_top + _striker_slider.track_y_local if _striker_slider != null else StrikerSlider.TRACK_Y
 		_tutorial_finger.position = Vector2(360.0 + 190.0 * sin(_tutorial_time * 1.6) - 22.0, track_y - 54.0)
 		_tutorial_finger.visible = true
 	elif _tutorial_step == 2 and _striker != null:
 		var sp: Vector2 = _striker["pos"]
-		_tutorial_finger.position = Vector2(sp.x - 22.0, sp.y - 96.0 - 16.0 * sin(_tutorial_time * 2.2))
+		var sp_screen := _to_screen_pos(sp)
+		_tutorial_finger.position = Vector2(sp_screen.x - 22.0, sp_screen.y - 96.0 - 16.0 * sin(_tutorial_time * 2.2))
 		_tutorial_finger.visible = true
 
-## F2 layer 2: create the missing OppRow1/OppRow2 rows when a 4p match
-## was configured after _ready() built a 2-player HUD — the same rows
-## _build_hud creates for 4p, in the same order (OppTop, rows, then
-## the stake line / dots), with the taller 4p panel geometry.
+## F2 layer 2: convert a HUD built as 2p into the 4p grid when a
+## 4p match was configured after _ready() — the same grid
+## _build_hud creates natively for 4p.
 func _ensure_opp_rows() -> void:
+	# Dec 19 (user, screenshot 6569): the 4p HUD is the 2x2 grid
+	# (me+partner LEFT, opponents RIGHT, all 4 profiles shown).
+	# Native 4p builds already have it (_build_grid4); this only
+	# converts a HUD built as 2p when setup_4p ran after _ready()
+	# (the F2 layer-2 safety path — production sets up 4p before
+	# add_child). free() (not queue_free) so _update_hud reads the
+	# NEW nodes in the same call.
+	if _cells4.size() == 4:
+		return
 	var opp_box: VBoxContainer = _opp_panel.get_node("OppBox")
-	# v8.5: a HUD built as 2p that is re-derived to 4p (setup_4p
-	# after add_child — the F2 layer-2 safety path; production always
-	# sets up 4p before add_child) must lose the 2p split top row
-	# and score row, or the 4p panel would show the owner's block
-	# and 2p-semantics scores. Rebuild OppTop as the legacy 4p
-	# single-group row and the dots as the trailing row, so the
-	# converted HUD matches a natively built 4p HUD. free() (not
-	# queue_free) so the 4p branch below reads the NEW nodes in this
-	# same _update_hud call.
-	if _score_row != null:
-		_score_row.free()
-		_score_row = null
-		_opp_score_label = null
-		_my_score_label = null
-		_my_top_dots = null
-		_my_top_name_label = null
-		_my_top_level_label = null
-		var opp_top: HBoxContainer = _opp_panel.get_node("OppBox/OppTop")
-		for child in opp_top.get_children():
-			child.free()
-		var opp_avatar := PanelContainer.new()
-		opp_avatar.add_theme_stylebox_override("panel", UiKit.panel_style(UiKit.GOLD, UiKit.GOLD, 28, 2))
-		opp_avatar.custom_minimum_size = Vector2(52, 52)
-		_opp_avatar_label = Label.new()
-		_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
-		_opp_avatar_label.add_theme_font_size_override("font_size", 26)
-		_opp_avatar_label.add_theme_color_override("font_color", UiKit.DARK_TEXT)
-		_opp_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_opp_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		opp_avatar.add_child(_opp_avatar_label)
-		opp_top.add_child(opp_avatar)
-		var opp_name := Label.new()
-		opp_name.text = "Opponent"
-		opp_name.name = "OppName"
-		opp_name.add_theme_font_size_override("font_size", 24)
-		opp_name.add_theme_color_override("font_color", UiKit.TEXT)
-		opp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		opp_name.clip_text = true
-		opp_top.add_child(opp_name)
-		_opp_name_label = opp_name
-		var opp_lv := Label.new()
-		opp_lv.text = "Lv 1"
-		opp_lv.name = "OppLevel"
-		opp_lv.add_theme_font_size_override("font_size", 20)
-		opp_lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(opp_lv)
-		# Look pass (v10.1): no EXPAND_FILL spacer — see _build_hud's
-		# 4p row (it starved "Saniya (OPP)" to "Saniya (O").
-		_opp_coins_label = Label.new()
-		_opp_coins_label.text = "◉ %d" % Save.coins
-		_opp_coins_label.add_theme_font_size_override("font_size", 22)
-		_opp_coins_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(_opp_coins_label)
-		var opp_score_4p := Label.new()
-		opp_score_4p.name = "OppScore"
-		opp_score_4p.text = "Points: 0"
-		opp_score_4p.add_theme_font_size_override("font_size", 18)
-		opp_score_4p.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		opp_top.add_child(opp_score_4p)
-		_opp_dots = Dots.new()
-		_opp_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_opp_dots.color = Color(0.15, 0.15, 0.17)
-		_opp_dots.custom_minimum_size = Vector2(200, 24)
-		opp_box.add_child(_opp_dots)
-	for k in range(1, 3):
-		if opp_box.get_node_or_null("OppRow%d" % k) != null:
-			continue
-		var row := HBoxContainer.new()
-		row.name = "OppRow%d" % k
-		var nm := Label.new()
-		nm.name = "OppName%d" % k
-		nm.text = "Player"
-		nm.add_theme_font_size_override("font_size", 20)
-		nm.add_theme_color_override("font_color", UiKit.TEXT)
-		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.clip_text = true
-		row.add_child(nm)
-		var lv := Label.new()
-		lv.name = "OppLevel%d" % k
-		lv.text = "Lv 1"
-		lv.add_theme_font_size_override("font_size", 18)
-		lv.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		row.add_child(lv)
-		# Look pass (v10.1): no EXPAND_FILL spacer — see _build_hud's
-		# 4p rows (same clip class as the top row).
-		# v8.5: same team-score label as _build_hud's 4p rows.
-		var sc := Label.new()
-		sc.name = "OppScore%d" % k
-		sc.text = "Points: 0"
-		sc.add_theme_font_size_override("font_size", 18)
-		sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		row.add_child(sc)
-		opp_box.add_child(row)
-		opp_box.move_child(row, k)
-	_opp_panel.offset_bottom = 186 + TOP_HUD_DROP
-	# Look pass (v10.1): the 4p band rides 48 px lower — the panel
-	# content runs to ~y237 (3 rows + dots + pot pill), so the old
-	# 196 turn line covered the pot pill. Same numbers as _build_hud.
-	_turn_pill.offset_top = 244 + TOP_HUD_DROP
-	_turn_pill.offset_bottom = 284 + TOP_HUD_DROP
-	_timer_bar.offset_top = 284 + TOP_HUD_DROP
-	_timer_bar.offset_bottom = 298 + TOP_HUD_DROP
-	_assist_chip.offset_top = 304 + TOP_HUD_DROP
+	if _points_panel != null:
+		_points_panel.free()
+		_points_panel = null
+	_score_row = null
+	_opp_score_label = null
+	_my_score_label = null
+	_my_top_dots = null
+	_my_top_name_label = null
+	_my_top_level_label = null
+	_opp_coins_label = null
+	var old_top: Node = opp_box.get_node_or_null("OppTop")
+	if old_top != null:
+		old_top.free()
+	# Same clean dark/gold panel as the native 4p build.
+	var style4 := UiKit.panel_style(Color(0.10, 0.05, 0.03, 0.94), UiKit.GOLD, 18, 2)
+	style4.content_margin_left = 12
+	style4.content_margin_right = 12
+	style4.content_margin_top = 8
+	style4.content_margin_bottom = 8
+	_opp_panel.add_theme_stylebox_override("panel", style4)
+	_opp_panel.offset_bottom = 202 + TOP_HUD_DROP
+	_build_grid4(opp_box)
+	# Grid above the pot pill/dots: rows first, then pill, then dots.
+	var pill: Node = opp_box.get_node_or_null("PotPill")
+	if pill != null:
+		opp_box.move_child(pill, opp_box.get_child_count() - 1)
+	# Cinzel like the rest of the HUD (apply_cinzel already ran).
+	RoyalUi.apply_cinzel(_opp_panel)
+	_turn_pill.offset_top = 144 + TOP_HUD_DROP + BOARD_DROP
+	_turn_pill.offset_bottom = 176 + TOP_HUD_DROP + BOARD_DROP
+	_assist_chip.offset_top = assist_chip_top_for(get_viewport_rect().size)
 
 ## v9-match: the gold POT PILL — a centred gold pill under the
 ## opponent panel with the coin-pile glyph + pot number ("◉ 200",
@@ -4450,7 +5380,12 @@ func _ensure_pot_pill() -> void:
 		opp_box.add_child(pill)
 	# Order under the names/scores: pill after the scores, above the
 	# dots (2p: dots live inside the ScoreRow; 4p: the trailing dots row).
-	if _score_row != null:
+	var dots_row: Node = opp_box.get_node_or_null("DotsRow4p")
+	if dots_row != null:
+		opp_box.move_child(pill, dots_row.get_index())
+	elif _points_panel != null:
+		opp_box.move_child(pill, _points_panel.get_index() + 1)
+	elif _score_row != null and _score_row.get_parent() == opp_box:
 		opp_box.move_child(pill, _score_row.get_index() + 1)
 	elif _opp_dots != null:
 		opp_box.move_child(pill, _opp_dots.get_index())
@@ -4491,6 +5426,34 @@ func _refresh_pot_pill() -> void:
 		if pot_from_pairing > 0:
 			stake_l.text = "Your stake ◉ %d  •  Opponent stake ◉ %d  •  Pot ◉ %d" % [your_stake, opp_stake, pot_from_pairing]
 
+
+## Dec 17 (user): a HUD name/points label must show WHOLE, never
+## cut ("NEWPLAYER" showed as "NEWPLAYEI"). Shrink the font from
+## its base size until the text fits the label's laid-out width.
+func _fit_label(lbl: Label, base_size: int) -> void:
+	if lbl == null or lbl.size.x <= 10.0 or lbl.text == "":
+		return
+	var font := lbl.get_theme_font("font")
+	var sz := base_size
+	while sz > 12 and font.get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x > lbl.size.x:
+		sz -= 1
+	lbl.add_theme_font_size_override("font_size", sz)
+
+func _fit_hud_labels() -> void:
+	if player_count == 4:
+		# Dec 19: every 4p cell name whole, never cut.
+		for cell in _cells4:
+			_fit_label(cell["name"] as Label, 17)
+		return
+	if player_count != 2:
+		return
+	_fit_label(_my_top_name_label, 20)
+	_fit_label(_opp_name_label, 20)
+	_fit_label(_my_score_label, 18)
+	_fit_label(_opp_score_label, 18)
+	_fit_label(_my_colour_word, 16)
+	_fit_label(_opp_colour_word, 16)
+
 func _update_hud() -> void:
 	# F2 layer 1: setup()/setup_4p() may run before add_child now, so
 	# this is called before _ready() built the HUD — return early;
@@ -4498,6 +5461,7 @@ func _update_hud() -> void:
 	# (rules_state is also still empty at that point.)
 	if _hud == null or _opp_panel == null:
 		return
+	_refresh_power_button()
 	var my_team := CarromRules.team_of(rules_state, local_seat)
 	var my_color := CarromRules.own_color(rules_state, local_seat)
 	var opp_color := CarromRules.opp_color(rules_state, local_seat)
@@ -4510,50 +5474,68 @@ func _update_hud() -> void:
 	if _is_staked_mode():
 		_refresh_pot_pill()
 	if player_count == 4:
-		# Top panel lists the three other players in seat order, with
-		# a team tag (PARTNER = my team, OPP = the other team).
-		# F2 layer 2: the rows may not exist if _ready() built a
-		# 2-player HUD (setup ran after add_child) — create them.
+		# Dec 19 (user, screenshot 6569): ALL FOUR players in the
+		# 2x2 grid — me + partner LEFT column, the two opponents
+		# RIGHT column, top/bottom rows, every profile pic shown,
+		# each cell with that player's OWN piece type (my team one
+		# type, opponents the other) and points. Slot order:
+		# [me, partner, next seat (right of me round the board),
+		# other opponent]. The turn player's cell glows gold.
 		_ensure_opp_rows()
-		var others: Array = []
-		for s in range(4):
-			if s != local_seat:
-				others.append(s)
-		for k in range(3):
-			var seat: int = others[k]
-			var p: Dictionary = players4[seat]
-			var tag := "PARTNER" if CarromRules.team_of(rules_state, seat) == my_team else "OPP"
-			var nm: Label
-			var lv: Label
-			if k == 0:
-				nm = _opp_panel.get_node("OppBox/OppTop/OppName")
-				lv = _opp_panel.get_node("OppBox/OppTop/OppLevel")
-			else:
-				nm = _opp_panel.get_node("OppBox/OppRow%d/OppName%d" % [k, k])
-				lv = _opp_panel.get_node("OppBox/OppRow%d/OppLevel%d" % [k, k])
-			nm.text = "%s (%s)" % [String(p.get("name", "Player")), tag]
-			lv.text = "Lv %d" % int(p.get("level", 1))
-			# v8.5: that player's TEAM score beside the name (doubles
-			# show the team score for both teammates, like the dots).
-			var sc: Label
-			if k == 0:
-				sc = _opp_panel.get_node_or_null("OppBox/OppTop/OppScore")
-			else:
-				sc = _opp_panel.get_node_or_null("OppBox/OppRow%d/OppScore%d" % [k, k])
-			if sc != null:
-				sc.text = "Points: %d" % MatchPoints.points_for_seat(rules_state, seat)
-		# Avatar shows the first listed player (the OppTop row).
-		if _opp_avatar_label != null and others.size() > 0:
-			var top_p: Dictionary = players4[others[0]]
-			_opp_avatar_label.text = String(top_p.get("name", "Player")).substr(0, 1).to_upper()
+		var slot_seats := [local_seat, (local_seat + 2) % 4,
+			(local_seat + 1) % 4, (local_seat + 3) % 4]
+		var slot_tags := ["YOU", "PARTNER", "OPP", "OPP"]
+		for slot in range(4):
+			var seat: int = slot_seats[slot]
+			var cell: Dictionary = _cells4[slot]
+			var pname := Save.player_name
+			var plevel := Save.level()
+			var prank := Save.world_rank
+			var avatar_id := Save.effective_avatar_id()
+			if seat != local_seat and seat < players4.size():
+				var pd: Dictionary = players4[seat]
+				pname = String(pd.get("name", "Player"))
+				plevel = int(pd.get("level", 1))
+				prank = int(pd.get("world_rank", 0))
+				avatar_id = String(pd.get("avatar_id", ""))
+			var nm: Label = cell["name"]
+			nm.text = "%s (%s)" % [pname, slot_tags[slot]]
+			var is_turn := int(rules_state["turn"]) == seat
+			nm.add_theme_color_override("font_color",
+				UiKit.GOLD_LIGHT if is_turn else UiKit.TEXT)
+			(cell["level"] as Label).text = "Lv %d" % plevel
+			_set_colour_chip(cell["chip"] as PieceChip,
+				CarromRules.own_color(rules_state, seat))
+			(cell["score"] as Label).text = "Points: %d" % MatchPoints.points_for_seat(rules_state, seat)
+			var pic: TextureRect = cell["avatar_pic"]
+			pic.texture = RoyalUi.avatar_texture(avatar_id)
+			pic.visible = pic.texture != null
+			(cell["avatar_label"] as Label).text = "" if pic.visible else pname.substr(0, 1).to_upper()
+			var overlay = cell["frame_overlay"]
+			if overlay != null:
+				overlay.set_level(plevel, prank)
+			var style: StyleBoxFlat = cell["style"]
+			style.border_color = UiKit.GOLD if is_turn else Color(0.55, 0.42, 0.18, 0.9)
+			style.bg_color = Color(0.22, 0.12, 0.04, 0.95) if is_turn else Color(0.10, 0.05, 0.03, 0.85)
 	else:
 		var opp_panel_name: Label = _opp_panel.get_node("OppBox/OppTop/OppName")
 		opp_panel_name.text = opponent_name
 		var opp_lv: Label = _opp_panel.get_node("OppBox/OppTop/OppLevel")
 		opp_lv.text = "Lv %d" % opponent_level
+		if _opp_frame_overlay != null:
+			_opp_frame_overlay.set_level(opponent_level, opponent_world_rank)
+		if _my_frame_overlay != null:
+			_my_frame_overlay.set_level(Save.level(), Save.world_rank)
+		if _opp_avatar_pic != null:
+			_opp_avatar_pic.texture = RoyalUi.avatar_texture(
+				String(opponent_identity.get("avatar_id", "")))
+			_opp_avatar_pic.visible = _opp_avatar_pic.texture != null
+		if _my_avatar_pic != null:
+			_my_avatar_pic.texture = RoyalUi.avatar_texture(Save.effective_avatar_id())
+			_my_avatar_pic.visible = _my_avatar_pic.texture != null
 		if _opp_avatar_label != null:
-			_opp_avatar_label.text = opponent_name.substr(0, 1).to_upper()
-		# v8.5: the owner's block on the RIGHT of the top bar.
+			_opp_avatar_label.text = "" if (_opp_avatar_pic != null and _opp_avatar_pic.visible) else opponent_name.substr(0, 1).to_upper()
+		# Dec 17 (user): the owner's block on the LEFT of the top bar.
 		if _my_top_name_label != null:
 			_my_top_name_label.text = Save.player_name
 		if _my_top_level_label != null:
@@ -4563,33 +5545,43 @@ func _update_hud() -> void:
 		# — NOT from local-only counts — so both phones show both
 		# scores live as pieces are pocketed.
 		if _opp_score_label != null:
-			_opp_score_label.text = "● %d/9  Points: %d" % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
+			_opp_score_label.text = "%d/9 coins · %d pts" % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
 		if _my_score_label != null:
-			_my_score_label.text = "● %d/9  Points: %d" % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
+			_my_score_label.text = "%d/9 coins · %d pts" % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins
 	# v8.4: persistent colour indicator in the top bar — "YOU ARE ●
 	# WHITE" / "YOU ARE ● BLACK", refreshed with the dots.
 	if _my_color_label != null:
-		_my_color_label.text = "YOU ARE ● %s" % my_color.to_upper()
-		_my_color_label.add_theme_color_override("font_color",
-			Color(0.94, 0.92, 0.86) if my_color == "white" else Color(0.62, 0.62, 0.66))
+		_my_color_label.text = "YOU ARE ● %s" % _colour_word(my_color)
+		_my_color_label.add_theme_color_override("font_color", _word_colour(my_color))
+	# Dec 15 (user): piece-colour chips under each player (2p here;
+	# 4p chips are set per-row above, partner included).
+	if player_count == 2:
+		_set_colour_chip(_opp_colour_chip, opp_color)
+		_set_colour_chip(_my_colour_chip, my_color)
+		if _opp_colour_word != null:
+			_opp_colour_word.text = _colour_word(opp_color)
+			_opp_colour_word.add_theme_color_override("font_color", _word_colour(opp_color))
+		if _my_colour_word != null:
+			_my_colour_word.text = _colour_word(my_color)
+			_my_colour_word.add_theme_color_override("font_color", _word_colour(my_color))
 	# Dots show pocketed coins of each TEAM's colour.
 	_opp_dots.filled = int(rules_state["pocketed"][1 - my_team])
-	_opp_dots.color = Color(0.15, 0.15, 0.17) if opp_color == "black" else Color(0.94, 0.92, 0.86)
+	_opp_dots.color = _face_colour(opp_color)
 	_opp_dots.queue_redraw()
-	# v8.5: the owner's dots in the top-right block (v10.1: the only
+	# Dec 17: the owner's dots in the top-LEFT block (v10.1: the only
 	# dots left — the bottom panel's duplicate copy is gone).
 	if _my_top_dots != null:
 		_my_top_dots.filled = int(rules_state["pocketed"][my_team])
-		_my_top_dots.color = Color(0.15, 0.15, 0.17) if my_color == "black" else Color(0.94, 0.92, 0.86)
+		_my_top_dots.color = _face_colour(my_color)
 		_my_top_dots.queue_redraw()
 	# v11 match points (§4): live running score in the control row — online
 	# only. The dots above already show the TEAM count; the points
 	# line is MY OWN coins (10 each) + covered-queen bonus (25).
 	if _points_label != null:
-		if mode == "online":
+		if _shows_as_online():
 			_points_label.text = MatchPoints.live_line(_my_coins_pocketed, local_covered_queen, _my_queen_pending)
 			_points_label.visible = _hint_timer <= 0.0
 		else:
@@ -4599,15 +5591,18 @@ func _update_hud() -> void:
 	if player_count == 4:
 		var turn_name := String(players4[turn_seat].get("name", "Player")) if turn_seat < players4.size() else "Player"
 		if turn_seat == local_seat:
-			_turn_label.text = "YOUR TURN — %s" % my_color.to_upper()
+			_turn_label.text = "YOUR TURN — %s" % _colour_word(my_color)
 		else:
-			_turn_label.text = "%s'S TURN — %s" % [turn_name.to_upper(), CarromRules.own_color(rules_state, turn_seat).to_upper()]
+			_turn_label.text = "%s'S TURN — %s" % [turn_name.to_upper(), _colour_word(CarromRules.own_color(rules_state, turn_seat))]
 	else:
-		_turn_label.text = "YOUR TURN — %s" % my_color.to_upper() if turn_seat == local_seat else "OPPONENT'S TURN — %s" % opp_color.to_upper()
+		_turn_label.text = "YOUR TURN — %s" % _colour_word(my_color) if turn_seat == local_seat else "OPPONENT'S TURN — %s" % _colour_word(opp_color)
 	_turn_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT if turn_seat == local_seat else UiKit.MUTED)
 	# Glowing orange halo around the striker on your turn (classic carrom look).
 	if board_view != null:
-		board_view.your_turn = int(rules_state["turn"]) == local_seat
+		# Dec 17 clean result: no striker halo once the match is
+		# over, even if a late snapshot refreshes the HUD.
+		board_view.your_turn = phase != "over" and not result_shown \
+			and int(rules_state["turn"]) == local_seat
 	# Striker slider: live only on the local player's turn.
 	_refresh_slider_state()
 	if Save.aim_assist_active():
@@ -4616,15 +5611,20 @@ func _update_hud() -> void:
 		_assist_chip.visible = true
 	else:
 		_assist_chip.visible = false
-	# Gold-check round 3 (F1): legend shows in 2p online matches only, and
-	# hides while the aim-assist chip occupies the same band.
+	# Gold-check round 3 (F1): legend shows in 2p online matches
+	# only. Dec 16: it has its own band above the board now, so
+	# the aim-assist chip (down by the timer) never hides it.
 	if _point_legend != null:
-		_point_legend.visible = player_count == 2 and mode == "online" and not _assist_chip.visible
+		# Dec 19 (user): legend pieces = this match's two piece
+		# colours (display set light/dark faces), queen red.
+		_point_legend.set_faces(_face_colour("white"), _face_colour("black"))
+		_point_legend.visible = player_count == 2 and _shows_as_online()
 	# Gold-check round 3 (F5): dim the NON-turn player's name, like their
 	# greyed name on the board (2p only — 4p has three opponent rows).
 	if player_count == 2:
 		if _opp_name_label != null:
 			_opp_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat != local_seat else Color(0.55, 0.55, 0.55))
-		# v8.5: the top-right owner name dims with the opponent name.
+		# The owner name (left) dims with the opponent name.
 		if _my_top_name_label != null:
 			_my_top_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))
+	_fit_hud_labels()

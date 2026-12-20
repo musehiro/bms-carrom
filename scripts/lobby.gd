@@ -63,6 +63,8 @@ static func from_matched(data: Dictionary, local_name: String, local_level: int,
 				"level": int(p.get("level", 1)),
 				"stake": maxi(0, int(p.get("stake", 0))),
 				"seat": seat,
+				"board": String(p.get("board", "")), "puck": String(p.get("puck", "")),
+				"striker": String(p.get("striker", "")),
 				"is_local": seat == lobby.your_seat,
 				"ready": false,
 			})
@@ -87,6 +89,8 @@ static func from_matched(data: Dictionary, local_name: String, local_level: int,
 		lobby.players[opp_seat] = {"name": String(data.get("opponent", "Player")),
 			"level": int(data.get("opp_level", 1)),
 			"stake": maxi(0, int(data.get("opp_stake", 0))),
+			"board": String(data.get("opp_board", "")), "puck": String(data.get("opp_puck", "")),
+			"striker": String(data.get("opp_striker", "")),
 			"seat": opp_seat, "is_local": false, "ready": false}
 	return lobby
 

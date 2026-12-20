@@ -96,6 +96,7 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(scroll)
+	RoyalUi.make_drag_scrollable(scroll) # v12.8 touch-drag scroll
 	_list_box = VBoxContainer.new()
 	_list_box.add_theme_constant_override("separation", 8)
 	# Same ScrollContainer rule as the invite box: without

@@ -5,7 +5,7 @@ extends SceneTree
 ## Covers the v9 gaps (the v8.1 fixes are covered by
 ## tests/google_signin_native_test.gd — watchdog, try/catch,
 ## in-flight reset, still_waiting):
-##   1. Wrapper pre-flight: a plugin without signIn, or without the
+##   1. Wrapper pre-flight: a plugin without googleSignIn, or without the
 ##      three signals, fails LOUDLY with a dict (no mid-function
 ##      abort, no stranded _busy, the next tap still works) — and
 ##      reads as unavailable, so the caller falls back to the
@@ -37,12 +37,12 @@ var _saved_cfg := ""
 var _had_save := false
 
 ## Mock native plugin (same signIn + signals as the real
-## GodotGoogleSignIn plugin, plus the v9 cancelSignIn).
+## BmsNativeLogin plugin, plus cancelGoogle).
 class MockGooglePlugin:
 	extends RefCounted
-	signal signInSucceeded(id_token: String, email: String, display_name: String)
-	signal signInFailed(message: String)
-	signal signInCancelled
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
 	var mode := "success" # success | cancel | fail | silent | deferred
 	var token := "IDTOKEN-native-user@gmail.com"
 	var email := "native-user@gmail.com"
@@ -51,38 +51,38 @@ class MockGooglePlugin:
 	var last_client_id := ""
 	var calls := 0
 	var cancel_calls := 0
-	func signIn(server_client_id: String) -> void:
+	func googleSignIn(server_client_id: String, hashed_nonce: String = "") -> void:
 		calls += 1
 		last_client_id = server_client_id
 		match mode:
 			"success":
-				signInSucceeded.emit(token, email, display_name)
+				googleSucceeded.emit(token, email, display_name)
 			"cancel":
-				signInCancelled.emit()
+				googleCancelled.emit()
 			"fail":
-				signInFailed.emit(fail_message)
+				googleFailed.emit(fail_message)
 			"deferred":
 				call_deferred("_emit_success")
 			"silent":
 				pass
-	func cancelSignIn() -> void:
+	func cancelGoogle() -> void:
 		cancel_calls += 1
 	func _emit_success() -> void:
-		signInSucceeded.emit(token, email, display_name)
+		googleSucceeded.emit(token, email, display_name)
 
 ## A plugin that exists but cannot answer: it has the signals but
 ## NO signIn method — the pre-flight must catch it.
 class MockNoSignInPlugin:
 	extends RefCounted
-	signal signInSucceeded(id_token: String, email: String, display_name: String)
-	signal signInFailed(message: String)
-	signal signInCancelled
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
 
 ## A plugin with signIn but NO signals — the connect below would
 ## hard-error without the pre-flight.
 class MockNoSignalsPlugin:
 	extends RefCounted
-	func signIn(server_client_id: String) -> void:
+	func googleSignIn(server_client_id: String, hashed_nonce: String = "") -> void:
 		pass
 
 func _initialize() -> void:
@@ -118,7 +118,7 @@ func _check(name: String, cond: bool, detail: String = "") -> void:
 		print("FAIL: ", name, (" — " + detail if detail != "" else ""))
 
 func _google_signin_script() -> GDScript:
-	return load("res://scripts/google_signin.gd")
+	return load("res://scripts/native_login.gd")
 
 func _frames(n: int) -> void:
 	for i in range(n):
@@ -126,35 +126,35 @@ func _frames(n: int) -> void:
 
 func _wait_until_not_busy(wrapper: Object, frames: int = 30) -> bool:
 	for i in range(frames):
-		if not wrapper.is_busy():
+		if not wrapper.is_google_busy():
 			return true
 		await process_frame
-	return not wrapper.is_busy()
+	return not wrapper.is_google_busy()
 
 # ------------------------------------------------------- 1. wrapper
 func _test_wrapper() -> void:
 	var wrapper = _google_signin_script().new()
 	root.add_child(wrapper)
-	# --- v9 gap 1: a plugin without signIn reads as unavailable and
+	# --- v9 gap 1: a plugin without googleSignIn reads as unavailable and
 	# fails loudly, without stranding the wrapper.
 	var broken := MockNoSignInPlugin.new()
 	wrapper.set_test_plugin(broken)
-	_check("v9: plugin without signIn reads as unavailable", not wrapper.is_available())
-	var res_broken: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
-	_check("v9: plugin without signIn fails loudly, not silently", not bool(res_broken.get("ok", false)) and String(res_broken.get("error", "")).contains("not available"), String(res_broken.get("error", "")))
-	_check("v9: broken plugin leaves the wrapper idle (no wedge)", not wrapper.is_busy())
+	_check("v9: plugin without googleSignIn reads as unavailable", not wrapper.google_available())
+	var res_broken: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
+	_check("v9: plugin without googleSignIn fails loudly, not silently", not bool(res_broken.get("ok", false)) and String(res_broken.get("error", "")).contains("not available"), String(res_broken.get("error", "")))
+	_check("v9: broken plugin leaves the wrapper idle (no wedge)", not wrapper.is_google_busy())
 	# --- v9 gap 1b: a plugin with signIn but no signals, same story.
 	var nosig := MockNoSignalsPlugin.new()
 	wrapper.set_test_plugin(nosig)
-	_check("v9: plugin without signals reads as unavailable", not wrapper.is_available())
-	var res_nosig: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	_check("v9: plugin without signals reads as unavailable", not wrapper.google_available())
+	var res_nosig: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: plugin without signals fails loudly, not silently", not bool(res_nosig.get("ok", false)) and String(res_nosig.get("error", "")) != "")
-	_check("v9: no-signals plugin leaves the wrapper idle", not wrapper.is_busy())
+	_check("v9: no-signals plugin leaves the wrapper idle", not wrapper.is_google_busy())
 	# --- the wrapper still works once a good plugin is injected.
 	var mock := MockGooglePlugin.new()
 	wrapper.set_test_plugin(mock)
-	_check("v9: wrapper available with a good test plugin", wrapper.is_available())
-	var res_ok: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	_check("v9: wrapper available with a good test plugin", wrapper.google_available())
+	var res_ok: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: good plugin still succeeds after broken ones", bool(res_ok.get("ok", false)) and String(res_ok.get("id_token", "")) == "IDTOKEN-native-user@gmail.com")
 	# --- v9: double-tap cannot start two sign-ins. The first run is
 	# deferred (answers on the next frame); the second call, made
@@ -162,15 +162,15 @@ func _test_wrapper() -> void:
 	# and the plugin must have been called exactly once.
 	mock.mode = "deferred"
 	mock.calls = 0
-	wrapper.sign_in("test-web-client-id.apps.googleusercontent.com") # fire-and-forget: runs to its first await, _busy=true
-	var res_second: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce") # fire-and-forget: runs to its first await, _busy=true
+	var res_second: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: double-tap refuses with already-in-progress", not bool(res_second.get("ok", false)) and String(res_second.get("error", "")).contains("already in progress"), String(res_second.get("error", "")))
 	_check("v9: double-tap called the plugin exactly once", mock.calls == 1, str(mock.calls))
-	_check("v9: first run still in flight after the refused second", wrapper.is_busy())
+	_check("v9: first run still in flight after the refused second", wrapper.is_google_busy())
 	# The deferred first run completes; the wrapper is reusable.
 	_check("v9: deferred first run finishes", await _wait_until_not_busy(wrapper))
 	mock.mode = "success"
-	var res_after: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	var res_after: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: wrapper works again after a double-tap (no wedge)", bool(res_after.get("ok", false)))
 	# --- v9: cancel() aborts a waiting run at once. Silent plugin,
 	# long timeout: cancel must clear the busy flag immediately (not
@@ -178,77 +178,72 @@ func _test_wrapper() -> void:
 	# chooser; the next sign-in must work.
 	mock.mode = "silent"
 	mock.cancel_calls = 0
-	wrapper.result_timeout_sec = 30.0
-	wrapper.sign_in("test-web-client-id.apps.googleusercontent.com") # fire-and-forget
+	wrapper.google_timeout_sec = 30.0
+	wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce") # fire-and-forget
 	await _frames(2)
-	_check("v9: silent run is busy before cancel", wrapper.is_busy())
-	wrapper.cancel()
-	_check("v9: cancel clears the busy flag at once", not wrapper.is_busy())
+	_check("v9: silent run is busy before cancel", wrapper.is_google_busy())
+	wrapper.cancel_google()
+	_check("v9: cancel clears the busy flag at once", not wrapper.is_google_busy())
 	_check("v9: cancel asks the plugin to dismiss its chooser", mock.cancel_calls == 1, str(mock.cancel_calls))
 	_check("v9: cancelled run is gone (no zombie still busy)", await _wait_until_not_busy(wrapper, 5))
 	mock.mode = "success"
-	var res_post_cancel: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	var res_post_cancel: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: sign-in works right after a cancel (no already-in-progress)", bool(res_post_cancel.get("ok", false)), String(res_post_cancel.get("error", "")))
-	wrapper.result_timeout_sec = 120.0
+	wrapper.google_timeout_sec = 120.0
 	# --- v9: cancel() is safe when idle (no-op, no error).
-	wrapper.cancel()
-	_check("v9: cancel when idle is a safe no-op", not wrapper.is_busy())
-	var res_idle: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	wrapper.cancel_google()
+	_check("v9: cancel when idle is a safe no-op", not wrapper.is_google_busy())
+	var res_idle: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: sign-in still works after an idle cancel", bool(res_idle.get("ok", false)))
 	# --- timeout still resolves as a timeout and stays reusable.
 	mock.mode = "silent"
-	wrapper.result_timeout_sec = 0.5
-	var res_t: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	wrapper.google_timeout_sec = 0.5
+	var res_t: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: silent plugin still times out", not bool(res_t.get("ok", false)) and String(res_t.get("error", "")).contains("timed out"), String(res_t.get("error", "")))
-	_check("v9: wrapper idle after a timeout", not wrapper.is_busy())
+	_check("v9: wrapper idle after a timeout", not wrapper.is_google_busy())
 	mock.mode = "success"
-	wrapper.result_timeout_sec = 120.0
-	var res_r: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	wrapper.google_timeout_sec = 120.0
+	var res_r: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: wrapper reusable after a timeout", bool(res_r.get("ok", false)))
 	# --- failure keeps its message and leaves the wrapper reusable.
 	mock.mode = "fail"
 	mock.fail_message = "[28444] Developer console is not set up correctly."
-	var res_f: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	var res_f: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: plugin failure keeps the real message (SHA-1 style)", not bool(res_f.get("ok", false)) and String(res_f.get("error", "")).contains("[28444]"), String(res_f.get("error", "")))
 	mock.mode = "success"
-	var res_f2: Dictionary = await wrapper.sign_in("test-web-client-id.apps.googleusercontent.com")
+	var res_f2: Dictionary = await wrapper.google_sign_in("test-web-client-id.apps.googleusercontent.com", "hashed-nonce")
 	_check("v9: wrapper reusable after a failure", bool(res_f2.get("ok", false)))
 	wrapper.set_test_plugin(null)
-	_check("v9: wrapper unavailable after the test plugin is cleared", not wrapper.is_available())
+	_check("v9: wrapper unavailable after the test plugin is cleared", not wrapper.google_available())
 	wrapper.queue_free()
 
 # ------------------------------------------------------- 2. Java source
 func _test_java() -> void:
-	var java := FileAccess.get_file_as_string("res://addons/GodotGoogleSignIn/android/src/main/java/org/musehiro/carrom/googlesignin/GodotGoogleSignIn.java")
-	# v9: the watchdog is 60 s, not 20 s — the chooser is modal and
-	# the player may legitimately take a while to pick.
-	_check("v9: Java watchdog is 60 s (chooser is modal)", java.contains("WATCHDOG_MS = 60000L"), "WATCHDOG_MS value")
-	_check("v9: Java watchdog is not 20 s any more", not java.contains("WATCHDOG_MS = 20000L"))
-	# v9: the watchdog invalidates its generation when it fires, so
-	# a callback that arrives afterwards is dropped, not double-sent.
-	_check("v9: watchdog bumps the generation when it fires", java.contains("signInGeneration++;"))
-	_check("v9: onResult drops a stale generation", java.contains("onResult dropped: stale"))
-	_check("v9: onError drops a stale generation", java.contains("onError dropped: stale"))
-	# v9: cancelSignIn dismisses the chooser via the stored signal.
-	_check("v9: Java has cancelSignIn", java.contains("public void cancelSignIn()"))
-	_check("v9: cancelSignIn cancels the stored signal", java.contains("cancellationSignal.cancel()"))
-	_check("v9: cancellation signal is stored per request", java.contains("cancellationSignal = new CancellationSignal()"))
-	# v8.1 guards still present (regression net for this file).
-	_check("v9: Java watchdog still exists (postDelayed)", java.contains("postDelayed") and java.contains("WATCHDOG_MS"))
-	_check("v9: Java try/catch still guards getCredentialAsync", java.contains("getCredentialAsync threw"))
+	var java := FileAccess.get_file_as_string("res://addons/BmsNativeLogin/android/src/main/java/org/musehiro/carrom/nativelogin/BmsNativeLogin.java")
+	_check("v9: Java Google watchdog is 120 s (chooser is modal)", java.contains("GOOGLE_WATCHDOG_MS = 120000L"))
+	_check("v9: watchdog bumps the generation when it fires", java.contains("googleGeneration++;"))
+	_check("v9: onResult drops a stale generation", java.contains("google onResult dropped: stale"))
+	_check("v9: onError drops a stale generation", java.contains("google onError dropped: stale"))
+	_check("v9: Java has cancelGoogle", java.contains("public void cancelGoogle()"))
+	_check("v9: Java has cancelFacebook", java.contains("public void cancelFacebook()"))
+	_check("v9: cancellation signal is stored per request", java.contains("googleCancellation = new CancellationSignal()"))
+	_check("v9: Java watchdog exists (postDelayed)", java.contains("postDelayed") and java.contains("GOOGLE_WATCHDOG_MS"))
+	_check("v9: Java try/catch guards getCredentialAsync", java.contains("getCredentialAsync threw"))
+	_check("v9: Facebook login is native-app only", java.contains("LoginBehavior.NATIVE_ONLY"))
 
 # ------------------------------------------------------- 3. GDScript wiring
 func _test_wiring() -> void:
 	var accounts := FileAccess.get_file_as_string("res://scripts/accounts.gd")
-	_check("v9: Accounts cancels the wrapper when a native return ends", accounts.contains("_google_signin.cancel()"))
-	_check("v9: Accounts runner survives a non-Dictionary result", accounts.contains("if res is not Dictionary:"))
+	_check("v9: Accounts runner survives a non-Dictionary result", accounts.contains("if res is not Dictionary"))
+	_check("v9: Accounts has no browser fallback", not accounts.contains("[GOOGLE] browser fallback"))
 	var main := FileAccess.get_file_as_string("res://scripts/main.gd")
-	_check("v9: link sheet remembers a native failure", main.contains("_link_native_failed_once"))
 	_check("v9: link sheet guards a double-tap while pending", main.contains("_link_sheet_state.get(\"pending\", false)"))
 	var entry := FileAccess.get_file_as_string("res://scripts/entry_screen.gd")
 	_check("v9: entry screen guards a Google tap while pending", entry.contains("if _google_pending:"))
-	_check("v9: entry screen only says Connecting while still pending", entry.contains("if _google_pending:\n\t\t\t_set_message(_info_label, \"Connecting to Google"))
-	var wrapper := FileAccess.get_file_as_string("res://scripts/google_signin.gd")
-	_check("v9: wrapper has a cancel()", wrapper.contains("func cancel() -> void:"))
-	_check("v9: wrapper pre-flights the plugin (has_method/has_signal)", wrapper.contains("_plugin_usable"))
-	_check("v9: wrapper cancel wakes the wait loop (cancelled flag)", wrapper.contains("_cancelled"))
+	var wrapper := FileAccess.get_file_as_string("res://scripts/native_login.gd")
+	_check("v9: wrapper has cancel_google()", wrapper.contains("func cancel_google() -> void:"))
+	# Dec 18 spec: real plugin gates on singleton existence only
+	# (JNISingleton has_method/has_signal can false-negative —
+	# v13.1 screenshot 6456); exact reason via _unavailable_reason.
+	_check("v9: wrapper pre-flights the plugin (exact reason)", wrapper.contains("_unavailable_reason") and wrapper.contains("singleton missing"))
+

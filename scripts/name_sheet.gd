@@ -23,9 +23,12 @@ var _cancel_button: Button
 
 func _ready() -> void:
 	UiKit.full_rect(self)
-	var vp := Vector2(720, 1280)
-	if Engine.get_main_loop() is SceneTree:
-		vp = (Engine.get_main_loop() as SceneTree).root.size
+	# Canvas size, not physical window pixels: on a hi-res phone
+	# root.size is 1080+ while the canvas is still 720 wide, so
+	# the old clamp never bit (Dec 17 screenshot 6427).
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(720, 1280)
 	var w := minf(560.0, vp.x - 48.0)
 	var pop: Dictionary = UiKit.popup_window("CHOOSE YOUR NAME", Vector2(w, 440))
 	add_child(pop["dim"])

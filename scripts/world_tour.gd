@@ -1,13 +1,17 @@
 class_name WorldTour
 extends RefCounted
 
-## World Tour (v8): advanced computer opponents from around the world.
-##
-## HONEST LABELLING IS A HARD RULE: these are COMPUTER opponents. The
-## mode screen and every opponent card say BOT / Computer, and the mode
-## never claims to search for a real player. Names + countries + cartoon
-## avatars are fine; hiding that it is a bot is not (design doc §3.2:
-## "never a fake human" — a Play Store requirement too).
+## World Tour (v8, Dec 18 user rules): a stage tap is matchmaking
+## like every other mode — real players are searched first for a
+## full 10 seconds, then a disguised bot fills the seat, name
+## only, never BOT/(BOT) anywhere. Every tour fee is high stake,
+## so the opponent (real or fallback) is a big-level player with
+## a paid disc (Dec 18 corrected high-stake rule) — the champion
+## roster below is kept
+## only as the strength pool for a hypothetical sub-high-stake
+## fee and no longer weights the fallback. The shown name/flag/
+## icon come from the claimed matchmaking identity. Direct Bot
+## mode is the only place a BOT label remains.
 ##
 ## Economy (Buddhika 2026-11-22): stakes work EXACTLY like a human
 ## match — the player chooses any stake up to their balance, the bot
@@ -54,8 +58,9 @@ static func bot_by_id(bot_id: String) -> Dictionary:
 static func skill_name(skill: int) -> String:
 	return String(SKILL_NAMES.get(int(skill), "ADVANCED"))
 
-## Pick a random World Tour bot, weighted toward the player's level
-## (v10 — no bot list any more: tap WORLD TOUR -> loading -> board).
+## Pick a random World Tour champion strength, weighted toward the
+## player's level. Only used if a tour fee ever drops below the
+## high-stake line (Dec 18: at high stake the bot is big-level).
 ## Weight falls with the level gap, so a Rookie usually meets Arjun or
 ## Kasun and rarely Emma; every bot stays reachable. Pure apart from
 ## the RNG — unit-tested with a seeded RandomNumberGenerator.

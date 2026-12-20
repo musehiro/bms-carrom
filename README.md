@@ -18,7 +18,13 @@ Play real carrom online or offline. Real physics, fair matches, fewer ads.
 
 ## Build
 
-Godot 4.3, Android export. The GitHub workflow
+Godot 4.3, Android export, universal APK: **armeabi-v7a + arm64-v8a**
+(32-bit phones like Redmi A3 included, Dec 19 2026). After every
+Android export run `python3 tools/inject_arm64_webrtc.py <apk>` —
+Godot drops the arm64 WebRTC GDExtension library when both ABIs are
+enabled (upstream has no arm32 build); the script restores it and
+re-signs with the same key. On 32-bit phones online play uses the
+Supabase Broadcast relay instead of WebRTC P2P. The GitHub workflow
 (`.github/workflows/android.yml`) builds the debug APK on push to main
 and publishes it to the `latest` release. The workflow file itself must
 be added via the GitHub web UI (the API 403s workflow files).

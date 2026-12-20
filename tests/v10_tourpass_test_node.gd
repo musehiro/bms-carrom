@@ -185,7 +185,7 @@ func _test_entry_fee_deduction() -> void:
 	# The REAL deduction path: a tour MatchScreen setup with the
 	# stage fee as the stake locks (deducts) it at match start.
 	var m := MatchScreen.new()
-	m.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 15000, 15000, false)
+	m.setup("tour", 3, 0, "Arjun", 12, null, -1, 15000, 15000, false)
 	_check("fee: setup deducts the 15000 entry fee", Save.coins == 85000, str(Save.coins))
 	_check("fee: pending stake holds the fee", Save.pending_stake == 15000, str(Save.pending_stake))
 	_check("fee: match stakes are 15000 + 15000", m.your_stake == 15000 and m.opp_stake == 15000)
@@ -203,7 +203,7 @@ func _test_entry_fee_deduction() -> void:
 	_check("fee: winner screen shows the pot", m._stage_name().contains("30000"), m._stage_name())
 	_check("fee: mode label names the stage", m._mode_label_text().contains("Sunset Court"), m._mode_label_text())
 	var plain := MatchScreen.new()
-	plain.setup("tour", 3, 0, "Arjun (BOT)", 12, null, -1, 15000, 15000, false)
+	plain.setup("tour", 3, 0, "Arjun", 12, null, -1, 15000, 15000, false)
 	_check("fee: stage-less tour keeps plain stage name", plain._stage_name() == "World Tour", plain._stage_name())
 	Save.pending_stake = 0
 	Save.coins = 100000
@@ -360,19 +360,19 @@ func _test_stage_select_ui() -> void:
 	add_child(scr)
 	await _frames(3)
 	_check("stage UI: 4 stage cards", scr._stage_buttons.size() == 4)
-	_check("stage UI: title is WORLD TOUR", _find_button(scr, "←  BACK") != null)
+	_check("stage UI: title is WORLD TOUR", _find_label_containing_text(scr, "WORLD TOUR") != null and _find_label_containing_text(scr, "BACK") != null)
 	_stage_chosen = {}
 	_stage_back = false
 	scr.stage_chosen.connect(_on_stage_chosen)
 	scr.go_back.connect(_on_stage_back)
 	_check("stage UI: Harbour Lights shows its lock", scr.lock_text_for("harbour-lights").contains("3"), scr.lock_text_for("harbour-lights"))
-	_check("stage UI: Sunset Court has no lock text", not scr.lock_text_for("sunset-court").contains("Locked"), scr.lock_text_for("sunset-court"))
+	_check("stage UI: Sunset Court has no lock text", not scr.lock_text_for("sunset-court").contains("LOCKED"), scr.lock_text_for("sunset-court"))
 	# Locked tap: no start, notice says why.
 	var locked_btn: Button = scr._stage_buttons[2]["button"]
 	locked_btn.pressed.emit()
 	await _frames(1)
 	_check("stage UI: locked tap starts nothing", _stage_chosen.is_empty())
-	_check("stage UI: locked tap says why", scr.notice_text().contains("Locked"), scr.notice_text())
+	_check("stage UI: locked tap says why", scr.notice_text().contains("LOCKED"), scr.notice_text())
 	# Unlocked tap: emits the stage.
 	var open_btn: Button = scr._stage_buttons[0]["button"]
 	open_btn.pressed.emit()

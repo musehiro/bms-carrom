@@ -151,6 +151,8 @@ func _draw() -> void:
 			_rr(Rect2(pos - Vector2(r, r), Vector2(r * 2.0, r * 2.0)), r * 0.3, col)
 			var fs := int(r * 1.15)
 			var tw := DISPLAY_FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			draw_string_outline(DISPLAY_FONT, pos + Vector2(-tw * 0.5, DISPLAY_FONT.get_ascent(fs) * 0.5),
+				label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, maxi(2, fs / 6), Color(0.14, 0.04, 0.01, 0.92))
 			draw_string(DISPLAY_FONT, pos + Vector2(-tw * 0.5, DISPLAY_FONT.get_ascent(fs) * 0.5),
 				label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, Color.WHITE)
 		else:

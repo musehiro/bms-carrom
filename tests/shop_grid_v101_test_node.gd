@@ -685,17 +685,17 @@ func _test_coins_and_gems_tab(shop: Control) -> void:
 	var mbtn := _find_named(shop, "OvBuy_coins_2500") as Button
 	(mbtn as Button).pressed.emit()
 	await _frames(4)
-	_check("shopgrid: overlay BUY spends 10 gems, grants 250000 coins",
-		Save.gems == 10 and Save.coins == coins_before + 250000,
+	_check("shopgrid: overlay BUY spends 10 gems, grants 550000 coins",
+		Save.gems == 10 and Save.coins == coins_before + 550000,
 		"gems=%d coins=%d" % [Save.gems, Save.coins])
 	_check("shopgrid: coin pack buy says what was bought",
-		(shop as ShopScreen)._ov_status_label.text.contains("Bought 250,000 coins"),
+		(shop as ShopScreen)._ov_status_label.text.contains("Bought 550,000 coins"),
 		(shop as ShopScreen)._ov_status_label.text)
 	var big := _find_named(shop, "OvBuy_coins_6000") as Button
 	(big as Button).pressed.emit()
 	await _frames(4)
 	_check("shopgrid: a pack costing more gems than owned is refused",
-		Save.gems == 10 and Save.coins == coins_before + 250000,
+		Save.gems == 10 and Save.coins == coins_before + 550000,
 		"gems=%d coins=%d" % [Save.gems, Save.coins])
 	_check("shopgrid: refused pack says not enough gems",
 		(shop as ShopScreen)._ov_status_label.text.contains("Not enough gems"),

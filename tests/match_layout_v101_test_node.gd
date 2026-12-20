@@ -147,7 +147,7 @@ func _run() -> void:
 	var my_top_name: Label = m._my_top_name_label
 	_check("L4: top bar shows the opponent name", opp_name != null and String(opp_name.text) == "Medium Bot", "" if opp_name == null else opp_name.text)
 	_check("L4: top bar shows my name", my_top_name != null and String(my_top_name.text) == "BMS", "" if my_top_name == null else my_top_name.text)
-	_check("L4: top bar shows both scores (Points: 0)", String(m._opp_score_label.text) == "Points: 0" and String(m._my_score_label.text) == "Points: 0", "opp=%s mine=%s" % [m._opp_score_label.text, m._my_score_label.text])
+	_check("L4: top bar shows both scores (0/9 coins · 0 pts)", String(m._opp_score_label.text) == "0/9 coins · 0 pts" and String(m._my_score_label.text) == "0/9 coins · 0 pts", "opp=%s mine=%s" % [m._opp_score_label.text, m._my_score_label.text])
 	var col: Label = m._my_color_label
 	_check("L4: colour line still exists", col != null)
 	if col != null:
@@ -159,10 +159,15 @@ func _run() -> void:
 	var slider = m.get("_striker_slider")
 	_check("L5: slider exists", slider != null)
 	if slider != null:
-		_check("L5: slider strip is 150 px tall (>= 150)", slider.offset_bottom - slider.offset_top >= 150.0, str(slider.offset_bottom - slider.offset_top))
+		# Dec 17 fix 4: at 720x1280 the free band between the real
+		# board bottom (1010) and the power bar (1126) is 116 px, so
+		# the touch strip squeezes to 104 — still a forgiving target,
+		# and it no longer overlaps board or power bar. Tall phones
+		# keep the full 150 (pinned in test_runner strip_layout).
+		_check("L5: slider strip fills the free band (>= 100)", slider.offset_bottom - slider.offset_top >= 100.0, str(slider.offset_bottom - slider.offset_top))
 		_check("L5: visible track is 44 px tall (was 26)", 2.0 * StrikerSlider.TRACK_HALF_H == 44.0, str(2.0 * StrikerSlider.TRACK_HALF_H))
 		_check("L5: handle is 60 px across (was 44)", 2.0 * StrikerSlider.HANDLE_R == 60.0, str(2.0 * StrikerSlider.HANDLE_R))
-		_check("L5: strip sits at y 968..1118", slider.offset_top == 968.0 and slider.offset_bottom == 1118.0, "t=%s b=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
+		_check("L5: strip sits at y 1016..1120 (below board, above power)", slider.offset_top == 1016.0 and slider.offset_bottom == 1120.0, "t=%s b=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
 	# ---- L6: vertical order — no overlaps down the screen ----
 	if slider != null and row != null and ad != null:
 		_check("L6: slider bottom < power bar top", slider.offset_bottom < 1280.0 + m._power_bar.offset_top, "slider=%s power=%s" % [str(slider.offset_bottom), str(1280.0 + m._power_bar.offset_top)])

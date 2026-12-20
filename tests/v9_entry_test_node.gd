@@ -49,9 +49,9 @@ var _signed_in_flag := false # F4 recorder target (a member: lambdas capture loc
 ## tests/v9_signin_mock_test_node.gd). Modes: success | fail | silent.
 class MockGooglePlugin:
 	extends RefCounted
-	signal signInSucceeded(id_token: String, email: String, display_name: String)
-	signal signInFailed(message: String)
-	signal signInCancelled
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
 	var mode := "success"
 	var token := "IDTOKEN-google-user@gmail.com"
 	var email := "google-user@gmail.com"
@@ -60,17 +60,17 @@ class MockGooglePlugin:
 	var last_client_id := ""
 	var calls := 0
 	var cancel_calls := 0
-	func signIn(server_client_id: String) -> void:
+	func googleSignIn(server_client_id: String, hashed_nonce: String = "") -> void:
 		calls += 1
 		last_client_id = server_client_id
 		match mode:
 			"success":
-				signInSucceeded.emit(token, email, display_name)
+				googleSucceeded.emit(token, email, display_name)
 			"fail":
-				signInFailed.emit(fail_message)
+				googleFailed.emit(fail_message)
 			"silent":
 				pass
-	func cancelSignIn() -> void:
+	func cancelGoogle() -> void:
 		cancel_calls += 1
 
 var _mock := MockGooglePlugin.new()
@@ -158,7 +158,7 @@ func _reset_save_fresh() -> void:
 	Supabase.access_token = ""
 	Supabase.user_id = ""
 	Supabase.refresh_token = ""
-	Accounts.cancel_pending_return()
+	Accounts.cancel_login_pending()
 
 func _new_main() -> void:
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
@@ -194,7 +194,7 @@ func _run() -> void:
 		_finish()
 		return
 	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
-	Accounts.set_google_signin_test_plugin(_mock)
+	Accounts.set_native_login_test_plugin(_mock)
 	await _test_entry_screen_unit()
 	await _test_guest_reaches_home()
 	await _test_taken_name()
@@ -230,10 +230,12 @@ func _test_entry_screen_unit() -> void:
 		var gy := google_btn.get_global_rect().position.y
 		var uy := guest_btn.get_global_rect().position.y
 		_check("v9 entry A: Google first, Guest second (Google above Guest)", gy < uy, "google_y=%s guest_y=%s" % [str(gy), str(uy)])
-		_check("v9 entry A: Google button is a chunky 3-D button", google_btn is ThreeDButton)
-		_check("v9 entry A: Guest button is a chunky 3-D button", guest_btn is ThreeDButton)
-		_check("v9 entry A: Google button carries its sub-label", (google_btn as ThreeDButton).sub_text != "")
-		_check("v9 entry A: Guest button carries its sub-label", (guest_btn as ThreeDButton).sub_text != "")
+		# Dec 16: his supplied login elements (image buttons), the
+		# chunky ThreeDButton + sub-label design is gone.
+		_check("v9 entry A: Google button is a big tappable element button",
+			google_btn.get_global_rect().size.y >= 56.0, str(google_btn.get_global_rect()))
+		_check("v9 entry A: Guest button is a big tappable element button",
+			guest_btn.get_global_rect().size.y >= 56.0, str(guest_btn.get_global_rect()))
 	_check("v9 entry A: Google button visible while Google is on", entry._google_button.visible)
 	entry.queue_free()
 	await _frames(2)
@@ -390,8 +392,8 @@ func _test_google_failure() -> void:
 	# production — the wrapper's still-waiting seam is shortened
 	# here), and CANCEL brings the Guest button back.
 	_mock.mode = "silent"
-	Accounts._google_signin.result_timeout_sec = 5.0
-	Accounts._google_signin.still_waiting_sec = 0.2
+	Accounts._native.google_timeout_sec = 5.0
+	Accounts._native.still_waiting_sec = 0.2
 	(entry._google_button as Button).pressed.emit()
 	var waiting := await _wait_for_condition(func() -> bool: return entry._info_label.visible and str(entry._info_label.text).contains("Still waiting"), 5.0)
 	_check("v9 entry F: silent Google says it is still waiting", waiting, entry._info_label.text)
@@ -400,8 +402,8 @@ func _test_google_failure() -> void:
 	await _frames(3)
 	_check("v9 entry F: cancel clears the pending sign-in", not entry._google_pending)
 	_check("v9 entry F: Guest is live again after the cancel", not entry._guest_button.disabled)
-	Accounts._google_signin.result_timeout_sec = 120.0
-	Accounts._google_signin.still_waiting_sec = 20.0
+	Accounts._native.google_timeout_sec = 120.0
+	Accounts._native.still_waiting_sec = 20.0
 	# F2: a native failure is a VISIBLE error, and the button comes back.
 	_mock.mode = "fail"
 	_mock.fail_message = "[28444] Developer console is not set up correctly."
@@ -410,18 +412,15 @@ func _test_google_failure() -> void:
 	var failed := await _wait_for_condition(func() -> bool: return entry._error_label.visible and str(entry._error_label.text).contains("[28444]"), 5.0)
 	_check("v9 entry F: native failure shows the real error visibly", failed, entry._error_label.text)
 	_check("v9 entry F: Google button is back enabled after the failure", not entry._google_button.disabled)
-	_check("v9 entry F: native failure arms the browser fallback", entry._native_failed_once)
-	# F3: the NEXT tap goes to the browser PKCE path — no second
-	# native call — with the "browser instead" note. That IS the retry.
+	_check("v9 entry F: native failure leaves no login pending", not Accounts.is_login_pending())
+	# F3: the NEXT tap retries the native chooser (no browser
+	# fallback exists — Dec 17, 2026) and fails visibly again.
 	var calls_before := _mock.calls
 	(entry._google_button as Button).pressed.emit()
-	await _frames(5)
-	_check("v9 entry F: retry tap does NOT call the native plugin again", _mock.calls == calls_before, "calls=%d" % _mock.calls)
-	_check("v9 entry F: retry tap starts a browser return", Accounts.is_return_pending() and Accounts._return_kind == "google", Accounts._return_kind)
-	_check("v9 entry F: retry tap says it is using the browser instead", str(entry._info_label.text).contains("browser"), entry._info_label.text)
-	Accounts.cancel_pending_return()
-	entry._set_google_pending(false)
-	# F4: the tap after that tries native again — and succeeds.
+	var failed2 := await _wait_for_condition(func() -> bool: return _mock.calls == calls_before + 1 and entry._error_label.visible, 5.0)
+	_check("v9 entry F: retry tap calls the native plugin again", failed2, "calls=%d" % _mock.calls)
+	_check("v9 entry F: retry leaves no login pending", not Accounts.is_login_pending())
+	# F4: a later tap with a working chooser signs in.
 	_mock_as("google-user@gmail.com", "Google User")
 	_signed_in_flag = false
 	var recorder := func() -> void: _signed_in_flag = true
@@ -448,9 +447,9 @@ func _finish() -> void:
 	Supabase.access_token = ""
 	Supabase.refresh_token = ""
 	Supabase.user_id = ""
-	Accounts.set_google_signin_test_plugin(null)
-	Accounts._google_signin.result_timeout_sec = 120.0
-	Accounts._google_signin.still_waiting_sec = 20.0
+	Accounts.set_native_login_test_plugin(null)
+	Accounts._native.google_timeout_sec = 120.0
+	Accounts._native.still_waiting_sec = 20.0
 	if _mock_pid > 0:
 		OS.kill(_mock_pid)
 		_mock_pid = -1

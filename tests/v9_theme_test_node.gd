@@ -78,13 +78,13 @@ func _payload_4p() -> Dictionary:
 func _run() -> void:
 	# ---- 1. UiKit deep-red gradient helpers ----
 	var tex := UiKit.deep_red_gradient_texture()
-	_check("theme 1: gradient top is our neon navy #10182B",
+	_check("theme 1: gradient top is royal deep red",
 		tex.gradient.get_color(0).is_equal_approx(UiKit.DEEP_RED_TOP)
-		and tex.gradient.get_color(0).is_equal_approx(Color(0.063, 0.094, 0.169)),
+		and tex.gradient.get_color(0).is_equal_approx(Color(0.35, 0.05, 0.09)),
 		str(tex.gradient.get_color(0)))
-	_check("theme 1: gradient bottom is our neon navy #060A15",
+	_check("theme 1: gradient bottom is royal deep red",
 		tex.gradient.get_color(1).is_equal_approx(UiKit.DEEP_RED_BOTTOM)
-		and tex.gradient.get_color(1).is_equal_approx(Color(0.024, 0.039, 0.082)),
+		and tex.gradient.get_color(1).is_equal_approx(Color(0.16, 0.02, 0.05)),
 		str(tex.gradient.get_color(1)))
 	_check("theme 1: gradient runs vertically (top -> bottom)",
 		tex.fill_from == Vector2(0, 0) and tex.fill_to == Vector2(0, 1),
@@ -106,8 +106,8 @@ func _run() -> void:
 		gt.get_theme_constant("outline_size") >= 4
 		and gt.get_theme_color("font_outline_color").is_equal_approx(UiKit.GOLD_OUTLINE_DARK),
 		"outline=%d" % gt.get_theme_constant("outline_size"))
-	_check("theme 2: gold title is Baloo 2 Bold",
-		String(gt.get_theme_font("font").resource_path).contains("Baloo2-Bold"),
+	_check("theme 2: gold title is Cinzel Bold",
+		String(gt.get_theme_font("font").resource_path).contains("Cinzel-Bold"),
 		String(gt.get_theme_font("font").resource_path))
 	_check("theme 2: gold title is centred",
 		gt.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER)
@@ -155,16 +155,16 @@ func _run() -> void:
 	add_child(vs)
 	await _frames(3)
 	var bg_child: Node = vs.get_child(0)
-	_check("theme 5: VS background is the red gradient, not the wood photo",
-		bg_child is TextureRect and (bg_child as TextureRect).texture is GradientTexture2D)
+	_check("theme 5: VS background is his deep-red design, not the wood photo",
+		bg_child != null and not _uses_wood_photo(vs))
 	_check("theme 5: VS screen has no wood-photo background",
 		_find_named(vs, "ArenaBanner") != null and not _uses_wood_photo(vs))
 	_check("theme 5: stage badge shows the table name once",
 		_count_labels(vs, "SILVER TABLE") == 1)
 	var badge := _find_named(vs, "ArenaBanner")
-	_check("theme 5: stage badge is our shield badge control",
+	_check("theme 5: top banner is his ornate banner control",
 		badge != null and badge.has_method("set_stage_name")
-		and (badge as Control).custom_minimum_size == Vector2(440, 150),
+		and (badge as Control).custom_minimum_size == Vector2(540, 110),
 		badge.get_class() if badge != null else "null")
 	_check("theme 5: VS letters are the big gold title (88pt, gold)",
 		vs._vs_label != null and vs._vs_label.get_theme_font_size("font_size") == 88
@@ -178,8 +178,8 @@ func _run() -> void:
 		vs._tip_label.text if vs._tip_label != null else "null")
 	_check("theme 5: tip line sits above the pot label, clear of BACK",
 		vs._tip_label != null and vs._pot_label != null
-		and float(vs._tip_label.offset_bottom) <= float(vs._pot_label.offset_top),
-		"tip bottom=%s pot top=%s" % [str(float(vs._tip_label.offset_bottom)) if vs._tip_label != null else "?", str(float(vs._pot_label.offset_top)) if vs._pot_label != null else "?"])
+		and vs._tip_label.position.y + vs._tip_label.size.y <= vs._pot_label.position.y,
+		"tip bottom=%s pot top=%s" % [str(vs._tip_label.position.y + vs._tip_label.size.y) if vs._tip_label != null else "?", str(vs._pot_label.position.y) if vs._pot_label != null else "?"])
 	_check("theme 5: 2p has no Invite buttons at all",
 		_find_named(vs, "InviteButton") == null or not (_find_named(vs, "InviteButton") as Button).visible)
 	_check("theme 5: coin burst still spawns (restyle did not touch it)",

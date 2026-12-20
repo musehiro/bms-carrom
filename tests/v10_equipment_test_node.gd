@@ -106,7 +106,8 @@ func _test_catalog() -> void:
 	_check("equip catalog: 6 puck sets", EquipmentData.PUCKS.size() == 6)
 	_check("equip catalog: 6 trails", EquipmentData.TRAILS.size() == 6)
 	_check("equip catalog: 5 pocket rims", EquipmentData.POCKETS.size() == 5)
-	_check("equip catalog: 24 items total", EquipmentData.total_items() == 24)
+	# 7 strikers + 20 puck sets + 6 trails + 5 pockets.
+	_check("equip catalog: 38 items total", EquipmentData.total_items() == 38)
 	_check("equip catalog: fresh save owns 4 (one per tab)",
 		EquipmentData.owned_count(["classic"], ["classic"], ["none"], ["classic"]) == 4)
 	var tiers := {}
@@ -148,8 +149,8 @@ func _test_forbidden_names() -> void:
 
 func _test_collection_label(screen: EquipmentScreen) -> void:
 	var label := _find_label_containing(screen, "Collection:")
-	_check("equip screen: collection label shows 4/24 on a fresh set",
-		label != null and label.text == "Collection: 4/24 owned",
+	_check("equip screen: collection label shows 3/38 on a fresh set",
+		label != null and label.text == "Collection: 3/38 owned",
 		"" if label == null else label.text)
 
 func _test_gating(screen: EquipmentScreen) -> void:
@@ -172,23 +173,24 @@ func _test_gating(screen: EquipmentScreen) -> void:
 		not Save.owned_pucks.has("ember") and Save.coins == 0)
 	screen._equip("ember")
 	_check("equip gate: cannot equip what is not owned",
-		Save.equipped_puck == "classic")
+		Save.equipped_puck == "puckset01")
 	Save.coins = 1000000
 	Save.save()
 	screen._buy("ember")
 	_check("equip buy: exact price deducted (150000)",
 		Save.coins == 850000, str(Save.coins))
-	_check("equip buy: buying owns and equips",
-		Save.owned_pucks.has("ember") and Save.equipped_puck == "ember")
+	# Fix 1 migration: ember -> puckset07 in the save.
+	_check("equip buy: buying owns and equips (migrated id)",
+		Save.owned_pucks.has("puckset07") and Save.equipped_puck == "puckset07")
 	screen._buy("ocean")
 	_check("equip buy: second buy equips the new set",
-		Save.equipped_puck == "ocean" and Save.coins == 600000, str(Save.coins))
-	screen._equip("ember")
+		Save.equipped_puck == "puckset03" and Save.coins == 600000, str(Save.coins))
+	screen._equip("puckset07")
 	_check("equip: equipping another owned set switches (unequip)",
-		Save.equipped_puck == "ember")
-	screen._equip("classic")
-	_check("equip: equipping the default returns to classic",
-		Save.equipped_puck == "classic")
+		Save.equipped_puck == "puckset07")
+	screen._equip("puckset01")
+	_check("equip: equipping the default returns to classic set",
+		Save.equipped_puck == "puckset01")
 	# Level lock: level 1 cannot buy the Lv 3 crimson striker.
 	screen._set_tab("strikers")
 	await _frames(2)
@@ -218,12 +220,12 @@ func _test_bar_effects() -> void:
 		ShopData.max_speed("diamond") > ShopData.max_speed("classic")
 		and is_equal_approx(ShopData.max_speed("diamond"), ShopData.max_speed("classic") * 1.15),
 		"%s vs %s" % [str(ShopData.max_speed("diamond")), str(ShopData.max_speed("classic"))])
-	_check("equip bars: Aim lengthens the guide (golden 1.10x)",
-		is_equal_approx(ShopData.aim_length_factor("golden"), 1.10),
+	_check("equip bars: Aim lengthens the guide (golden 1.30x)",
+		is_equal_approx(ShopData.aim_length_factor("golden"), 1.30),
 		str(ShopData.aim_length_factor("golden")))
-	_check("equip bars: Time adds seconds (diamond 25s vs classic 20s)",
-		is_equal_approx(ShopData.shot_time("diamond"), 25.0)
-		and is_equal_approx(ShopData.shot_time("classic"), 20.0),
+	_check("equip bars: Time adds seconds (diamond 30s vs classic 25s)",
+		is_equal_approx(ShopData.shot_time("diamond"), 30.0)
+		and is_equal_approx(ShopData.shot_time("classic"), 25.0),
 		"%s vs %s" % [str(ShopData.shot_time("diamond")), str(ShopData.shot_time("classic"))])
 	var diamond: Dictionary = ShopData.striker_by_id("diamond")
 	var eff := EquipmentScreen._striker_effect_text(diamond)
@@ -246,21 +248,21 @@ func _test_persistence() -> void:
 	var cfg := ConfigFile.new()
 	var err := cfg.load(SAVE_PATH)
 	_check("equip persist: save file loads", err == OK)
-	_check("equip persist: equipped puck in the file",
-		String(cfg.get_value("equipment", "equipped_puck", "")) == "ember")
+	_check("equip persist: equipped puck in the file (migrated)",
+		String(cfg.get_value("equipment", "equipped_puck", "")) == "puckset07")
 	_check("equip persist: equipped trail in the file",
 		String(cfg.get_value("equipment", "equipped_trail", "")) == "gold")
 	_check("equip persist: equipped pocket in the file",
 		String(cfg.get_value("equipment", "equipped_pocket", "")) == "emerald")
 	_check("equip persist: owned pucks in the file",
-		(cfg.get_value("equipment", "owned_pucks", []) as Array).has("ember"))
+		(cfg.get_value("equipment", "owned_pucks", []) as Array).has("puckset07"))
 	# Round-trip through load_save.
 	Save.equipped_puck = "classic"
 	Save.equipped_trail = "none"
 	Save.equipped_pocket = "classic"
 	Save.load_save()
 	_check("equip persist: load restores the equipped set",
-		Save.equipped_puck == "ember" and Save.equipped_trail == "gold" and Save.equipped_pocket == "emerald")
+		Save.equipped_puck == "puckset07" and Save.equipped_trail == "gold" and Save.equipped_pocket == "emerald")
 	# Malformed saved ids are dropped; unknown equipped ids fall back.
 	var SaveScript: GDScript = load("res://scripts/save_data.gd")
 	var norm: Array = SaveScript._normalize_equipment_ids(["ember", "bogus", "ember"], EquipmentData.PUCKS, "classic")
@@ -279,16 +281,17 @@ func _test_board_visuals() -> void:
 	# light face + dark face, one solid colour per piece, queen
 	# stays red. Classic keeps the old white/black.
 	var ember: Dictionary = EquipmentData.puck_by_id("ember")
-	_check("equip board: ember set colours the light face red",
-		(ember["white"] as Color).r > 0.8 and (ember["white"] as Color).g < 0.3,
+	# ember migrates to puckset07 Crimson: warm pink-red light face.
+	_check("equip board: ember/crimson set colours the light face warm",
+		(ember["white"] as Color).r > 0.8 and (ember["white"] as Color).r > (ember["white"] as Color).g + 0.2,
 		str(ember["white"]))
 	_check("equip board: ember set keeps the dark face near-black",
-		(ember["black"] as Color).r < 0.15 and (ember["black"] as Color).g < 0.15,
+		(ember["black"] as Color).r < 0.25 and (ember["black"] as Color).g < 0.15,
 		str(ember["black"]))
 	var classic_set: Dictionary = EquipmentData.puck_by_id("classic")
 	_check("equip board: classic set keeps white and black faces",
-		is_equal_approx((classic_set["white"] as Color).r, 0.97)
-		and is_equal_approx((classic_set["black"] as Color).r, 0.05),
+		is_equal_approx((classic_set["white"] as Color).r, 0.98)
+		and is_equal_approx((classic_set["black"] as Color).r, 0.09),
 		"%s / %s" % [str(classic_set["white"]), str(classic_set["black"])])
 	var rose_set: Dictionary = EquipmentData.puck_by_id("rose")
 	# Bottom three sets (boss, 2026-12-06): the two pieces looked
@@ -296,7 +299,7 @@ func _test_board_visuals() -> void:
 	# art is one coloured disc + one black disc, and the game
 	# colours match it.
 	_check("equip board: rose set keeps the dark face near-black",
-		(rose_set["black"] as Color).r < 0.15 and (rose_set["black"] as Color).g < 0.15,
+		(rose_set["black"] as Color).r < 0.25 and (rose_set["black"] as Color).g < 0.15,
 		str(rose_set["black"]))
 	var violet_set: Dictionary = EquipmentData.puck_by_id("neon")
 	_check("equip board: violet set keeps the dark face near-black",
@@ -304,7 +307,7 @@ func _test_board_visuals() -> void:
 		str(violet_set["black"]))
 	var royal_set: Dictionary = EquipmentData.puck_by_id("royal_gold")
 	_check("equip board: royal gold set keeps the dark face near-black",
-		(royal_set["black"] as Color).r < 0.15 and (royal_set["black"] as Color).g < 0.15,
+		(royal_set["black"] as Color).r < 0.25 and (royal_set["black"] as Color).g < 0.15,
 		str(royal_set["black"]))
 	_check("equip board: gold trail colour is gold",
 		(EquipmentData.trail_by_id("gold")["color"] as Color).r > 0.9
@@ -315,7 +318,7 @@ func _test_board_visuals() -> void:
 	var view := BoardView.new()
 	view.apply_equipment("ember", "gold", "emerald")
 	_check("equip board: apply_equipment sets the board ids",
-		view.puck_id == "ember" and view.trail_id == "gold" and view.pocket_id == "emerald")
+		view.puck_id == "puckset07" and view.trail_id == "gold" and view.pocket_id == "emerald")
 	view.apply_equipment("bogus", "bogus", "bogus")
 	_check("equip board: unknown ids fall back to the classic set",
 		view.puck_id == "classic" and view.trail_id == "none" and view.pocket_id == "classic")
@@ -351,9 +354,9 @@ func _test_profile_shows_set() -> void:
 	add_child(profile)
 	await _frames(2)
 	_check("equip profile: equipped set shows on the Profile screen",
-		_find_label_containing(profile, "Ember Set") != null
-		and _find_label_containing(profile, "Gold Dust") != null
-		and _find_label_containing(profile, "Emerald Rim") != null)
+		_find_label_containing(profile, "CRIMSON ROYAL") != null
+		and _find_label_containing(profile, "GOLD DUST") != null
+		and _find_label_containing(profile, "EMERALD RIM") != null)
 	profile.queue_free()
 	await _frames(2)
 

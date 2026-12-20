@@ -8,15 +8,19 @@ extends RefCounted
 ## London / Tokyo) and NEVER its fees (200 / 500 / 2600 / 4000):
 ## our fees are 15,000 / 40,000 / 120,000 / 300,000 (v10.8 x100).
 ##
-## How a stage plays: tapping an unlocked stage starts a World Tour
-## match against a random advanced bot (WorldTour), with the entry
+## How a stage plays (Dec 18): tapping an unlocked stage searches
+## for a real player first (10 s, exact stake — every fee is high
+## stake, so a real opponent is a big-level player with a paid
+## disc), then a disguised bot of random BIG level with a big
+## paid disc fills
+## the seat name-only, with the entry
 ## fee as the stake. The bot mirrors the stake, so the pot is always
 ## 2x the fee — the SAME stake flow as every other tour match
 ## (MatchScreen._lock_entry_stake deducts your stake at match start,
 ## Stakes.pot/payout settle it). Nothing here deducts coins itself:
 ## entry_check() only JUDGES (locked? broke?), the match does the
-## deducting. Equal-stake matchmaking is untouched (online random
-## matches still pair only on the exact same stake).
+## deducting. Equal-stake matchmaking pairs only on the exact
+## same stake — a real opponent found for a stage staked the fee.
 ##
 ## Unlocks are honest progress, never a paywall: stage 1 is open,
 ## later stages need World Tour wins (Save.tour_wins) and, for the

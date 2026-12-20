@@ -16,6 +16,9 @@ extends Control
 const BURST_COUNT := 6
 const BURST_GAP := 0.4
 const PARTICLES_PER_BURST := 42
+## Dec 16 freeze cap: never more than this many alive at once
+## (6 bursts x 42 was up to 252 draw calls on the win screen).
+const MAX_ALIVE := 168
 const COLORS := [
 	Color(1.0, 0.85, 0.30), # gold
 	Color(1.0, 0.40, 0.35), # red
@@ -52,7 +55,7 @@ func _spawn_burst() -> void:
 	var w := size.x if size.x > 0.0 else 720.0
 	var h := size.y if size.y > 0.0 else 1280.0
 	var origin := Vector2(randf_range(w * 0.15, w * 0.85), randf_range(h * 0.08, h * 0.45))
-	for i in range(PARTICLES_PER_BURST):
+	for i in range(mini(PARTICLES_PER_BURST, MAX_ALIVE - _particles.size())):
 		var a := randf() * TAU
 		var speed := randf_range(120.0, 420.0)
 		# Shape mix: ~45% spark dots, ~30% flower petals, ~25% confetti.

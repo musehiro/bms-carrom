@@ -279,7 +279,7 @@ jobs:
       - name: Import project
         run: godot --headless --import
 
-      - name: Restore tracked Android customizations (auth deep link + splash theme)
+      - name: Restore tracked Android customizations (splash theme; NO auth deep link)
         run: |
           set -e
           # The BinDecode editor plugin installs the stock Android build
@@ -287,34 +287,34 @@ jobs:
           # absent from the repo — the 178 MB template cannot be pushed),
           # which overwrites the tracked customizations below with
           # stock files. Restore them from git before the export, or the
-          # built APK ships the stock GodotApp with no auth-callback
-          # intent filter (v9 proved this empirically: binary manifest
-          # had no auth-callback, dex held only the stock GodotApp) and
-          # the stock grey + small-icon system splash (2026-11-27).
+          # built APK ships the stock grey + small-icon system splash
+          # (2026-11-27). Dec 17, 2026 fresh native login: the old
+          # auth-callback deep link is DELETED — Google is the in-app
+          # Credential Manager chooser, Facebook the native app login
+          # (addons/BmsNativeLogin). These greps prove the browser
+          # return path stays gone.
           # The export itself does not reinstall (build.gradle now
           # exists), so the restore survives into the Gradle build.
           git checkout -- android/build/AndroidManifest.xml android/build/src/com/godot/game/GodotApp.java android/build/res/values/themes.xml android/build/res/drawable/splash_icon_transparent.xml
-          grep -q "auth-callback" android/build/AndroidManifest.xml || { echo "ERROR: intent filter missing from AndroidManifest.xml"; exit 1; }
-          grep -q "onNewIntent" android/build/src/com/godot/game/GodotApp.java || { echo "ERROR: onNewIntent missing from GodotApp.java"; exit 1; }
+          if grep -q "auth-callback" android/build/AndroidManifest.xml; then echo "ERROR: auth-callback deep link is back in AndroidManifest.xml"; exit 1; fi
+          if grep -q "onNewIntent" android/build/src/com/godot/game/GodotApp.java; then echo "ERROR: deep-link onNewIntent is back in GodotApp.java"; exit 1; fi
           grep -q "#100D0A" android/build/res/values/themes.xml || { echo "ERROR: dark splash background missing from themes.xml"; exit 1; }
           grep -q "splash_icon_transparent" android/build/res/values/themes.xml || { echo "ERROR: transparent splash icon missing from themes.xml"; exit 1; }
           test -f android/build/res/drawable/splash_icon_transparent.xml || { echo "ERROR: transparent splash drawable missing"; exit 1; }
-          echo "Android customizations restored (intent filter + onNewIntent + dark splash theme present)."
+          echo "Android customizations restored (dark splash theme present, no auth deep link)."
 
-      - name: Rebuild GodotGoogleSignIn .aar from tracked Java
+      - name: Rebuild BmsNativeLogin .aar from tracked Java
         run: |
           set -e
-          # The export packages the .aar from addons/GodotGoogleSignIn/bin/
-          # — it does NOT compile the Java sources. If Java changed (v9:
-          # 60 s watchdog, cancelSignIn) and the .aar was not rebuilt, the
-          # APK silently ships the STALE native code while the GDScript
-          # side degrades gracefully. Rebuild here from the tracked
-          # source every time, so the APK always matches the Java.
+          # The export packages the .aar from addons/BmsNativeLogin/bin/
+          # — it does NOT compile the Java sources. Rebuild here from
+          # the tracked source every time, so the APK always matches
+          # the Java (native Google chooser + native Facebook login).
           # JDK + SDK were located above (JDK/SDK in GITHUB_ENV).
           export JAVA_HOME="$JDK"
           export ANDROID_HOME="$SDK"
-          bash addons/GodotGoogleSignIn/android/build_aar.sh
-          ls -lh addons/GodotGoogleSignIn/bin/release/GodotGoogleSignIn-release.aar
+          bash addons/BmsNativeLogin/android/build_aar.sh
+          ls -lh addons/BmsNativeLogin/bin/release/BmsNativeLogin-release.aar
 
       - name: Export release APK
         run: |
@@ -322,6 +322,44 @@ jobs:
           godot --headless --export-release "Android" build/BMSCarrom-release.apk
           ls -lh build/
           sha256sum build/BMSCarrom-release.apk
+
+      - name: Inject arm64 WebRTC library (universal APK fix)
+        run: |
+          set -e
+          # With armeabi-v7a + arm64-v8a both enabled (32-bit phones,
+          # v14.8), Godot 4.3 drops libwebrtc_native for ALL
+          # architectures (upstream ships no arm32 build), silently
+          # downgrading 64-bit phones from P2P WebRTC to the relay.
+          # tools/inject_arm64_webrtc.py restores the arm64 library,
+          # zipaligns and re-signs with the same key. The script
+          # expects the local layout it was written for
+          # (~/workspace/android-sdk/build-tools/36.0.0/{zipalign,
+          # apksigner} and ~/workspace/carrom-prep/
+          # carrom-v81-debug.keystore), so mirror that layout here
+          # from the SDK and the persisted ~/.android/debug.keystore
+          # restored above (same key, alias androiddebugkey). The
+          # keystore password is read by the script from
+          # export_presets.cfg, which the configure step set.
+          mkdir -p ~/workspace/android-sdk/build-tools/36.0.0 ~/workspace/carrom-prep
+          BT=$(ls -d "$SDK"/build-tools/*/ | sort -V | tail -1)
+          echo "build-tools: $BT"
+          ln -sf "${BT}zipalign" ~/workspace/android-sdk/build-tools/36.0.0/zipalign
+          ln -sf "${BT}apksigner" ~/workspace/android-sdk/build-tools/36.0.0/apksigner
+          cp ~/.android/debug.keystore ~/workspace/carrom-prep/carrom-v81-debug.keystore
+          python3 tools/inject_arm64_webrtc.py build/BMSCarrom-release.apk
+          ls -lh build/BMSCarrom-release.apk
+          sha256sum build/BMSCarrom-release.apk
+          python3 - <<'PYEOF'
+          import zipfile
+          names = zipfile.ZipFile("build/BMSCarrom-release.apk").namelist()
+          for need in [
+              "lib/armeabi-v7a/libgodot_android.so",
+              "lib/arm64-v8a/libgodot_android.so",
+              "lib/arm64-v8a/libwebrtc_native.android.template_release.arm64.so",
+          ]:
+              assert need in names, f"MISSING {need}"
+              print("present:", need)
+          PYEOF
 
       - name: Publish APK to "latest" release
         run: |

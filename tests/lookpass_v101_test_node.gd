@@ -227,27 +227,24 @@ func _test_wheel_labels_upright() -> void:
 ## (a) Stage card: a rounded-rect tile (24 px corners), not a pill,
 ## and the art's top-left corner sits inside the tile's corner arc.
 func _test_stage_card_tile() -> void:
+	# Dec 15 night: user's own ornate design (6285) supersedes the
+	# blue tile cards — scene banner + gold entry pill + padlock.
 	var ts := TourStageSelectScreen.new()
 	_stage.add_child(ts)
 	await _frames(2)
-	_check("lookpass: stage cards exist", not ts._stage_buttons.is_empty())
+	_check("lookpass: stage cards exist", ts._stage_buttons.size() == 4)
 	if ts._stage_buttons.is_empty():
 		return
-	var b := ts._stage_buttons[0]["button"] as ThreeDButton
-	_check("lookpass: stage card is a tile, not a pill", b != null and not b.pill)
-	_check("lookpass: stage card corner radius is 24", b != null and b.corner_radius == 24.0)
-	# The art lives in the inset VBox at (14, 8) inside the card;
-	# its corner must be closer to the arc centre (24, 24) than the
-	# 24 px radius, i.e. inside the silhouette.
-	var col: VBoxContainer = null
+	var b := ts._stage_buttons[0]["button"] as Button
+	var has_scene := false
+	var has_pill_label := false
 	for n in b.get_children():
-		if n is VBoxContainer:
-			col = n
-	_check("lookpass: stage card art inset from the card edge", col != null)
-	if col != null:
-		var corner := Vector2(col.offset_left, col.offset_top)
-		_check("lookpass: stage card art corner inside the tile arc",
-			corner.distance_to(Vector2(24, 24)) < 24.0, str(corner))
+		if n is TextureRect and (n as TextureRect).texture != null:
+			has_scene = true
+		if n is Label and (n as Label).text.begins_with("ENTRY"):
+			has_pill_label = true
+	_check("lookpass: stage card shows his scene banner", has_scene)
+	_check("lookpass: stage card shows gold ENTRY pill", has_pill_label)
 
 ## (d) Coin Rewards: plain numbers on the segments, one continuous
 ## bar (zero separation) and a pointer row aligned under its cells.
@@ -313,19 +310,21 @@ func _test_chests_empty_slots() -> void:
 	_stage.add_child(ch)
 	ch.setup(true)
 	await _frames(2)
-	var states: Array = []
+	# Dec 15 night: his chest element inside his ornate frame;
+	# empty slots show the frame only (chest hidden).
+	var shown: Array = []
 	for slot in ch._slot_boxes:
-		var icon = slot["icon"]
-		states.append(str(icon.get("state")))
+		shown.append((slot["chest"] as TextureRect).visible)
 	_check("lookpass: chests occupied slot draws a chest",
-		states.size() > 0 and states[0] == "locked", str(states))
+		shown.size() > 0 and shown[0], str(shown))
 	_check("lookpass: chests empty slots draw an outline, not a dim chest",
-		states.size() == 4 and states[1] == "empty" and states[2] == "empty" and states[3] == "empty", str(states))
+		shown.size() == 4 and not shown[1] and not shown[2] and not shown[3], str(shown))
 	var notice := _find_label_containing(ch, "Unlocking takes")
 	_check("lookpass: chests award notice is one short line", notice != null)
 
-## (i) VS: the stage badge is big (440x150) and sits in the
-## upper-middle (y 150-300), and the VS row rides higher (0.355).
+## (i) VS: Dec 15 (user) — his supplied VS design: ornate top
+## banner (540x110), big round frames, VS emblem, name plates,
+## ad window in the empty middle, board strip at the bottom.
 func _test_vs_badge() -> void:
 	var vs := VsPairingScreen.new()
 	_stage.add_child(vs)
@@ -334,15 +333,17 @@ func _test_vs_badge() -> void:
 	vs._layout()
 	await _frames(2)
 	var badge := vs.get_node_or_null("ArenaBanner") as Control
-	_check("lookpass: VS stage badge is 440x150",
-		badge != null and badge.custom_minimum_size == Vector2(440, 150),
+	_check("lookpass: VS top banner is his ornate banner (540x110)",
+		badge != null and badge.custom_minimum_size == Vector2(540, 110),
 		str(badge.custom_minimum_size) if badge != null else "no badge")
-	_check("lookpass: VS stage badge sits upper-middle (y 150-300)",
-		badge != null and badge.offset_top == 150 and badge.offset_bottom == 300,
-		"%s/%s" % [str(badge.offset_top), str(badge.offset_bottom)] if badge != null else "no badge")
-	_check("lookpass: VS row rides higher (y ~454)",
-		vs._row != null and absf(vs._row.position.y - 1280.0 * 0.355) < 2.0,
-		str(vs._row.position.y) if vs._row != null else "no row")
+	_check("lookpass: VS emblem + ad slot + board strip exist",
+		vs.get_node_or_null("VsEmblem") != null
+		and vs.get_node_or_null("VsAdSlot") != null
+		and vs.get_node_or_null("VsBoard") != null)
+	var ad := vs.get_node_or_null("VsAdSlot") as Control
+	_check("lookpass: VS ad window sits in the empty middle (screen centre)",
+		ad != null and absf(ad.position.y + ad.size.y * 0.5 - 640.0) < 2.0,
+		str(ad.position) if ad != null else "no ad slot")
 
 ## (g) Entry: a top spacer shares the slack (the stack centres,
 ## no 325 px void above the benefits panel), and the Google
@@ -507,8 +508,8 @@ func _test_4p_pot_pill_clear_of_turn_pill() -> void:
 	var pill := ms4._opp_panel.get_node_or_null("OppBox/PotPill") as Control
 	var turn_r := ms4._turn_pill.get_global_rect()
 	var panel_r := ms4._opp_panel.get_global_rect()
-	_check("lookpass: 4p turn pill rides lower (top 274)",
-		absf(ms4._turn_pill.offset_top - 274.0) < 1.0, str(ms4._turn_pill.offset_top))
+	_check("lookpass: 4p turn pill rides lower (top 284, Dec 15 HUD drop)",
+		absf(ms4._turn_pill.offset_top - 284.0) < 1.0, str(ms4._turn_pill.offset_top))
 	_check("lookpass: 4p top panel ends above the turn pill",
 		panel_r.end.y <= turn_r.position.y + 1.0, "panel end %s turn top %s" % [str(panel_r.end.y), str(turn_r.position.y)])
 	if pill != null:
@@ -527,23 +528,18 @@ func _test_4p_names_not_clipped() -> void:
 	_stage.add_child(ms4)
 	await _frames(5)
 	var font := ThemeDB.fallback_font
-	var opp_name := ms4._opp_panel.get_node_or_null("OppBox/OppTop/OppName") as Label
-	_check("lookpass: 4p top name is 'Saniya (OPP)'",
+	# Dec 19 grid: Saniya (seat 1, next round the board) is the
+	# top-right opponent cell; her whole name must fit the cell.
+	var opp_name := ms4._opp_panel.get_node_or_null("OppBox/OppTop/OppCellA/CellName") as Label
+	if opp_name == null and ms4._cells4.size() == 4:
+		opp_name = ms4._cells4[2]["name"]
+	_check("lookpass: 4p opponent name is 'Saniya (OPP)'",
 		opp_name != null and opp_name.text == "Saniya (OPP)", str(opp_name.text) if opp_name != null else "no label")
 	if opp_name != null:
-		var need := font.get_string_size(opp_name.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
-		_check("lookpass: 4p top name has room for its full text",
+		var need := font.get_string_size(opp_name.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		_check("lookpass: 4p opponent name has room for its full text",
 			opp_name.size.x >= need, "alloc %.0f need %.0f" % [opp_name.size.x, need])
-	var no_spacer := true
-	for row_path in ["OppBox/OppTop", "OppBox/OppRow1", "OppBox/OppRow2"]:
-		var row := ms4._opp_panel.get_node_or_null(row_path) as Container
-		if row == null:
-			no_spacer = false
-			continue
-		for c in row.get_children():
-			if c is Control and not (c is Label) and not (c is PanelContainer) and (c as Control).size_flags_horizontal & Control.SIZE_EXPAND_FILL != 0:
-				no_spacer = false
-	_check("lookpass: 4p name rows have no expanding spacer starving the name", no_spacer)
+	_check("lookpass: 4p grid shows all 4 players", ms4._cells4.size() == 4)
 
 ## (t) VS 2v2: the video names the sides ("Your Team" /
 ## "Opponents") and the 4p colour line names the team too — at

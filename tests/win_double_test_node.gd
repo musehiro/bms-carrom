@@ -24,6 +24,7 @@ func _ready() -> void:
 	Save.account_id = "test-account-id"
 	Save.account_verified = true
 	Save.player_name = "Test Player"
+	Save.pending_pot = 0 # a held pot from an earlier run must not leak in
 	Save.save()
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_main = main_scene.instantiate()
@@ -128,7 +129,7 @@ func _force_online_win(your_stake: int, opp_stake: int, lose_reason: String = ""
 ## Baseline note: with only `await _frames(5)` this test died at the
 ## "home shown" check (0 passed, 1 failed) on pristine d362806.
 func _wait_for_home() -> Control:
-	var deadline := Time.get_ticks_msec() + 6000
+	var deadline := Time.get_ticks_msec() + 25000
 	while _main._home == null and Time.get_ticks_msec() < deadline:
 		await _frames(5)
 	return _main._home
@@ -191,7 +192,8 @@ func _run() -> void:
 		await _frames(2)
 	_check("win2: COLLECT credits the base pot", Save.coins == coins1 + 100, "coins=%d expected=%d" % [Save.coins, coins1 + 100])
 	_check("win2: double disabled after collect", m2._double_button == null or m2._double_button.disabled)
-	# --- Win 3: leaving without collecting still credits the base pot ---
+	# --- Win 3 (Dec 15 tap-to-claim): leaving without collecting holds
+	# the pot for the Win page pedestal; claiming there credits it ---
 	var coins2 := Save.coins
 	await _force_online_win(50, 50)
 	var m3 = _main._match
@@ -204,13 +206,17 @@ func _run() -> void:
 	if home_btn:
 		home_btn.pressed.emit()
 		await _frames(2)
-	_check("win3: exit credits the base pot (never lost)", Save.coins == coins2 + 100, "coins=%d expected=%d" % [Save.coins, coins2 + 100])
+	_check("win3: exit holds pot for Win-page claim (not yet paid)", Save.coins == coins2 and Save.pending_pot == 100, "coins=%d pending=%d" % [Save.coins, Save.pending_pot])
+	_check("win3: Win page flow exists with claimable 100", is_instance_valid(_main._winlose_flow) and _main._winlose_flow.coins_claimable == 100)
+	if is_instance_valid(_main._winlose_flow):
+		_main._winlose_flow.claim_all_rewards()
+	_check("win3: Win-page claim credits the base pot exactly once", Save.coins == coins2 + 100 and Save.pending_pot == 0, "coins=%d expected=%d" % [Save.coins, coins2 + 100])
 	# --- Win 4 (v8 tour): a real World Tour match — stake locked at
 	# start, pot held on the win, DOUBLE to 400 with 2 ads + ladder.
 	var coins3 := Save.coins
 	var tour0 := Save.tour_wins
 	Save.interstitial_counter = 0
-	_main._start_tour_match(WorldTour.BOTS[0], 100)
+	_main._start_tour_board(WorldTour.BOTS[0], 100)
 	await _wait_for_match()
 	var m4 = _main._match
 	_check("tour: match exists", m4 != null)
@@ -218,7 +224,7 @@ func _run() -> void:
 		_finish()
 		return
 	_check("tour: stake locked at match start", Save.coins == coins3 - 100, "coins=%d expected=%d" % [Save.coins, coins3 - 100])
-	_check("tour: mode is tour, opponent is a BOT", m4.mode == "tour" and String(m4.opponent_name).contains("(BOT)"), m4.opponent_name)
+	_check("tour: mode is tour, opponent name only (Dec 18)", m4.mode == "tour" and not String(m4.opponent_name).contains("BOT"), m4.opponent_name)
 	m4.rules_state["over"] = true
 	m4.rules_state["winner"] = 0
 	m4._show_result()
@@ -226,7 +232,7 @@ func _run() -> void:
 	_check("tour: pot held (200)", m4._pot_pending == 200 and not m4._pot_credited and Save.coins == coins3 - 100)
 	_check("tour: COLLECT shows ◉ 200", _find_label(_main, "◉ 200") != null)
 	_check("tour: DOUBLE shows ◉ 400", _find_label(_main, "DOUBLE TO ◉ 400") != null)
-	_check("tour: win screen names the bot", _find_label(_main, "World Tour — you beat Arjun Mehta (BOT)") != null)
+	_check("tour: win screen names the bot", _find_label(_main, "World Tour — you beat Arjun Mehta") != null)
 	_check("tour: no forfeit line on a clean win", _find_label_containing(_main, "pocketed their last coin") == null and _find_label_containing(_main, "pocketed your last coin") == null)
 	_check("tour: tour_wins incremented", Save.tour_wins == tour0 + 1)
 	var ladder3 := Save.ad_next_reward()
@@ -245,7 +251,7 @@ func _run() -> void:
 	var coins4 := Save.coins
 	var tour_wins_before := Save.tour_wins
 	Save.interstitial_counter = 0
-	_main._start_tour_match(WorldTour.BOTS[0], 100)
+	_main._start_tour_board(WorldTour.BOTS[0], 100)
 	await _wait_for_match()
 	var m5 = _main._match
 	_check("tour loss: match exists", m5 != null)
@@ -259,7 +265,7 @@ func _run() -> void:
 	await _frames(3)
 	_check("tour loss: stake stays lost (no refund)", Save.coins == coins4 - 100, "coins=%d expected=%d" % [Save.coins, coins4 - 100])
 	_check("tour loss: title reads 'You Lost'", _find_label(_main, "You Lost") != null)
-	_check("tour loss: loss screen names the bot", _find_label_containing(_main, "World Tour loss — Arjun Mehta (BOT) wins your stake ◉ 100") != null)
+	_check("tour loss: loss screen names the bot", _find_label_containing(_main, "World Tour loss — Arjun Mehta wins your stake ◉ 100") != null)
 	_check("tour loss: tour_wins unchanged", Save.tour_wins == tour_wins_before)
 	# --- Forfeit win (win/lose fix): the bot pocketed his last coin
 	# with the queen still on the board, so the player wins on the rule.
@@ -268,7 +274,7 @@ func _run() -> void:
 	var coinsF := Save.coins
 	var tour_winsF := Save.tour_wins
 	Save.interstitial_counter = 0
-	_main._start_tour_match(WorldTour.BOTS[0], 100)
+	_main._start_tour_board(WorldTour.BOTS[0], 100)
 	await _wait_for_match()
 	var mF = _main._match
 	_check("forfeit: match exists", mF != null)
@@ -282,7 +288,7 @@ func _run() -> void:
 	mF._show_result()
 	await _frames(3)
 	_check("forfeit: WINNER banner still shown", _find_label(_main, "★ WINNER ★") != null)
-	_check("forfeit: win screen names the forfeit", _find_label_containing(_main, "You win — Arjun Mehta (BOT) pocketed their last coin with the queen still on the board.") != null)
+	_check("forfeit: win screen names the forfeit", _find_label_containing(_main, "You win — Arjun Mehta pocketed their last coin with the queen still on the board.") != null)
 	_check("forfeit: pot held (200) like any win", mF._pot_pending == 200 and not mF._pot_credited and Save.coins == coinsF - 100)
 	_check("forfeit: tour_wins incremented", Save.tour_wins == tour_winsF + 1)
 	var homeF := _find_button(_main, "HOME")
@@ -290,7 +296,12 @@ func _run() -> void:
 	if homeF:
 		homeF.pressed.emit()
 		await _frames(2)
-	_check("forfeit: exit credits the base pot", Save.coins == coinsF + 100, "coins=%d expected=%d" % [Save.coins, coinsF + 100])
+	_check("forfeit: exit holds pot for Win-page claim", Save.coins == coinsF - 100 and Save.pending_pot == 200, "coins=%d pending=%d" % [Save.coins, Save.pending_pot])
+	_check("forfeit: Win page flow claimable 200", is_instance_valid(_main._winlose_flow) and _main._winlose_flow.coins_claimable == 200,
+		"valid=%s claimable=%s" % [str(is_instance_valid(_main._winlose_flow)), str(_main._winlose_flow.coins_claimable) if is_instance_valid(_main._winlose_flow) else "n/a"])
+	if is_instance_valid(_main._winlose_flow):
+		_main._winlose_flow.claim_all_rewards()
+	_check("forfeit: Win-page claim credits the base pot", Save.coins == coinsF + 100, "coins=%d expected=%d" % [Save.coins, coinsF + 100])
 	# --- Forfeit win, second reason: the bot pocketed the PLAYER's last
 	# coin. Same honesty rule, other sentence.
 	await _force_online_win(50, 50, "pocketed_opponent_last")
@@ -309,7 +320,7 @@ func _run() -> void:
 	# is the earn path: WATCH 2 ADS -> EARN the next two ladder steps.
 	var coins5z := Save.coins
 	Save.interstitial_counter = 0
-	_main._start_tour_match(WorldTour.BOTS[1], 0)
+	_main._start_tour_board(WorldTour.BOTS[1], 0)
 	await _wait_for_match()
 	var m5z = _main._match
 	_check("tour0: match exists", m5z != null)

@@ -104,7 +104,7 @@ func _reset_save_fresh() -> void:
 	Supabase.access_token = ""
 	Supabase.user_id = ""
 	Supabase.refresh_token = ""
-	Accounts.cancel_pending_return()
+	Accounts.cancel_login_pending()
 
 func _new_main() -> void:
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
@@ -269,27 +269,28 @@ func _test_launch_order_and_bar() -> void:
 # --- D: boot splash config ---
 func _test_boot_splash() -> void:
 	var text := FileAccess.get_file_as_string("res://project.godot")
-	_check("v10 launch D: boot splash image is OUR logo",
-		text.contains("boot_splash/image=\"res://art/logo_carrom_loading.png\""))
+	# Dec 15/16: his supplied splash art is the boot image.
+	_check("v10 launch D: boot splash image is our supplied splash",
+		text.contains("boot_splash/image=\"res://art/splash_bg.png\""))
 	_check("v10 launch D: boot splash image is shown",
-		text.contains("boot_splash/show_image=true"))
+		not text.contains("boot_splash/show_image=false"))
 	_check("v10 launch D: boot splash never holds the launch up",
 		text.contains("boot_splash/minimum_display_time=0.0"))
 	_check("v10 launch D: the old static splash file is gone",
 		not text.contains("bms_splash"))
-	var img := Image.load_from_file("res://art/logo_carrom_loading.png")
+	var img := Image.load_from_file("res://art/splash_bg.png")
 	_check("v10 launch D: the boot splash logo file loads", img != null)
 	if img != null:
-		_check("v10 launch D: the boot splash logo is 800x760",
-			img.get_size() == Vector2i(800, 760), str(img.get_size()))
+		_check("v10 launch D: the boot splash is 720x1280 portrait",
+			img.get_size() == Vector2i(720, 1280), str(img.get_size()))
 	var presets := FileAccess.get_file_as_string("res://export_presets.cfg")
 	_check("v10 launch D: export presets carry no splash override",
 		not presets.to_lower().contains("splash"))
 	_check("v10 launch D: portrait orientation survived",
 		text.contains("window/handheld/orientation=1"))
 	var manifest := FileAccess.get_file_as_string("res://android/build/AndroidManifest.xml")
-	_check("v10 launch D: Google sign-in manifest alias survived",
-		manifest.contains("com.musehiro.carrom") and manifest.contains("auth-callback"))
+	_check("v10 launch D: no auth-callback deep link in the manifest (native login)",
+		manifest.contains(".GodotApp") and not manifest.contains("android:host=\"auth-callback\"") and not manifest.contains("AuthCallbackAlias"))
 
 # --- E: zero forbidden strings in the shipped tree ---
 func _collect_source_files(dir_path: String, out: Array) -> void:

@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+// AGP pin: pairs with the Gradle 8.5 build_aar.sh downloads, JDK 17.
+plugins {
+    id 'com.android.library' version '8.2.2' apply false
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'bmsnativelogin'

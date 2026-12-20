@@ -55,8 +55,8 @@ func _run() -> void:
 	_check("f2: setup-before-add_child keeps 4-player rules state", int(m1.rules_state.get("players", 0)) == 4, "players=%s" % str(m1.rules_state.get("players", "?")))
 	_check("f3: server breaker seat 3 is the turn", int(m1.rules_state.get("turn", -1)) == 3 and int(m1.rules_state.get("breaker", -1)) == 3, "turn=%s breaker=%s" % [str(m1.rules_state.get("turn", "?")), str(m1.rules_state.get("breaker", "?"))])
 	_check("f2: OppRow1 exists after setup-before-add_child", _opp_row(m1, 1) != null)
-	_check("f2: OppRow2 exists after setup-before-add_child", _opp_row(m1, 2) != null)
-	_check("f2: 4p panel is the tall variant", m1._opp_panel.offset_bottom == 168, "offset_bottom=%s" % str(m1._opp_panel.offset_bottom))
+	_check("f2: 4p grid has all 4 player cells", m1._cells4.size() == 4, str(m1._cells4.size()))
+	_check("f2: 4p panel is the tall variant", m1._opp_panel.offset_bottom == 242, "offset_bottom=%s" % str(m1._opp_panel.offset_bottom))
 
 	# --- F2 layer 2: add_child FIRST (old order), setup_4p after.
 	var m2 := MatchScreen.new()
@@ -68,7 +68,7 @@ func _run() -> void:
 	_check("f2 layer2: rules state re-derived to 4 players", int(m2.rules_state.get("players", 0)) == 4, "players=%s" % str(m2.rules_state.get("players", "?")))
 	_check("f2 layer2: breaker re-derived to seat 0", int(m2.rules_state.get("turn", -1)) == 0 and int(m2.rules_state.get("breaker", -1)) == 0)
 	_check("f2 layer2: OppRow1 created by _update_hud", _opp_row(m2, 1) != null)
-	_check("f2 layer2: OppRow2 created by _update_hud", _opp_row(m2, 2) != null)
+	_check("f2 layer2: 4p grid created by _update_hud", m2._cells4.size() == 4, str(m2._cells4.size()))
 
 	# --- F3 2p: setup("online", ..., breaker 1) before add_child.
 	var m3 := MatchScreen.new()
@@ -78,7 +78,8 @@ func _run() -> void:
 	_check("f3 2p: server breaker (seat 1) is the turn, not a local roll", int(m3.rules_state.get("turn", -1)) == 1 and int(m3.rules_state.get("breaker", -1)) == 1)
 
 	# --- L7: remote shot without "sy" uses the message seat's baseline.
-	# m1: local seat 1, phase "place". Seat 2 shoots (left baseline).
+	# m1: local seat 1, phase "place". Seat 2 shoots (top baseline,
+	# Dec 19 round-board seats).
 	# (v8 motion: the striker GLIDES to the shot spot over 0.12 s, so
 	# the position is asserted after driving _process through the
 	# glide — with physics held off so the shot, once started, does
@@ -88,14 +89,14 @@ func _run() -> void:
 	m1._on_remote_shot({"sx": 200.0, "seat": 2, "dx": 0.0, "dy": 1.0, "power": 0.5})
 	for i in range(12):
 		m1._process(1.0 / 60.0)
-	_check("l7: seat-2 remote shot lands on the left baseline", m1._striker["pos"] == CarromPhysics.baseline_pos(2), "pos=%s expected=%s" % [str(m1._striker["pos"]), str(CarromPhysics.baseline_pos(2))])
+	_check("l7: seat-2 remote shot lands on the top baseline", m1._striker["pos"] == CarromPhysics.baseline_pos(2, 4), "pos=%s expected=%s" % [str(m1._striker["pos"]), str(CarromPhysics.baseline_pos(2, 4))])
 	# No seat in the message: falls back to the other 2p seat (0 here).
 	m1.phase = "place"
 	m1.rules_state["turn"] = 0
 	m1._on_remote_shot({"sx": 200.0, "dx": 0.0, "dy": 1.0, "power": 0.5})
 	for i in range(12):
 		m1._process(1.0 / 60.0)
-	_check("l7: missing seat falls back to baseline_pos(1 - local_seat)", m1._striker["pos"] == CarromPhysics.baseline_pos(0), "pos=%s" % str(m1._striker["pos"]))
+	_check("l7: missing seat falls back to baseline_pos(1 - local_seat)", m1._striker["pos"] == CarromPhysics.baseline_pos(0, 4), "pos=%s" % str(m1._striker["pos"]))
 
 	# --- L11: expired / cancelled rows fail a group (like declined).
 	_check("l11: expired row fails the group", Friends.group_state([{"status": "accepted"}, {"status": "expired"}]) == "failed")

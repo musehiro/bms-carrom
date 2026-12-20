@@ -108,9 +108,16 @@ create policy "presence delete own row" on public.presence
 
 -- ---------------------------------------------------------------- find_match
 -- Atomic random pairing. The caller MUST have queued first (their own
--- queue row must exist). 2p: pair with the oldest other row on the same
--- mode + table within ±2 levels (±4 when p_widen). 4p: collect 3 others
--- (4 total) on the same band within the window of the caller's level.
+-- queue row must exist). NOTE: this snapshot predates p_strict
+-- (SAME LEVEL), the v8.5 equal-stake rule and the Dec 18 corrected
+-- high-stake rule — the live function is defined by the latest
+-- migration,
+-- supabase/migrations/2026-12-18-find-match-high-stake-big-level-paid-disc.sql
+-- (high stake >= 1000: both sides level >= 20 with an owned paid
+-- disc equipped, judged off profiles; below it ±2, ±4 when
+-- p_widen; strict: same level, qualified too at high stake).
+-- Do not re-apply this older body, nor the superseded v5
+-- any-level file.
 -- Stakes are validated against profiles.coins; a row whose stake is
 -- above its owner's balance is deleted and the call returns unmatched.
 create or replace function public.find_match(p_mode text, p_widen boolean default false)

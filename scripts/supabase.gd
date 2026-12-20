@@ -1,46 +1,47 @@
 class_name SupabaseClient
 extends Node
 
-## Supabase backend client (v7): Auth (anonymous sign-in + email OTP +
-## Google PKCE loopback), PostgREST (profiles, invites, search_players
-## RPC) and Realtime (invite delivery over WebSocket).
+## Supabase backend client: Auth (anonymous sign-in + email code +
+## NATIVE Google/Facebook token exchange — Dec 17, 2026 fresh login
+## rebuild; the old browser-redirect OAuth path is deleted, there is
+## no authorize URL, deep link or loopback anywhere), PostgREST
+## (profiles, invites, search_players RPC) and Realtime (invite
+## delivery over WebSocket).
 ##
 ## Config comes from res://backend_config.json (see
-## backend_config.example.json). When it is empty, `configured` is false
-## and every call fails fast with a clear error — the game then runs
-## local-only (registration still works, stored on the device).
+## backend_config.example.json). When it is empty, `configured` is
+## false and every call fails fast with a clear error — the game
+## then runs local-only (Guest play still works on the device).
 ##
-## The client never uses the service_role key: all calls use the anon
-## key + the player's Supabase Auth session (OTP-verified Gmail, or
-## Google sign-in). Row-level security (supabase/schema.sql) enforces
-## that a player can only read/write their own rows (plus the
-## search_players RPC, which returns name + level only).
+## The client never uses the service_role key: all calls use the
+## anon key + the player's Supabase Auth session. Row-level
+## security (supabase/schema.sql) enforces that a player can only
+## read/write their own rows (plus the search_players RPC, which
+## returns name + level only).
 ##
-## Auth flow (v8.2): the player signs in ANONYMOUSLY on first launch
+## Auth flow: the player signs in ANONYMOUSLY on first launch
 ## (signup_anonymous), so every install has a Supabase Auth user id
 ## from the start; the display name is claimed once, uniquely, via
-## claim_display_name (the name sheet). The profile id IS the Auth
-## user id. Linking Google later (link_identity_with_id_token, or the
-## browser link URL) attaches the Google identity to the SAME user id,
-## so the same profile row carries over. Signing in with Google on
-## another install restores that Google account's cloud profile
-## (never duplicated, never overwritten — see Accounts
-## _complete_sign_in). Gmail + OTP stays as a sign-in vehicle on the
-## auth screen's SIGN IN tab.
+## claim_display_name. The profile id IS the Auth user id. Native
+## Google (Credential Manager button chooser ID token) and native
+## Facebook (Facebook SDK access token) are exchanged here with
+## grant_type=id_token; linking attaches the identity to the SAME
+## user id (link_identity:true), so the same profile row carries
+## over. Signing in on another install restores that account's
+## cloud profile (never duplicated, never overwritten — see
+## Accounts _complete_sign_in).
 ##
 ## Auth endpoints used (GoTrue):
 ##   POST /auth/v1/signup {}                        -> anonymous session
 ##   POST /auth/v1/otp {email, create_user:true}    -> sends 6-digit code
 ##   POST /auth/v1/verify {email, token, type}      -> links Gmail, session
-##   POST /auth/v1/token?grant_type=pkce            -> PKCE code exchange
-##   POST /auth/v1/token?grant_type=id_token        -> native Google ID token exchange (v7, Credential Manager)
+##   POST /auth/v1/token?grant_type=id_token        -> native Google ID
+##        token / Facebook access token exchange (provider google|facebook)
 ##   POST /auth/v1/token?grant_type=id_token + link_identity:true
-##                                                  -> Google LINK (v8.2): attaches the Google
-##                                                     identity to the CURRENT (anonymous) user
-##   GET  /auth/v1/user/identities/authorize?...    -> Google-link authorize URL (v8.2, browser path)
-##   GET  /auth/v1/user/identities                 -> linked identities of the current user (v8.2)
+##                                                  -> attach the identity
+##                                                     to the CURRENT user
+##   GET  /auth/v1/user/identities                 -> linked identities
 ##   POST /auth/v1/token?grant_type=refresh_token   -> restore a saved session
-##   GET  /auth/v1/authorize?provider=google...     -> Google sign-in page
 ##
 ## Realtime (phoenix channels over WebSocket):
 ##   wss://<host>/realtime/v1/websocket?apikey=<key>&vsn=1.0.0
@@ -68,76 +69,29 @@ signal match_channel_failed(reason: String)
 
 const CONFIG_PATH := "res://backend_config.json"
 const REALTIME_VSN := "1.0.0"
-const LOOPBACK_PORT := 8765
-const LOOPBACK_PATH := "/callback"
-
-## The loopback URL the browser returns to after a Google sign-in or an
-## OTP magic-link tap — DESKTOP / EDITOR ONLY (v11). Pure GDScript
-## TCPServer — no native code, no intent filter — so it works in the
-## editor and on desktop, where the game process stays alive with a
-## live socket. It can NOT be relied on on Android: opening the
-## browser backgrounds the game and Android routinely kills it, so the
-## loopback port is dead by the time the browser returns (v11 user
-## report: ERR_CONNECTION_REFUSED on 127.0.0.1:8765). Must stay
-## allow-listed in Supabase Dashboard -> Authentication -> URL
-## Configuration -> Redirect URLs (desktop/editor sign-ins use it).
-const LOOPBACK_REDIRECT := "http://127.0.0.1:8765/callback"
-
-## The URL Android's browser goes back to after a Google sign-in or an
-## OTP magic-link tap — the PRIMARY return path on Android (v11).
-## Registered in Supabase's Redirect URLs allow-list AND as an intent
-## filter in android/build/AndroidManifest.xml (the Gradle main
-## manifest — NOT src/debug/AndroidManifest.xml, which Godot
-## regenerates from scratch on every export); GodotApp.java writes
-## the incoming URI to AUTH_CALLBACK_FILE for the game to pick up
-## (vanilla Godot 4.3 does not surface deep links to GDScript).
-## Use auth_redirect_url() to pick the right one per platform.
-const CUSTOM_SCHEME_REDIRECT := "com.musehiro.carrom://auth-callback"
-## File the native side writes the deep-link URI into (getFilesDir() is
-## the same directory Godot maps user:// to on Android).
-const AUTH_CALLBACK_FILE := "user://auth_callback.txt"
-
-## The redirect_to for an auth return on THIS platform: the custom
-## scheme on Android (the browser re-opens the game, even after a cold
-## start), the loopback URL on desktop/editor (the game listens on
-## 127.0.0.1:8765). Pure — unit-testable via OS.has_feature.
-static func auth_redirect_url() -> String:
-	return CUSTOM_SCHEME_REDIRECT if OS.has_feature("android") else LOOPBACK_REDIRECT
-
-## Extract the ?code=... from an OAuth callback URI — custom scheme
-## (com.musehiro.carrom://auth-callback?code=...) or loopback
-## (http://127.0.0.1:8765/callback?code=...). "" when there is no code.
-## Pure — unit-tested.
-static func parse_callback_code(uri: String) -> String:
-	var q := uri.find("?")
-	if q < 0:
-		return ""
-	for part in uri.substr(q + 1).split("&"):
-		var kv := part.split("=", false, 1)
-		if kv.size() == 2 and kv[0] == "code":
-			return kv[1].uri_decode()
-	return ""
 
 var configured := false
 var base_url := ""
 var anon_key := ""
 var google_client_id := ""
 ## Whether the Supabase project's Google provider is enabled (Auth ->
-## Providers -> Google). The NEW project (2026-11-27) was created with
-## Google OFF, so the game's "Continue with Google" button opened the
-## authorize URL and GoTrue answered 400 "Unsupported provider:
-## provider is not enabled" — a dead browser page and a stuck player.
-## backend_config.json carries this flag (false for the new project);
-## the auth screen hides the Google button while it is false, and
-## begin_google_sign_in() refuses fast. Default true: configs written
+## Providers -> Google). backend_config.json carries this flag; the
+## entry screen hides the Google button while it is false, and
+## the Google button refuses fast. Default true: configs written
 ## before the flag existed (old project, Google on) keep working.
 var google_enabled := true
 ## Facebook provider flag (v10.4): same shape as google_enabled, but
 ## default FALSE — the provider is OFF in Supabase until the Meta app
 ## exists and is configured there. backend_config.json carries it;
-## begin_facebook_sign_in/link refuse fast while it is false, and the
-## entry screen says so plainly instead of opening a dead page.
+## the Facebook button refuses fast while it is false, and the
+## entry screen says so plainly.
 var facebook_enabled := false
+## Meta app id + client token for the native Facebook SDK login
+## (backend_config.json facebook_app_id / facebook_client_token).
+## The client token is not a secret — Meta ships it inside apps —
+## but while it is empty the Facebook button refuses honestly.
+var facebook_app_id := ""
+var facebook_client_token := ""
 var access_token := "" # Supabase Auth session ("" = not signed in)
 var refresh_token := "" # GoTrue refresh token ("" = none) — persisted by
 ## Accounts (Save) so a restart can restore the session; GoTrue rotates
@@ -206,6 +160,8 @@ func load_config(path: String = CONFIG_PATH) -> void:
 	# written before Facebook existed keep it OFF (the provider is
 	# OFF in Supabase until the Meta app is configured there).
 	facebook_enabled = bool(data.get("facebook_enabled", false))
+	facebook_app_id = String(data.get("facebook_app_id", "")).strip_edges()
+	facebook_client_token = String(data.get("facebook_client_token", "")).strip_edges()
 	# v11 P2P: ICE servers override (backend_config.json "turn_servers").
 	# Anything else (missing, wrong type, empty) falls back to the
 	# plan defaults inside ice_servers() — never a hard failure.
@@ -220,12 +176,14 @@ func ice_servers() -> Array:
 
 ## Test override: point the client at a mock server (tests) instead of
 ## the configured project. Pass "" to clear the override.
-func set_config(url: String, key: String, client_id: String = "", google: bool = true, facebook: bool = false) -> void:
+func set_config(url: String, key: String, client_id: String = "", google: bool = true, facebook: bool = false, fb_app_id: String = "", fb_client_token: String = "") -> void:
 	base_url = url.strip_edges().trim_suffix("/")
 	anon_key = key.strip_edges()
 	google_client_id = client_id.strip_edges()
 	google_enabled = google
 	facebook_enabled = facebook
+	facebook_app_id = fb_app_id
+	facebook_client_token = fb_client_token
 	configured = base_url != "" and anon_key != ""
 
 func _process(delta: float) -> void:
@@ -326,20 +284,35 @@ static func _http_method_name(method: int) -> String:
 		_:
 			return "HTTP %d" % method
 
+## Dec 17 performance spec: every HTTP call is async
+## (HTTPRequest never blocks the main thread; frames keep
+## running — proven in dec17_performance_verify) and
+## capped at 12 s — a hanging network can never freeze the
+## main thread or strand a login/search past 12 s. Callers
+## may pass a shorter cap; longer asks clamp to the cap.
+const HTTP_TIMEOUT_MAX_SEC := 12.0
+## Dec 18 Google-timeout fix (Gemini checklist): the id_token
+## exchange gets ~15 s; every other call keeps the 12 s cap.
+const HTTP_TIMEOUT_AUTH_SEC := 15.0
+
 ## One HTTP call. Returns {ok, status, data, error}. `path` is appended
-## to base_url (already starts with "/"). `timeout_sec` caps the wait —
-## the default 15 s is for user-initiated calls (OTP verify, sign-in);
-## session restore at startup passes a shorter cap so a hanging network
-## cannot stall the home screen. Never throws. Every failure path
+## to base_url (already starts with "/"). `timeout_sec` caps the wait
+## (default = the 12 s cap above). Never throws. Every failure path
 ## returns a dict WITH a non-empty "error" string (2026-11-28: the
 ## queue insert surfaced the "(connection failed)" DEFAULT because a
 ## caller got a dict with no error key at all — that must never happen
 ## again; a transport failure names its HTTPRequest result code).
-func _http(method: int, path: String, body: Dictionary = {}, auth: bool = true, extra_headers: PackedStringArray = PackedStringArray(), timeout_sec: float = 15.0, _allow_401_retry: bool = true) -> Dictionary:
+func _http(method: int, path: String, body: Dictionary = {}, auth: bool = true, extra_headers: PackedStringArray = PackedStringArray(), timeout_sec: float = HTTP_TIMEOUT_MAX_SEC, _allow_401_retry: bool = true) -> Dictionary:
 	if not configured:
 		return {"ok": false, "status": 0, "data": null, "error": "Supabase is not configured yet (backend_config.json is empty)."}
 	var req := HTTPRequest.new()
-	req.timeout = timeout_sec
+	# use_threads stays FALSE on purpose: probed Dec 17 on
+	# Godot 4.3, use_threads=true defeats the timeout (a 2 s
+	# cap delivered only when the slow server answered at
+	# 6 s; threads off, the same cap fired at 1.97 s).
+	# HTTPRequest is async either way — no main-thread block.
+	req.use_threads = false
+	req.timeout = clampf(timeout_sec, 1.0, HTTP_TIMEOUT_AUTH_SEC)
 	add_child(req)
 	var headers := _headers(auth)
 	for extra in extra_headers:
@@ -371,7 +344,7 @@ func _http(method: int, path: String, body: Dictionary = {}, auth: bool = true, 
 	if result != HTTPRequest.RESULT_SUCCESS:
 		var rname := _http_result_name(result)
 		print("[HTTP] request failed: %s %s result=%d (%s)" % [_http_method_name(method), url, result, rname])
-		return {"ok": false, "status": 0, "data": null, "error": "Connection failed (%s)." % rname}
+		return {"ok": false, "status": 0, "result": result, "data": null, "error": "Connection failed (%s)." % rname}
 	var status := int(res[1])
 	# Scale hardening (2026-11-28): a 401 on an authenticated call
 	# means the access token expired mid-session (GoTrue JWTs live
@@ -437,52 +410,14 @@ func signup_anonymous() -> Dictionary:
 		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Anonymous sign-in did not return a session."}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
 
-## Send a 6-digit login code to the Gmail (Supabase sends it). Works
-## for a new Gmail (creates the Auth user) and for an existing one.
-## `redirect_to` + `code_challenge` go on the REQUEST PATH as query
-## parameters (v10): GoTrue takes them as options, NOT in the JSON body
-## — the body form returns HTTP 400. The redirect is
-## auth_redirect_url() (custom scheme on Android, loopback on
-## desktop/editor) so the email's "Sign in" link returns to the game
-## instead of the Site URL (localhost:3000); the challenge makes the
-## link carry ?code= so the return path can complete it (PKCE, like the
-## official clients). The email template itself must ALSO show the
-## 6-digit code {{.Token}} — that is a dashboard setting, not code
-## (see docs/verification.md v10).
-static func otp_path(redirect_to: String = "", code_challenge: String = "") -> String:
-	var path := "/auth/v1/otp"
-	var params := PackedStringArray()
-	if redirect_to != "":
-		params.append("redirect_to=" + redirect_to.uri_encode())
-	if code_challenge != "":
-		params.append("code_challenge=" + code_challenge.uri_encode())
-		params.append("code_challenge_method=S256")
-	if not params.is_empty():
-		path += "?" + "&".join(params)
-	return path
-
-func send_otp(email: String, redirect_to: String = "", code_challenge: String = "") -> Dictionary:
-	return await _http(HTTPClient.METHOD_POST, otp_path(redirect_to, code_challenge),
-		{"email": email, "create_user": true}, false)
-
-## Send the 6-digit code WITHOUT a redirect or PKCE challenge (the
-## fallback in Accounts.request_login_code). A fresh Supabase project
-## allow-lists no Redirect URLs, so GoTrue can reject the redirect
-## variant above — the code email itself still works without it; only
-## the "Sign in" magic-link return is lost, and the 6-digit code stays
-## the primary path. No return listener is started for this variant.
-func send_otp_code_only(email: String) -> Dictionary:
+## Send the 6-digit login code to the Gmail (Supabase sends it).
+## Code only — no magic-link redirect (the browser return path is
+## deleted with the old login). Works for a new Gmail (creates the
+## Auth user) and for an existing one. The email template must show
+## the code {{.Token}} — a dashboard setting, not code.
+func send_otp(email: String) -> Dictionary:
 	return await _http(HTTPClient.METHOD_POST, "/auth/v1/otp",
 		{"email": email, "create_user": true}, false)
-
-## True when a GoTrue error message says the redirect was rejected
-## ("redirect_to is not allowed" and friends). Pure — unit-tested.
-## Used to decide the code-only retry above; a failed OTP for any
-## other reason (rate limit, bad email) must NOT be retried — the
-## player would get a second code email for a problem a resend cannot
-## fix, and a rate-limit retry would only burn the quota.
-static func looks_like_redirect_error(msg: String) -> bool:
-	return msg.strip_edges().to_lower().contains("redirect")
 
 ## Verify the 6-digit code. On success the Gmail is linked to the
 ## current Auth user and a session is returned.
@@ -496,93 +431,83 @@ func verify_otp(email: String, token: String) -> Dictionary:
 		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Verification did not return a session."}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
 
-## Google sign-in, PKCE flavour: on Android the browser returns via
-## the custom-scheme deep link (auth_redirect_url()), on desktop via
-## the http://127.0.0.1:8765/callback loopback listener, so no native
-## plugin is needed on desktop. Returns the authorize URL + the
-## verifier the caller must keep for the exchange. The caller opens
-## the URL in the browser (OS.shell_open) and feeds the ?code=... from
-## the callback into exchange_pkce_code().
-static func google_authorize_url(base: String, verifier: String, redirect_to: String) -> String:
-	var challenge := pkce_challenge(verifier)
-	return "%s/auth/v1/authorize?provider=google&redirect_to=%s&code_challenge=%s&code_challenge_method=S256" % [
-		base, redirect_to.uri_encode(), challenge]
-
-## Facebook sign-in, PKCE flavour (v10.4): the same authorize shape
-## as Google, provider=facebook — no native Facebook SDK/plugin.
-## The caller opens the URL in the browser and feeds the ?code=...
-## from the callback into exchange_pkce_code(), exactly like Google.
-static func facebook_authorize_url(base: String, verifier: String, redirect_to: String) -> String:
-	var challenge := pkce_challenge(verifier)
-	return "%s/auth/v1/authorize?provider=facebook&redirect_to=%s&code_challenge=%s&code_challenge_method=S256" % [
-		base, redirect_to.uri_encode(), challenge]
-
-func exchange_pkce_code(code: String, verifier: String) -> Dictionary:
-	var res := await _http(HTTPClient.METHOD_POST, "/auth/v1/token?grant_type=pkce",
-		{"auth_code": code, "code_verifier": verifier}, false)
-	if not bool(res["ok"]):
-		return res
-	_set_session(res["data"] if res["data"] is Dictionary else {})
-	if access_token == "" or user_id == "":
-		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google sign-in did not return a session."}
-	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
-
 ## The id_token grant path (GoTrue). Pure — unit-tested.
 static func id_token_grant_path() -> String:
 	return "/auth/v1/token?grant_type=id_token"
 
 ## The id_token grant body (GoTrue signInWithIdToken). Pure —
-## unit-tested. `nonce` is sent only when given (GoTrue only wants it
-## when the provider was configured with one).
-static func id_token_grant_body(id_token: String, nonce: String = "") -> Dictionary:
-	var body := {"provider": "google", "id_token": id_token}
+## unit-tested. `provider` is "google" (ID token from Credential
+## Manager) or "facebook" (access token from the Facebook SDK —
+## Supabase's native-Facebook shape sends it as id_token). `nonce`
+## is the RAW nonce, sent only when given: GoTrue hashes it and
+## compares with the ID token's nonce claim.
+static func id_token_grant_body(provider: String, id_token: String, nonce: String = "") -> Dictionary:
+	var body := {"provider": provider, "id_token": id_token}
 	if nonce != "":
 		body["nonce"] = nonce
 	return body
 
-## Native Google sign-in (v7): exchange a Google ID token minted by
-## the Android Credential Manager account chooser (see
-## scripts/google_signin.gd) for a Supabase session — GoTrue's
-## grant_type=id_token, the same endpoint the official clients'
-## signInWithIdToken uses. The token's audience MUST be the Web
-## OAuth client id configured in the Supabase dashboard's Google
-## provider, which is also the server client id handed to the
-## chooser (backend_config.json google_client_id) — a token minted
-## for any other client fails here with GoTrue's "Invalid ID token"
-## error, never silently. Returns the same {ok, status, data, error}
-## shape as exchange_pkce_code. Never throws.
-func sign_in_with_id_token(id_token: String, nonce: String = "") -> Dictionary:
-	if id_token == "":
-		return {"ok": false, "status": 0, "data": null, "error": "Google sign-in did not return an ID token."}
+
+## Dec 18 Google-timeout fix: ONE id_token exchange attempt set —
+## 15 s HTTP timeout, exactly one retry on a TRANSIENT transport
+## failure only (status 0: no response ever arrived), never on a
+## server refusal (4xx/5xx answers are final). BMS_AUTH logs the
+## result/status/result-code so the failing layer is identifiable;
+## tokens and nonces are never logged.
+func _id_token_exchange(provider: String, body: Dictionary, auth: bool) -> Dictionary:
 	var res := await _http(HTTPClient.METHOD_POST, id_token_grant_path(),
-		id_token_grant_body(id_token, nonce), false)
+		body, auth, PackedStringArray(), HTTP_TIMEOUT_AUTH_SEC)
+	if not bool(res["ok"]) and int(res.get("status", -1)) == 0:
+		print("[BMS_AUTH] %s exchange transient failure result=%d — one retry" % [
+			provider, int(res.get("result", -1))])
+		await get_tree().create_timer(0.5).timeout
+		res = await _http(HTTPClient.METHOD_POST, id_token_grant_path(),
+			body, auth, PackedStringArray(), HTTP_TIMEOUT_AUTH_SEC)
+	print("[BMS_AUTH] %s exchange result=%s status=%d code=%d" % [
+		provider, "ok" if bool(res["ok"]) else "fail",
+		int(res.get("status", 0)), int(res.get("result", 0))])
+	return res
+
+## Native token exchange: a Google ID token (Credential Manager
+## chooser, audience = the Web OAuth client id configured in the
+## Supabase Google provider) or a Facebook access token (Facebook
+## SDK native login, app id configured in the Supabase Facebook
+## provider) for a Supabase session — GoTrue grant_type=id_token.
+## Returns {ok, status, data, error}. Never throws.
+func sign_in_with_id_token(provider: String, id_token: String, nonce: String = "") -> Dictionary:
+	if id_token == "":
+		return {"ok": false, "status": 0, "data": null,
+			"error": "%s sign-in did not return a token." % provider.capitalize()}
+	var res := await _id_token_exchange(provider,
+		id_token_grant_body(provider, id_token, nonce), false)
 	if not bool(res["ok"]):
 		return res
 	_set_session(res["data"] if res["data"] is Dictionary else {})
 	if access_token == "" or user_id == "":
-		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Google sign-in did not return a session."}
+		return {"ok": false, "status": int(res["status"]), "data": res["data"],
+			"error": "%s sign-in did not return a session." % provider.capitalize()}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
 
-## Google LINK, native flavour (v8.2): the SAME id_token grant as
-## sign_in_with_id_token, plus "link_identity": true — and the
-## Authorization header MUST be the CURRENT session's token
-## (auth=true), so GoTrue attaches the Google identity to the current
-## (anonymous) user instead of signing into a different one. On
-## success GoTrue returns a session for the SAME user id, now with
-## the Google identity attached. On a Google identity already linked
-## elsewhere: 422 identity_already_exists. Returns the same
-## {ok, status, data, error} shape. Never throws.
-func link_identity_with_id_token(id_token: String) -> Dictionary:
+## Native LINK: the SAME id_token grant, plus "link_identity":
+## true — and the Authorization header MUST be the CURRENT
+## session's token (auth=true), so GoTrue attaches the Google /
+## Facebook identity to the current (anonymous) user instead of
+## signing into a different one. On success GoTrue returns a
+## session for the SAME user id, identity attached. On an identity
+## already linked elsewhere: 422 identity_already_exists.
+func link_identity_with_id_token(provider: String, id_token: String, nonce: String = "") -> Dictionary:
 	if id_token == "":
-		return {"ok": false, "status": 0, "data": null, "error": "Google sign-in did not return an ID token."}
-	var body := id_token_grant_body(id_token)
+		return {"ok": false, "status": 0, "data": null,
+			"error": "%s sign-in did not return a token." % provider.capitalize()}
+	var body := id_token_grant_body(provider, id_token, nonce)
 	body["link_identity"] = true
-	var res := await _http(HTTPClient.METHOD_POST, id_token_grant_path(), body, true)
+	var res := await _id_token_exchange(provider, body, true)
 	if not bool(res["ok"]):
 		return res
 	_set_session(res["data"] if res["data"] is Dictionary else {})
 	if access_token == "" or user_id == "":
-		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "Linking your Google account did not return a session."}
+		return {"ok": false, "status": int(res["status"]), "data": res["data"],
+			"error": "Linking your %s account did not return a session." % provider.capitalize()}
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "error": ""}
 
 ## True when a GoTrue error message says the Google identity is
@@ -592,37 +517,6 @@ func link_identity_with_id_token(id_token: String) -> Dictionary:
 static func is_already_linked_error(msg: String) -> bool:
 	var m := msg.strip_edges().to_lower()
 	return m.contains("identity_already_exists") or m.contains("identity is already linked")
-
-## The link authorize URL (v8.2, browser path — GoTrue's
-## getLinkIdentityUrl shape): GET /auth/v1/user/identities/authorize
-## with the platform redirect + a PKCE challenge. skip_http_redirect
-## is REQUIRED: without it GoTrue answers 302 and the client never
-## sees the URL. Pure — unit-tested. v10.4: provider-aware (Google
-## by default; Facebook link passes "facebook").
-static func link_identity_authorize_url(base: String, verifier: String, redirect_to: String, provider: String = "google") -> String:
-	var challenge := pkce_challenge(verifier)
-	return "%s/auth/v1/user/identities/authorize?provider=%s&redirect_to=%s&skip_http_redirect=true&code_challenge=%s&code_challenge_method=S256" % [
-		base, provider.uri_encode(), redirect_to.uri_encode(), challenge]
-
-## Fetch the link authorize URL from GoTrue (GET, authed —
-## the bearer is the current session). Returns {ok, url, error}:
-## the URL the caller opens in the browser; the return carries
-## ?code=, exchanged with the SAME verifier via exchange_pkce_code().
-## v10.4: provider-aware (Google by default; Facebook link passes
-## "facebook").
-func fetch_link_identity_url(verifier: String, provider: String = "google") -> Dictionary:
-	# The builder returns a FULL URL for the browser; _http prepends
-	# base_url itself, so pass "" here and fetch by path only (a full
-	# URL would double the base and fail to parse).
-	var res := await _http(HTTPClient.METHOD_GET,
-		link_identity_authorize_url("", verifier, auth_redirect_url(), provider), {}, true)
-	if not bool(res["ok"]):
-		return res
-	var data: Dictionary = res["data"] if res["data"] is Dictionary else {}
-	var url := String(data.get("url", ""))
-	if url == "":
-		return {"ok": false, "status": int(res["status"]), "data": res["data"], "error": "%s link did not return an authorize URL." % provider.capitalize()}
-	return {"ok": true, "status": int(res["status"]), "data": res["data"], "url": url, "error": ""}
 
 ## The current user's linked identities (v8.2): GET
 ## /auth/v1/user/identities, authed. Returns {ok, identities, error}
@@ -642,21 +536,6 @@ func get_user_identities() -> Dictionary:
 	elif data is Dictionary:
 		idents = data.get("identities", [])
 	return {"ok": true, "status": int(res["status"]), "data": res["data"], "identities": idents, "error": ""}
-
-## Extract the ?error=... from an OAuth callback URI — custom scheme
-## or loopback. "" when there is no error (the normal ?code= case).
-## Pure — unit-tested. A link return carrying
-## error=identity_already_exists is the already-linked outcome, not
-## a code to exchange.
-static func parse_callback_error(uri: String) -> String:
-	var q := uri.find("?")
-	if q < 0:
-		return ""
-	for part in uri.substr(q + 1).split("&"):
-		var kv := part.split("=", false, 1)
-		if kv.size() == 2 and kv[0] == "error":
-			return kv[1].uri_decode()
-	return ""
 
 ## Claim a unique display name (v8.2): POST
 ## /rest/v1/rpc/claim_display_name {p_name}, authed. The RPC + the
@@ -696,6 +575,32 @@ func adopt_anon_profile(prior_id: String) -> Dictionary:
 		return {"ok": true, "adopted": true, "error": ""}
 	return {"ok": false, "error": String(data.get("error", "Adopt failed."))}
 
+## Dec 15 (user 10:57): bot identity uniqueness — claim ONE of
+## the 40 bot identities server-side, atomically (bot_claims
+## PRIMARY KEY; see supabase/migrations/2026-12-15-bot-identity-
+## claims.sql). p_order is the client's shuffled preference
+## order. Returns {ok, bot_index}: bot_index >= 0 = claimed that
+## identity; -1 = all 40 busy (NO bot — keep waiting); ok=false
+## = claim could not be verified (RPC missing/offline), which
+## also means NO bot. A local random pick never substitutes.
+func claim_bot_identity(order: Array) -> Dictionary:
+	var res := await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/claim_any_bot_identity",
+		{"p_order": order}, true)
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "bot_index": -1, "error": String(res.get("error", "claim failed"))}
+	var data = res.get("data")
+	if data is float or data is int:
+		return {"ok": true, "bot_index": int(data), "error": ""}
+	return {"ok": false, "bot_index": -1, "error": "unexpected claim reply"}
+
+## Free the claimed bot identity at match end (best effort —
+## the 45-minute server expiry is the backstop).
+func release_bot_identity(bot_index: int) -> void:
+	if bot_index < 0:
+		return
+	await _http(HTTPClient.METHOD_POST, "/rest/v1/rpc/release_bot_identity",
+		{"p_bot_index": bot_index}, true)
+
 ## One claim RPC attempt (no retry — the caller retries once on a
 ## unique violation).
 func _claim_display_name_once(p_name: String) -> Dictionary:
@@ -710,31 +615,6 @@ static func _looks_like_unique_violation(res: Dictionary) -> bool:
 		return true
 	var msg := String(res.get("error", "")).to_lower()
 	return msg.contains("duplicate key") or msg.contains("unique")
-
-## Extract OAuth tokens from a callback URI's fragment OR query
-## (...#access_token=...&refresh_token=... or
-## ...?access_token=...&refresh_token=...). Browsers never send the
-## fragment to a server, so this only arrives via a pasted link or the
-## deep-link file — the defensive path when GoTrue answers with an
-## implicit-flow redirect instead of ?code=. {} when absent. Pure.
-static func parse_fragment_tokens(uri: String) -> Dictionary:
-	var tail := ""
-	var h := uri.find("#")
-	if h >= 0:
-		tail = uri.substr(h + 1)
-	else:
-		var q := uri.find("?")
-		if q < 0:
-			return {}
-		tail = uri.substr(q + 1)
-	var out := {}
-	for part in tail.split("&"):
-		var kv := part.split("=", false, 1)
-		if kv.size() == 2 and (kv[0] == "access_token" or kv[0] == "refresh_token"):
-			out[kv[0]] = kv[1].uri_decode()
-	if String(out.get("access_token", "")) == "":
-		return {}
-	return out
 
 ## The "sub" (user id) inside a JWT access token. Pure — no network.
 ## "" when the token is not a decodable JWT.
@@ -870,26 +750,6 @@ func _refresh_session_once() -> bool:
 	print("[AUTH] session refresh failed (%s) — backing off 60 s" % String(res.get("error", "unknown error")))
 	return false
 
-## Adopt tokens received out-of-band (a pasted implicit-flow link).
-## Sets the session from the access token; the caller still needs the
-## user's email (get_user) before the profile can load. The refresh
-## token is kept too (it used to be dropped) so the session can be
-## restored after a restart like any other sign-in.
-func set_session_from_tokens(access_token_value: String, refresh_token_value: String) -> bool:
-	var sub := jwt_sub(access_token_value)
-	if sub == "":
-		return false
-	access_token = access_token_value
-	refresh_token = refresh_token_value
-	session_expires_at = jwt_exp(access_token_value)
-	user_id = sub
-	return true
-
-## Fetch the signed-in user's record (the email lives here when the
-## session came from tokens rather than a PKCE code exchange).
-func get_user() -> Dictionary:
-	return await _http(HTTPClient.METHOD_GET, "/auth/v1/user", {}, true)
-
 # ---------------------------------------------------------------- profiles
 
 func upsert_profile(row: Dictionary) -> Dictionary:
@@ -928,6 +788,80 @@ func search_players(query: String, exclude_id: String) -> Dictionary:
 		return res
 	return {"ok": true, "status": int(res["status"]),
 		"data": res["data"] if res["data"] is Array else [], "error": ""}
+
+# ------------------------------------------------------------- leaderboard
+## Dec 17 fix6: REAL standings from public.profiles (RLS: any signed-in
+## player may read profiles; only id/display_name/xp/match_points/
+## online_wins are selected — never Gmail, never coins). Ranked by
+## lifetime online match_points, then XP. No invented names or ranks:
+## rows exist only for real synced profiles. match_points now syncs
+## via profile_row (above), so the board fills as players play online.
+
+static func leaderboard_path(limit: int = 100) -> String:
+	return "/rest/v1/profiles?select=id,display_name,xp,match_points,online_wins&order=match_points.desc,xp.desc,display_name.asc&limit=%d" % clampi(limit, 1, 100)
+
+static func leaderboard_friends_path(ids: Array) -> String:
+	var clean: Array = []
+	for i in ids:
+		var s := String(i).strip_edges()
+		if s != "" and not clean.has(s):
+			clean.append(s)
+	if clean.is_empty():
+		return ""
+	return "/rest/v1/profiles?select=id,display_name,xp,match_points,online_wins&id=in.(%s)&order=match_points.desc,xp.desc,display_name.asc&limit=100" % ",".join(clean)
+
+## Normalise raw profile rows into ranked standings. Pure — tested.
+## Drops rows with no id/name, re-sorts (points, then XP, then name)
+## so a stale server order can never misrank, assigns rank 1..N and
+## level from XP. Ties keep the same order the server used.
+static func leaderboard_rows(rows: Array) -> Array:
+	var out: Array = []
+	for r in rows:
+		if not (r is Dictionary):
+			continue
+		var pid := String(r.get("id", ""))
+		var pname := String(r.get("display_name", "")).strip_edges()
+		if pid == "" or pname == "":
+			continue
+		var xp := maxi(0, int(r.get("xp", 0)))
+		out.append({"id": pid, "display_name": pname, "xp": xp,
+			"level": xp / 500 + 1,
+			"match_points": maxi(0, int(r.get("match_points", 0))),
+			"online_wins": maxi(0, int(r.get("online_wins", 0)))})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["match_points"]) != int(b["match_points"]):
+			return int(a["match_points"]) > int(b["match_points"])
+		if int(a["xp"]) != int(b["xp"]):
+			return int(a["xp"]) > int(b["xp"])
+		return String(a["display_name"]).to_lower() < String(b["display_name"]).to_lower())
+	for i in range(out.size()):
+		out[i]["rank"] = i + 1
+	return out
+
+## Global top standings. Returns {ok, rows, error}.
+func list_leaderboard(limit: int = 100) -> Dictionary:
+	if not configured:
+		return {"ok": false, "rows": [], "error": "Rankings are not connected yet."}
+	if user_id == "":
+		return {"ok": false, "rows": [], "error": "Sign in to see the real rankings."}
+	var res := await _http(HTTPClient.METHOD_GET, leaderboard_path(limit), {}, true)
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "rows": [], "error": String(res.get("error", "Could not load rankings."))}
+	return {"ok": true, "rows": leaderboard_rows(res.get("data", []) if res.get("data") is Array else []), "error": ""}
+
+## Standings among the given player ids (me + accepted friends).
+func list_leaderboard_for(ids: Array) -> Dictionary:
+	var path := leaderboard_friends_path(ids)
+	if path == "":
+		return {"ok": true, "rows": [], "error": ""}
+	if not configured:
+		return {"ok": false, "rows": [], "error": "Rankings are not connected yet."}
+	if user_id == "":
+		return {"ok": false, "rows": [], "error": "Sign in to see the real rankings."}
+	var res := await _http(HTTPClient.METHOD_GET, path, {}, true)
+	if not bool(res.get("ok", false)):
+		return {"ok": false, "rows": [], "error": String(res.get("error", "Could not load rankings."))}
+	return {"ok": true, "rows": leaderboard_rows(res.get("data", []) if res.get("data") is Array else []), "error": ""}
 
 # ----------------------------------------------------------------- invites
 
@@ -1121,7 +1055,12 @@ func queue_delete(my_id: String) -> Dictionary:
 ## an RPC call carrying an argument the function does not have yet —
 ## sending it always would break every non-strict call until the SQL
 ## lands. Strict = same-level only (window 0); default = the normal
-## ±2 window (±4 widened). Pure — unit-tested.
+## ±2 window (±4 widened) — except high stake (Dec 18 corrected
+## rule), where the SQL reads the stake off my queue row and
+## pairs only big-level players with an owned paid disc equipped
+## (both sides, judged off the cloud profiles), so no new
+## argument is needed and old/new clients keep working.
+## Pure — unit-tested.
 static func find_match_body(mode: String, widen: bool, strict: bool = false) -> Dictionary:
 	var body := {"p_mode": mode, "p_widen": widen}
 	if strict:
@@ -1539,19 +1478,21 @@ static func parse_realtime_message(text: String) -> Dictionary:
 
 # ------------------------------------------------------------ pure helpers
 
-## PKCE S256 challenge for a verifier (RFC 7636). Test vector:
-## verifier "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" ->
-## challenge "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".
-static func pkce_challenge(verifier: String) -> String:
+## SHA-256 hex of a string. The Google nonce shape: the HASHED
+## nonce goes to Credential Manager (setNonce), the RAW nonce goes
+## to Supabase with the exchange; GoTrue hashes the raw nonce and
+## compares it with the ID token's nonce claim. Pure — tested.
+static func sha256_hex(text: String) -> String:
 	var h := HashingContext.new()
 	h.start(HashingContext.HASH_SHA256)
-	h.update(verifier.to_utf8_buffer())
-	return base64url_encode(h.finish())
+	h.update(text.to_utf8_buffer())
+	return h.finish().hex_encode()
 
 static func base64url_encode(bytes: PackedByteArray) -> String:
 	return Marshalls.raw_to_base64(bytes).replace("+", "-").replace("/", "_").rstrip("=")
 
-static func random_verifier() -> String:
+## A fresh random nonce (64 chars, URL-safe alphabet).
+static func random_nonce() -> String:
 	const ALPHABET := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 	var out := ""
 	for i in range(64):
@@ -1561,12 +1502,13 @@ static func random_verifier() -> String:
 ## A profile row for PostgREST, from the local Save values.
 static func profile_row(profile_id: String, gmail: String, display_name: String, coins: int, xp: int,
 		matches_played: int, matches_won: int, online_wins: int, queens_covered: int,
-		owned_boards: Array, owned_strikers: Array, equipped_board: String, equipped_striker: String) -> Dictionary:
+		owned_boards: Array, owned_strikers: Array, equipped_board: String, equipped_striker: String,
+		match_points: int = 0) -> Dictionary:
 	return {
 		"id": profile_id, "gmail": gmail, "display_name": display_name,
 		"coins": coins, "xp": xp, "matches_played": matches_played,
 		"matches_won": matches_won, "online_wins": online_wins,
-		"queens_covered": queens_covered,
+		"queens_covered": queens_covered, "match_points": match_points,
 		"owned_boards": owned_boards, "owned_strikers": owned_strikers,
 		"equipped_board": equipped_board, "equipped_striker": equipped_striker,
 	}

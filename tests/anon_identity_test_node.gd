@@ -182,12 +182,17 @@ func _test_pure_helpers() -> void:
 	_check("anon: is_already_linked_error matches the GoTrue message", Supabase.is_already_linked_error("Identity is already linked to a user"))
 	_check("anon: is_already_linked_error matches the code", Supabase.is_already_linked_error("identity_already_exists"))
 	_check("anon: is_already_linked_error rejects other errors", not Supabase.is_already_linked_error("Invalid ID token."))
-	var url := Supabase.link_identity_authorize_url("http://127.0.0.1:18083", "verifier-abc", "com.musehiro.carrom://auth-callback")
-	_check("anon: link authorize URL hits the identities endpoint", url.contains("/auth/v1/user/identities/authorize"))
-	_check("anon: link authorize URL skips the HTTP redirect", url.contains("skip_http_redirect=true"))
-	_check("anon: link authorize URL carries the PKCE challenge", url.contains("code_challenge=") and url.contains("code_challenge_method=S256"))
-	_check("anon: parse_callback_error reads ?error=", Supabase.parse_callback_error("com.musehiro.carrom://auth-callback?error=identity_already_exists") == "identity_already_exists")
-	_check("anon: parse_callback_error is empty with no error", Supabase.parse_callback_error("com.musehiro.carrom://auth-callback?code=TESTCODE") == "")
+	# Native token grant bodies (Dec 17, 2026 — no authorize URLs).
+	var gbody := Supabase.id_token_grant_body("google", "tok", "raw-nonce")
+	_check("anon: Google id_token body carries provider+token+nonce",
+		gbody.get("provider") == "google" and gbody.get("id_token") == "tok" and gbody.get("nonce") == "raw-nonce")
+	var fbody := Supabase.id_token_grant_body("facebook", "fb-token")
+	_check("anon: Facebook id_token body carries provider+token, no nonce",
+		fbody.get("provider") == "facebook" and fbody.get("id_token") == "fb-token" and not fbody.has("nonce"))
+	_check("anon: sha256_hex matches the known empty-string digest",
+		Supabase.sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+	_check("anon: random_nonce is long and fresh",
+		Supabase.random_nonce().length() == 64 and Supabase.random_nonce() != Supabase.random_nonce())
 	_check("anon: unique-violation check spots a 409", Supabase._looks_like_unique_violation({"ok": false, "status": 409, "error": "conflict"}))
 	_check("anon: unique-violation check spots duplicate key text", Supabase._looks_like_unique_violation({"ok": false, "status": 500, "error": "duplicate key value violates unique constraint"}))
 	_check("anon: unique-violation check rejects other errors", not Supabase._looks_like_unique_violation({"ok": false, "status": 500, "error": "boom"}))

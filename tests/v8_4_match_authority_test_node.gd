@@ -114,8 +114,8 @@ func _new_online_match(breaker: int) -> Variant:
 	m.opponent_name = "vishan"
 	m.rules_state["breaker"] = breaker
 	m.phase = "place"
-	m.turn_time_max = 20.0
-	m.turn_time_left = 20.0
+	m.turn_time_max = 25.0
+	m.turn_time_left = 25.0
 	m._connect_net_signals()
 	return m
 
@@ -131,7 +131,7 @@ func _run() -> void:
 	if m0 == null:
 		_finish()
 		return
-	_check("v84: online turn time is the fixed 20 s", m0._shot_time() == 20.0 and m0.turn_time_max == 20.0, "shot_time=%s max=%s" % [str(m0._shot_time()), str(m0.turn_time_max)])
+	_check("v84: online turn time is the fixed 25 s", m0._shot_time() == 25.0 and m0.turn_time_max == 25.0, "shot_time=%s max=%s" % [str(m0._shot_time()), str(m0.turn_time_max)])
 	# --- (1) non-authority never decides on its own timer ----------
 	var m1 = await _new_online_match(1) # opponent breaks: NOT authority
 	_check("v84-turn: non-authority match exists", m1 != null)
@@ -139,23 +139,23 @@ func _run() -> void:
 		_finish()
 		return
 	_check("v84-turn: breaker phone is the authority, other is not", m1._is_turn_authority() == false)
-	m1.rules_state["turn"] = 1 # opponent's turn, 20 s on the clock
-	m1.turn_time_left = 20.0
+	m1.rules_state["turn"] = 1 # opponent's turn, 25 s on the clock
+	m1.turn_time_left = 25.0
 	m1._tick_timer(25.0) # a direct expiry: must be a complete no-op
-	_check("v84-turn: non-authority timer expiry changes nothing", int(m1.rules_state["turn"]) == 1 and not m1.result_shown and m1.remote_timeouts == 0 and m1.turn_time_left == 20.0, "turn=%s shown=%s remote=%d left=%s" % [str(m1.rules_state["turn"]), str(m1.result_shown), m1.remote_timeouts, str(m1.turn_time_left)])
+	_check("v84-turn: non-authority timer expiry changes nothing", int(m1.rules_state["turn"]) == 1 and not m1.result_shown and m1.remote_timeouts == 0 and m1.turn_time_left == 25.0, "turn=%s shown=%s remote=%d left=%s" % [str(m1.rules_state["turn"]), str(m1.result_shown), m1.remote_timeouts, str(m1.turn_time_left)])
 	m1._process(5.0) # the display timer may count down — never decide
-	_check("v84-turn: display timer counts down but never decides", m1.turn_time_left < 20.0 and int(m1.rules_state["turn"]) == 1 and not m1.result_shown, "left=%s" % str(m1.turn_time_left))
+	_check("v84-turn: display timer counts down but never decides", m1.turn_time_left < 25.0 and int(m1.rules_state["turn"]) == 1 and not m1.result_shown, "left=%s" % str(m1.turn_time_left))
 	m1._process(30.0) # even past zero: still no decision, timer clamps at 0
 	_check("v84-turn: display timer clamps at 0, still no forfeit", m1.turn_time_left == 0.0 and not m1.result_shown and int(m1.rules_state["turn"]) == 1)
 	# The authority's turn message IS applied — and only once per
 	# seq. The turn travels in the SENDER's (authority's) frame:
 	# turn=1 there means the peer's turn, which is MY seat 0 here.
-	m1._on_turn_message({"turn": 1, "time_left": 20.0, "time_max": 20.0, "seq": 1, "reason": "pass", "from_seat": 1})
-	_check("v84-turn: authority turn message passes the turn", int(m1.rules_state["turn"]) == 0 and m1.turn_time_left == 20.0)
+	m1._on_turn_message({"turn": 1, "time_left": 25.0, "time_max": 25.0, "seq": 1, "reason": "pass", "from_seat": 1})
+	_check("v84-turn: authority turn message passes the turn", int(m1.rules_state["turn"]) == 0 and m1.turn_time_left == 25.0)
 	_check("v84-turn: turn passes only on the authority message (input follows it)", m1._is_local_turn())
-	m1._on_turn_message({"turn": 0, "time_left": 5.0, "time_max": 20.0, "seq": 1, "reason": "pass", "from_seat": 1})
-	_check("v84-turn: duplicate turn seq ignored", int(m1.rules_state["turn"]) == 0 and m1.turn_time_left == 20.0)
-	m1._on_turn_message({"turn": 0, "time_left": 5.0, "time_max": 20.0, "seq": 2, "reason": "pass", "from_seat": 1})
+	m1._on_turn_message({"turn": 0, "time_left": 5.0, "time_max": 25.0, "seq": 1, "reason": "pass", "from_seat": 1})
+	_check("v84-turn: duplicate turn seq ignored", int(m1.rules_state["turn"]) == 0 and m1.turn_time_left == 25.0)
+	m1._on_turn_message({"turn": 0, "time_left": 5.0, "time_max": 25.0, "seq": 2, "reason": "pass", "from_seat": 1})
 	_check("v84-turn: newer turn seq applied", int(m1.rules_state["turn"]) == 1 and m1.turn_time_left == 5.0)
 	# --- (2) authority: consecutive-only counters + one result -----
 	var m2 = await _new_online_match(0) # I break: authority

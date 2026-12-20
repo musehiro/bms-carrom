@@ -1,20 +1,13 @@
 extends Node
 
-## v10.1 entry-form look tests (v10.4: NEON ROYAL palette + an
-## active Facebook login button). The restyled entry screen
-## (login-screen shape from the reference: logo, benefit-led heading,
-## big chunky buttons with a main label + a smaller sub-label) with
-## OUR BMS buddhika branding and our own wording.
-## Checks the structure + palette + fit on 720x1280, not pixels:
-##   NEON navy gradient background (not the old green foliage);
-##   crown logo, benefit-led heading + sub;
-##   Google (white) / Guest (NEON purple) /
-##     Facebook (NEON blue login), in that order, all chunky
-##     ThreeDButtons with sub-labels — and NO Gmail + code button
-##     (no codes anywhere, 2026-12-06 login rework);
-##   benefits panel (NEON navy, gold border), legal line, BMS footer;
-##   everything fits 720x1280 without scrolling;
-##   no reference-game strings anywhere.
+## Entry-form look tests (Dec 16: user login design 6356, built
+## from his supplied separate elements on the palace background -
+## 6357 logo, 6358 Google, 6359 Guest, 6360 Facebook, 6361 info;
+## royal Cinzel gold title/sub/legal). Checks structure + elements
+## + fit on 720x1280, not pixels: palace bg; logo element,
+## heading + sub; Google/Guest/Facebook element buttons in order,
+## big, enabled, NO Gmail + code button; info element, legal,
+## footer; fits without scrolling; no reference-game strings.
 ## No server needed — pure UI. Run headless:
 ## godot --headless --path . res://tests/entry_form_look_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
@@ -97,25 +90,17 @@ func _run() -> void:
 	var entry := EntryScreen.new()
 	add_child(entry)
 	await _frames(5)
-	# --- deep-red gradient background (the old green is gone) ---
+	# --- palace background (his design hall) ---
 	var bg_ok := false
-	var bg_top_ok := false
-	var bg_bottom_ok := false
 	for c in entry.get_children():
-		if c is TextureRect and (c as TextureRect).texture is GradientTexture2D:
-			var tex := (c as TextureRect).texture as GradientTexture2D
-			var grad := tex.gradient
-			if grad != null and grad.get_point_count() >= 2:
-				bg_ok = true
-				bg_top_ok = grad.get_color(0).is_equal_approx(UiKit.DEEP_RED_TOP)
-				bg_bottom_ok = grad.get_color(1).is_equal_approx(UiKit.DEEP_RED_BOTTOM)
-	_check("entry look: NEON gradient background", bg_ok)
-	_check("entry look: gradient top is our NEON navy #10182B", bg_top_ok)
-	_check("entry look: gradient bottom is our NEON navy #060A15", bg_bottom_ok)
+		if c is TextureRect and (c as TextureRect).texture != null \
+				and (c as TextureRect).texture.resource_path == "res://art/royal/palace_bg.jpg":
+			bg_ok = true
+	_check("entry look: palace background", bg_ok)
 	# --- logo + benefit-led heading ---
 	_check("entry look: crown logo is shown", _find_texture_rect(entry) != null)
-	_check("entry look: benefit-led heading (save your coins)", _find_label_containing(entry, "save your coins") != null)
-	_check("entry look: heading sub-line (keep your name)", _find_label_containing(entry, "Keep your name forever") != null)
+	_check("entry look: benefit-led heading (save your coins)", _find_label_containing(entry, "SAVE YOUR COINS") != null)
+	_check("entry look: heading sub-line (keep your name)", _find_label_containing(entry, "KEEP YOUR NAME FOREVER") != null)
 	# --- three chunky buttons, in order, main + yellow sub ---
 	var google_btn := _find_button(entry, "Continue with Google")
 	var guest_btn := _find_button(entry, "Play as Guest")
@@ -129,29 +114,26 @@ func _run() -> void:
 		var uy := guest_btn.get_global_rect().position.y
 		var fy := fb_btn.get_global_rect().position.y
 		_check("entry look: Google first, Guest second, Facebook third", gy < uy and uy < fy, "y=%s/%s/%s" % [str(gy), str(uy), str(fy)])
-		_check("entry look: Google is a chunky 3-D button", google_btn is ThreeDButton)
-		_check("entry look: Guest is a chunky 3-D button", guest_btn is ThreeDButton)
-		_check("entry look: Facebook is a chunky 3-D button", fb_btn is ThreeDButton)
-		_check("entry look: Google button is chunky (>= 88 px tall)", google_btn.custom_minimum_size.y >= 88.0)
-		_check("entry look: Guest button is chunky (>= 88 px tall)", guest_btn.custom_minimum_size.y >= 88.0)
-		_check("entry look: Google carries its sub-label", (google_btn as ThreeDButton).sub_text != "")
-		_check("entry look: Guest carries its sub-label", (guest_btn as ThreeDButton).sub_text != "")
-		_check("entry look: Facebook carries its sub-label", (fb_btn as ThreeDButton).sub_text != "")
-		_check("entry look: Facebook sub-label is the save-progress promise", (fb_btn as ThreeDButton).sub_text.contains("Save your progress"))
-		# Face colours (set_colors stores them on top_color): Google
-		# white, Guest NEON purple, Facebook NEON blue.
-		var gtop: Color = (google_btn as ThreeDButton).top_color
-		var utop: Color = (guest_btn as ThreeDButton).top_color
-		var ftop: Color = (fb_btn as ThreeDButton).top_color
-		_check("entry look: Google face is white", gtop.get_luminance() > 0.9, str(gtop))
-		_check("entry look: Guest face is NEON purple", utop.r > 0.4 and utop.r < 0.65 and utop.g < 0.3 and utop.b > 0.9, str(utop))
-		_check("entry look: Facebook face is NEON blue", ftop.b > 0.9 and ftop.g > 0.4 and ftop.g < 0.7 and ftop.r < 0.35, str(ftop))
+		_check("entry look: Google button is big (>= 88 px tall)", google_btn.custom_minimum_size.y >= 88.0)
+		_check("entry look: Guest button is big (>= 88 px tall)", guest_btn.custom_minimum_size.y >= 88.0)
+		for pair in [[google_btn, "btn_google.png"], [guest_btn, "btn_guest.png"], [fb_btn, "btn_facebook.png"]]:
+			var sb := (pair[0] as Button).get_theme_stylebox("normal") as StyleBoxTexture
+			_check("entry look: supplied element " + str(pair[1]),
+				sb != null and sb.texture != null and sb.texture.resource_path.ends_with(str(pair[1])))
 		_check("entry look: Facebook button is ENABLED (a real login now)", not fb_btn.disabled)
 	# --- benefits panel, legal line, BMS footer ---
-	_check("entry look: benefits panel with gold border", _find_panel_with_border(entry, UiKit.GOLD) != null)
-	_check("entry look: benefits mention saving coins and level", _find_label_containing(entry, "coins, level and shop items") != null)
-	_check("entry look: legal line present (no dead links)", _find_label_containing(entry, "Terms & Conditions") != null)
-	_check("entry look: footer names BMS buddhika", _find_label_containing(entry, "by BMS buddhika") != null)
+	var info_ok := false
+	var stack: Array = [entry]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is TextureRect and (n as TextureRect).texture != null \
+				and (n as TextureRect).texture.resource_path == "res://art/login_dec16/info.png":
+			info_ok = true
+		for c in n.get_children():
+			stack.append(c)
+	_check("entry look: benefits info element (6361)", info_ok)
+	_check("entry look: legal line present (no dead links)", _find_label_containing(entry, "TERMS & CONDITIONS") != null)
+	_check("entry look: footer names BMS buddhika", _find_label_containing(entry, "BY BMS BUDDHIKA") != null)
 	# --- fits 720x1280 without scrolling ---
 	var vp := entry.get_viewport_rect().size
 	var content := Vector2.ZERO

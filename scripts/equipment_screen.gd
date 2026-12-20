@@ -9,7 +9,7 @@ extends Control
 ## ownership as the shop — buying here buys there too). Their Force /
 ## Aim / Time bars are REAL: Force raises max shot power, Aim
 ## lengthens the aim guide, Time adds seconds to the turn timer in
-## solo/tour matches (online turns stay fixed at 20 s for fairness).
+## solo/tour matches (online turns stay fixed at 25 s for fairness).
 ## Pucks / Trails / Pockets are labelled "Cosmetic — looks only" on
 ## every card: a puck SET colours both pieces (light face + dark
 ## face — each piece one solid colour, queen stays red), trails draw
@@ -76,7 +76,7 @@ func _ready() -> void:
 	# gold Collection Power banner over the striker grid.
 	var power_ribbon := UiKit.ribbon_header("COLLECTION POWER", 24)
 	root.add_child(power_ribbon)
-	var note := UiKit.muted_label("Striker bars are real: Force = shot power, Aim = guide length, Time = seconds per turn (solo & tour; online turns are fixed 20s). Pucks, trails and pockets are looks only.", 16)
+	var note := UiKit.muted_label("Striker bars are real: Force = shot power, Aim = guide length, Time = seconds per turn (solo & tour; online turns are fixed 25s). Pucks, trails and pockets are looks only.", 16)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(note)
 	var tabs := HBoxContainer.new()
@@ -255,7 +255,7 @@ func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelCon
 	if _tab == "strikers":
 		vb.add_child(_stat_row("Force", int(item["force"]), 115))
 		vb.add_child(_stat_row("Aim", int(item["aim"]), 115))
-		vb.add_child(_stat_row("Time", int(item["time"]), 25))
+		vb.add_child(_stat_row("Time", int(item["time"]), 29) # Dec 18: 25s base, best disc 29s = bar max)
 		var eff := UiKit.muted_label(_striker_effect_text(item), 16)
 		eff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		vb.add_child(eff)
@@ -303,12 +303,12 @@ func _item_card(item: Dictionary, is_owned: bool, is_equipped: bool) -> PanelCon
 
 ## Honest effect line for a striker, against the Classic baseline
 ## (Force 100 = standard power, Aim 100 = standard guide, Time
-## 20 s = standard turn). Only real differences are named.
+## 25 s = standard turn, Dec 18). Only real differences are named.
 static func _striker_effect_text(item: Dictionary) -> String:
 	var parts: Array = []
 	var force := int(item.get("force", 100)) - 100
 	var aim := int(item.get("aim", 100)) - 100
-	var time := int(item.get("time", 20)) - 20
+	var time := int(item.get("time", 25)) - 25
 	if force != 0:
 		parts.append("%+d%% shot power" % force)
 	if aim != 0:

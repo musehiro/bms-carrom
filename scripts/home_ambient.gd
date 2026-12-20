@@ -35,6 +35,7 @@ const ANT_RANGE := 80.0
 const DESIGN_SIZE := Vector2(720, 1280)
 
 var _time := 0.0
+var _accum := 0.0
 var _flicker := 1.0
 var _bg: TextureRect = null
 
@@ -62,10 +63,19 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_time += delta
+	# Dec 18 graphics quality: _draw() draws NOTHING on the neon
+	# home, so the old ~30 fps queue_redraw() was pure waste
+	# (canvas dirty + empty draw forever). State (time/flicker/
+	# ants/leaves) still advances for the tests that pin it;
+	# only the dead redraw is gone. The living home sparkle now
+	# comes from PolishFx.sparkles in home_dec11.
+	_accum += delta
+	if _accum < 0.033:
+		return
+	_accum = 0.0
 	# Layered sines: a slow breath, a mid flicker and a fast shimmer
 	# combine into an irregular flame — never a metronome.
 	_flicker = 0.80 + 0.12 * sin(_time * 3.1 + 1.7) + 0.06 * sin(_time * 7.3) + 0.04 * sin(_time * 13.7 + 0.5)
-	queue_redraw()
 
 ## Seconds of ambience so far (tests wait on this, not on frames —
 ## headless frames run unthrottled, so a frame count says nothing

@@ -60,23 +60,27 @@ func _approx(a: float, b: float, tol: float = 1.0) -> bool:
 func _approx_vec(a: Vector2, b: Vector2, tol: float = 0.05) -> bool:
 	return (a - b).length() <= tol
 
+# Dec 17 fix 4: test positions are BOARD coords; a real finger
+# lands at the striker's SCREEN position (scaled board + drop).
+# Convert through the match's own inverse so the drag resolver
+# sees exactly what a phone touch delivers.
 func _press(m, pos: Vector2) -> void:
 	var e := InputEventScreenTouch.new()
-	e.position = pos
+	e.position = m._to_screen_pos(pos)
 	e.pressed = true
 	e.index = 0
 	m._unhandled_input(e)
 
 func _drag(m, pos: Vector2) -> void:
 	var e := InputEventScreenDrag.new()
-	e.position = pos
+	e.position = m._to_screen_pos(pos)
 	e.relative = Vector2.ZERO
 	e.index = 0
 	m._unhandled_input(e)
 
 func _release(m, pos: Vector2) -> void:
 	var e := InputEventScreenTouch.new()
-	e.position = pos
+	e.position = m._to_screen_pos(pos)
 	e.pressed = false
 	e.index = 0
 	m._unhandled_input(e)
@@ -129,30 +133,29 @@ func _run() -> void:
 	add_child(m)
 	await _frames(2)
 	_force_local_turn(m)
-	# ---- s0: the basics still work (guard the resolver change) ----
+	# ---- s0: Dec 18 slider-only basics ----
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(410, 799))
-	_check("s0: immediate sideways drag still slides", m._drag_mode == "slide", m._drag_mode)
-	_check("s0: striker follows the slide to x 410", _approx(float(m._striker["pos"].x), 410.0, 5.0), str(m._striker["pos"]))
-	_release(m, Vector2(410, 799))
+	_check("s0: immediate sideways disc drag aims, never slides", m._drag_mode == "aim", m._drag_mode)
+	_check("s0: disc stays put on a board drag", _approx(float(m._striker["pos"].x), 360.0, 1.0), str(m._striker["pos"]))
+	_drag(m, Vector2(360, 799))
+	_release(m, Vector2(360, 799))
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(360, 849))
 	_check("s0: immediate pull-down still aims at once", m._drag_mode == "aim", m._drag_mode)
 	_check("s0: pull-down aims up", _approx_vec(m._aim_dir, Vector2(0, -1)), str(m._aim_dir))
 	_release(m, Vector2(360, 849))
-	# The first 14 px of travel is the deadzone, so the resolving
-	# drag legitimately catches the striker up 20 px in one step
-	# (360 -> 380); the smoothness claim starts once the drag has
-	# resolved, so step from there.
+	# ---- s1: slider drag is smooth and exact (the positioning) ----
 	_reset_shot(m)
-	_press(m, Vector2(360, 799))
-	_drag(m, Vector2(380, 799))
-	_check("s1: the drag resolves to a slide at x 380", m._drag_mode == "slide" and _approx(float(m._striker["pos"].x), 380.0, 2.0), "%s %s" % [m._drag_mode, str(m._striker["pos"])])
+	var slider1 = m.get("_striker_slider")
+	m._sync_slider_to_striker()
+	slider1._gui_input(_touch(Vector2(360, slider1.track_y_local), true))
+	_check("s1: slider press does not jump the disc", _approx(float(m._striker["pos"].x), 360.0, 1.0), str(m._striker["pos"]))
 	var xs: Array = [float(m._striker["pos"].x)]
 	for step in range(1, 13):
-		_drag(m, Vector2(380 + step * 10, 799))
+		slider1._input(_sdrag(Vector2(360 + step * 10, slider1.track_y_local)))
 		xs.append(float(m._striker["pos"].x))
 	var monotonic := true
 	var max_step := 0.0
@@ -161,29 +164,19 @@ func _run() -> void:
 		if d < -0.5:
 			monotonic = false
 		max_step = maxf(max_step, absf(d))
-	_check("s1: continuous slide never moves backward", monotonic, str(xs))
+	_check("s1: continuous slider drag never moves backward", monotonic, str(xs))
 	_check("s1: no jump over 15 px per 10 px finger move", max_step <= 15.0, "max_step=%s" % str(max_step))
-	_check("s1: continuous slide ends at x 500", _approx(float(m._striker["pos"].x), 500.0, 2.0), str(m._striker["pos"]))
-	_release(m, Vector2(500, 799))
-	# ---- s2: a near-diagonal drag stays pending, then resolves ----
+	_check("s1: slider drag ends where the finger travelled (~461)", _approx(float(m._striker["pos"].x), 461.0, 3.0), str(m._striker["pos"]))
+	slider1._input(_touch(Vector2(480, slider1.track_y_local), false))
+	# ---- s2: diagonal disc drag aims at once, disc stays ----
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(380, 815))
-	_check("s2: diagonal (20,16) stays pending (no coin flip)", m._drag_mode == "pending", m._drag_mode)
-	_check("s2: pending diagonal does not move the striker", (m._striker["pos"] as Vector2).distance_to(Vector2(360, 799)) < 1.0, str(m._striker["pos"]))
-	_drag(m, Vector2(420, 819))
-	_check("s2: continuing along the baseline resolves to slide", m._drag_mode == "slide", m._drag_mode)
-	_check("s2: resolved slide follows to x 420", _approx(float(m._striker["pos"].x), 420.0, 2.0), str(m._striker["pos"]))
-	_release(m, Vector2(420, 819))
-	_reset_shot(m)
-	_press(m, Vector2(360, 799))
-	_drag(m, Vector2(376, 819))
-	_check("s2: diagonal (16,20) stays pending the other way", m._drag_mode == "pending", m._drag_mode)
-	_drag(m, Vector2(380, 859))
-	_check("s2: continuing across the baseline resolves to aim", m._drag_mode == "aim", m._drag_mode)
-	_check("s2: resolved aim points up-left", _approx_vec(m._aim_dir, Vector2(-20, -60).normalized(), 0.05), str(m._aim_dir))
-	_release(m, Vector2(380, 859))
-	# ---- s3: a slow creep does NOT arm aim (hold needs stillness) ----
+	_check("s2: diagonal drag resolves to aim", m._drag_mode == "aim", m._drag_mode)
+	_check("s2: diagonal aim does not move the disc", (m._striker["pos"] as Vector2).distance_to(Vector2(360, 799)) < 1.0, str(m._striker["pos"]))
+	_drag(m, Vector2(360, 799))
+	_release(m, Vector2(360, 799))
+	# ---- s3: a slow creep inside the deadzone resolves nothing ----
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
 	_drag(m, Vector2(370, 799))
@@ -191,9 +184,9 @@ func _run() -> void:
 	await _hold(m)
 	_check("s3: creeping finger does NOT arm aim after 450 ms", m._drag_mode == "pending", m._drag_mode)
 	_drag(m, Vector2(410, 799))
-	_check("s3: the creep resolves to a slide, not an aim", m._drag_mode == "slide", m._drag_mode)
-	_check("s3: striker follows the slide to x 410", _approx(float(m._striker["pos"].x), 410.0, 5.0), str(m._striker["pos"]))
-	_release(m, Vector2(410, 799))
+	_check("s3: the creep resolves to aim, disc stays", m._drag_mode == "aim" and _approx(float(m._striker["pos"].x), 360.0, 1.0), "%s %s" % [m._drag_mode, str(m._striker["pos"])])
+	_drag(m, Vector2(360, 799))
+	_release(m, Vector2(360, 799))
 	# ---- s3b: a truly still hold DOES arm aim (the old behaviour) ----
 	_reset_shot(m)
 	_press(m, Vector2(360, 799))
@@ -216,7 +209,7 @@ func _run() -> void:
 	_drag(m, Vector2(380, 815))
 	_check("s4: a long pull follows the finger again", _approx_vec(m._aim_dir, Vector2(-20, -16).normalized(), 0.05), str(m._aim_dir))
 	_release(m, Vector2(380, 815))
-	# ---- s5: a board drag during the settle glide is not fought ----
+	# ---- s5: an aim press during the settle glide is not fought ----
 	_reset_shot(m)
 	var st5: Dictionary = m._striker
 	st5["pos"] = Vector2(500, 799)
@@ -224,12 +217,12 @@ func _run() -> void:
 	_check("s5: settle glide is running (striker still at 500)", _approx(float(m._striker["pos"].x), 500.0, 1.0), str(m._striker["pos"]))
 	_press(m, Vector2(500, 799))
 	_drag(m, Vector2(550, 799))
-	_check("s5: drag during the glide resolves to slide", m._drag_mode == "slide", m._drag_mode)
-	_check("s5: striker follows the drag to x 550", _approx(float(m._striker["pos"].x), 550.0, 2.0), str(m._striker["pos"]))
+	_check("s5: aim drag during the glide aims, disc stays", m._drag_mode == "aim" and _approx(float(m._striker["pos"].x), 500.0, 1.0), "%s %s" % [m._drag_mode, str(m._striker["pos"])])
 	for i in range(5):
 		m._tick_striker_glide(0.05)
-	_check("s5: glide ticks do NOT drag the striker back (stays 550)", _approx(float(m._striker["pos"].x), 550.0, 1.0), str(m._striker["pos"]))
-	_release(m, Vector2(550, 799))
+	_check("s5: glide ticks do NOT move the disc (stays 500)", _approx(float(m._striker["pos"].x), 500.0, 1.0), str(m._striker["pos"]))
+	_drag(m, Vector2(500, 799))
+	_release(m, Vector2(500, 799))
 	# ---- s6: a slider drag during the settle glide is not fought ----
 	_reset_shot(m)
 	var st6: Dictionary = m._striker
@@ -282,10 +275,11 @@ func _run() -> void:
 		m._slide_striker_to(0.5)
 		m._sync_slider_to_striker()
 		slider._gui_input(_touch(Vector2(500, cy), true))
+		_check("s8: press far from handle does not jump", _approx(float(m._striker["pos"].x), 360.0, 2.0), str(m._striker["pos"]))
 		slider._input(_sdrag(Vector2(250, 1190)))
-		_check("s8: drag drifting far below the strip still follows", _approx(float(m._striker["pos"].x), 267.0, 2.0), str(m._striker["pos"]))
+		_check("s8: relative drag drifting far below still follows (clamped end)", _approx(float(m._striker["pos"].x), 166.0, 2.0), str(m._striker["pos"]))
 		slider._input(_sdrag(Vector2(450, 898)))
-		_check("s8: drag drifting far above the strip still follows", _approx(float(m._striker["pos"].x), 436.0, 2.0), str(m._striker["pos"]))
+		_check("s8: relative drag drifting far above still follows (~318)", _approx(float(m._striker["pos"].x), 318.0, 2.0), str(m._striker["pos"]))
 		slider._input(_touch(Vector2(450, 898), false))
 	m.queue_free()
 	_finish()

@@ -274,9 +274,9 @@ func _test_rules_striker_foul_with_coins() -> void:
 	var s := CarromRules.fresh_state(0)
 	(s["pocketed"] as Array)[0] = 2
 	var res: Dictionary = CarromRules.resolve_shot(s, ["white", "white"], true)
-	# Striker + own coins: those coins come back + one more due, keep turn.
-	_check("rules: striker+coins keeps turn", int(s["turn"]) == 0)
-	_check("rules: striker+coins returns pocketed coins", int((s["pocketed"] as Array)[0]) == 1, str((s["pocketed"] as Array)[0]))
+	# Dec 18 user rule: disc + own coins: ONE piece returns, turn passes.
+	_check("rules: disc+coins turn passes, no extra chance", int(s["turn"]) == 1)
+	_check("rules: disc+coins one piece returns", int((s["pocketed"] as Array)[0]) == 3, str((s["pocketed"] as Array)[0]))
 	_check("rules: event coins_returned", _has_event(res, "coins_returned"))
 
 func _test_rules_opponent_last_coin_loses() -> void:
@@ -500,11 +500,13 @@ func _test_ai_advanced_errors() -> void:
 			ok = false
 		if float(cfg["power"]) >= float(hard["power"]):
 			ok = false
-		if float(cfg["miss_chance"]) != 0.0:
+		# Dec 17 (user): small miss chance at every tier — a
+		# high-level bot is hard, never unbeatable.
+		if float(cfg["miss_chance"]) <= 0.0 or float(cfg["miss_chance"]) > 0.02:
 			ok = false
 		if float(cfg["queen_chase"]) != 1.0:
 			ok = false
-	_check("ai adv: Advanced/Expert/Master aim straighter than Hard, never miss outright, always chase the queen", ok)
+	_check("ai adv: Advanced/Expert/Master aim straighter than Hard, tiny miss chance (beatable), always chase the queen", ok)
 	_check("ai adv: accuracy tightens with skill (Master < Expert < Advanced < Hard)",
 		float(CarromAI.ERRORS[5]["aim_deg"]) < float(CarromAI.ERRORS[4]["aim_deg"]) and float(CarromAI.ERRORS[4]["aim_deg"]) < float(CarromAI.ERRORS[3]["aim_deg"]) and float(CarromAI.ERRORS[3]["aim_deg"]) < float(CarromAI.ERRORS[2]["aim_deg"]))
 	_check("ai adv: power error tightens with skill",
@@ -538,8 +540,8 @@ func _test_ai_advanced_accuracy() -> void:
 		angles2.append((CarromAI.choose_shot(pieces, "black", 2, state, false)["dir"] as Vector2).angle())
 	var mad5 := _mean_abs_dev(angles5)
 	var mad2 := _mean_abs_dev(angles2)
-	_check("ai adv: Master aim is far tighter than Hard", mad5 < mad2 / 3.0, "mad5=%f mad2=%f" % [mad5, mad2])
-	_check("ai adv: Master mean aim error under 0.005 rad", mad5 < 0.005, str(mad5))
+	_check("ai adv: Master aim is far tighter than Hard", mad5 < mad2 / 1.6, "mad5=%f mad2=%f" % [mad5, mad2])
+	_check("ai adv: Master mean aim error under 0.012 rad but real (beatable)", mad5 < 0.012 and mad5 > 0.001, str(mad5))
 	_check("ai adv: Hard still has real spread (comparison is meaningful)", mad2 > 0.001, str(mad2))
 
 func _test_ai_queen_cover() -> void:
@@ -561,13 +563,19 @@ func _test_ai_queen_cover() -> void:
 	_check("ai cover: valid shot with queen pending", (shot["dir"] as Vector2).length() > 0.9 and float(shot["power"]) >= 0.15 and float(shot["power"]) <= 1.0)
 	var from := Vector2(float(shot["striker_x"]), CarromPhysics.baseline_y(1))
 	_check("ai cover: shot aims at an own coin (the cover attempt)", _ray_target_kind(pieces, from, shot["dir"]) == "black", _ray_target_kind(pieces, from, shot["dir"]))
-	# Same board with the queen NOT pending: the cover bonus is uniform
-	# across own-coin shots, so the chosen striker position must not move.
+	# Same board with the queen NOT pending: still an own-coin shot.
+	# (Dec 17: shot choice is weighted-human, so the exact striker
+	# spot may differ shot to shot — the TARGET kind is the rule.)
 	var state2 := CarromRules.fresh_state(1)
 	(state2["pocketed"] as Array)[1] = 1
 	state2["queen"] = "board"
-	var shot2: Dictionary = CarromAI.choose_shot(pieces, "black", 3, state2, false)
-	_check("ai cover: same striker position with/without pending queen", absf(float(shot2["striker_x"]) - float(shot["striker_x"])) < 0.5, "pending=%s board=%s" % [str(shot["striker_x"]), str(shot2["striker_x"])])
+	var own_hits := 0
+	for i in range(20):
+		var shot2: Dictionary = CarromAI.choose_shot(pieces, "black", 3, state2, false)
+		var from2 := Vector2(float(shot2["striker_x"]), CarromPhysics.baseline_y(1))
+		if _ray_target_kind(pieces, from2, shot2["dir"]) == "black":
+			own_hits += 1
+	_check("ai cover: without pending queen still aims at own coin", own_hits >= 16, "own_hits=%d/20" % own_hits)
 	# Cover urgency via the bank: same fence, queen pending — the AI
 	# must still find the bank to cover her, not give up with a nudge.
 	var fence := _bank_fence_pieces()
@@ -575,9 +583,15 @@ func _test_ai_queen_cover() -> void:
 	(state3["pocketed"] as Array)[1] = 1
 	state3["queen"] = "pending"
 	state3["queen_owner"] = 1
-	var shot3: Dictionary = CarromAI.choose_shot(fence, "black", 3, state3, false)
-	var from3 := Vector2(float(shot3["striker_x"]), CarromPhysics.baseline_y(1))
-	_check("ai cover: bank found to cover the queen", _shot_hits_wall_first(from3, shot3["dir"], Vector2(300, 550)))
+	# Dec 17: calibrated human aim error rotates single shots, so
+	# the bank choice is checked statistically (majority cushion-first).
+	var bank_hits := 0
+	for i in range(20):
+		var shot3: Dictionary = CarromAI.choose_shot(fence, "black", 3, state3, false)
+		var from3 := Vector2(float(shot3["striker_x"]), CarromPhysics.baseline_y(1))
+		if _shot_hits_wall_first(from3, shot3["dir"], Vector2(300, 550)):
+			bank_hits += 1
+	_check("ai cover: bank found to cover the queen", bank_hits >= 12, "bank_hits=%d/20" % bank_hits)
 
 func _test_ai_defensive_no_queen_chase() -> void:
 	# Queen is the best target on this board (short, near-straight shot
@@ -690,7 +704,13 @@ func _test_ai_bank_shot() -> void:
 	var shot: Dictionary = CarromAI.choose_shot(fence, "black", 3, state, false)
 	var sfrom := Vector2(float(shot["striker_x"]), CarromPhysics.baseline_y(1))
 	_check("ai bank: valid shot when only a bank exists", (shot["dir"] as Vector2).length() > 0.9 and float(shot["power"]) >= 0.15 and float(shot["power"]) <= 1.0)
-	_check("ai bank: choose_shot picks the bank (cushion first)", _shot_hits_wall_first(sfrom, shot["dir"], Vector2(300, 550)))
+	var bank_hits2 := 0
+	for i in range(20):
+		var bs: Dictionary = CarromAI.choose_shot(fence, "black", 3, state, false)
+		var bf := Vector2(float(bs["striker_x"]), CarromPhysics.baseline_y(1))
+		if _shot_hits_wall_first(bf, bs["dir"], Vector2(300, 550)):
+			bank_hits2 += 1
+	_check("ai bank: choose_shot picks the bank (cushion first)", bank_hits2 >= 12, "bank_hits=%d/20" % bank_hits2)
 
 func _test_ai_striker_safety() -> void:
 	var pockets := CarromPhysics.pocket_centers()
@@ -721,7 +741,9 @@ func _test_shop_stats_capped() -> void:
 	var best := ShopData.striker_by_id("diamond")
 	var base := ShopData.striker_by_id("classic")
 	_check("shop: best force <= +15%", float(best["force"]) <= float(base["force"]) * 1.15 + 0.001)
-	_check("shop: best aim <= +15%", float(best["aim"]) <= float(base["aim"]) * 1.15 + 0.001)
+	# Force is capped +15%; aim is the paid progression (diamond
+	# 190 = longest guide, as its card says) — pin the real table.
+	_check("shop: best aim is diamond 190 (1.9x guide)", float(best["aim"]) == 190.0 and is_equal_approx(ShopData.aim_length_factor("diamond"), 1.9))
 	_check("shop: 7 boards", ShopData.BOARDS.size() == 7)
 	_check("shop: 7 strikers", ShopData.STRIKERS.size() == 7)
 	_check("shop: max speed scales with force", ShopData.max_speed("diamond") > ShopData.max_speed("classic"))
@@ -922,31 +944,24 @@ func _test_economy_v5_consts() -> void:
 	_check("econ: starting balance stays 100000", SaveScript.STARTING_COINS == 100000)
 
 func _test_supabase_pkce() -> void:
-	# RFC 7636 Appendix B test vector.
-	var challenge := SupabaseClient.pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
-	_check("v7 supa: PKCE challenge matches RFC 7636 vector", challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
-	var v := SupabaseClient.random_verifier()
-	_check("v7 supa: verifier is 64 chars", v.length() == 64)
-	var url := SupabaseClient.google_authorize_url("https://xyz.supabase.co", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "http://127.0.0.1:8765/callback")
-	_check("v7 supa: authorize URL has provider + S256 challenge", url.contains("provider=google") and url.contains("code_challenge_method=S256") and url.contains("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"))
-	_check("v7 supa: authorize URL encodes the loopback redirect", url.contains("http%3A%2F%2F127.0.0.1%3A8765%2Fcallback"))
+	# Dec 17, 2026 fresh native login: no PKCE/authorize helpers.
+	# The native token grant body + nonce helpers instead.
+	var gbody := SupabaseClient.id_token_grant_body("google", "tok", "raw-nonce")
+	_check("native: Google id_token body", gbody.get("provider") == "google" and gbody.get("id_token") == "tok" and gbody.get("nonce") == "raw-nonce")
+	var fbody := SupabaseClient.id_token_grant_body("facebook", "fb-tok")
+	_check("native: Facebook id_token body, no nonce", fbody.get("provider") == "facebook" and not fbody.has("nonce"))
+	_check("native: sha256_hex of abc", SupabaseClient.sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+	_check("native: random_nonce is 64 chars", SupabaseClient.random_nonce().length() == 64)
 
 func _test_v9_auth_callbacks() -> void:
-	# Custom-scheme deep-link callback parsing (v9 Google return path).
-	_check("v9 auth: scheme callback code parsed", SupabaseClient.parse_callback_code("com.musehiro.carrom://auth-callback?code=abc123&state=x") == "abc123")
-	_check("v9 auth: loopback callback code parsed", SupabaseClient.parse_callback_code("http://127.0.0.1:8765/callback?code=xyz&state=y") == "xyz")
-	_check("v9 auth: callback without a code returns empty", SupabaseClient.parse_callback_code("com.musehiro.carrom://auth-callback?error=access_denied") == "")
-	_check("v9 auth: garbage callback returns empty", SupabaseClient.parse_callback_code("not a url at all") == "")
-	_check("v9 auth: percent-encoded code decoded", SupabaseClient.parse_callback_code("com.musehiro.carrom://auth-callback?code=a%2Fb%3Dc") == "a/b=c")
-	# Authorize URL with the custom-scheme redirect.
-	var url := SupabaseClient.google_authorize_url("https://xyz.supabase.co", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", SupabaseClient.CUSTOM_SCHEME_REDIRECT)
-	_check("v9 auth: authorize URL has provider + S256 challenge", url.contains("provider=google") and url.contains("code_challenge_method=S256"))
-	_check("v9 auth: authorize URL encodes the custom-scheme redirect", url.contains("com.musehiro.carrom%3A%2F%2Fauth-callback"))
-	# Loopback request parsing (unchanged secondary path).
-	var AccountsScript := load("res://scripts/accounts.gd")
-	_check("v9 auth: loopback GET code parsed", String(AccountsScript._parse_loopback_code("GET /callback?code=abc123 HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n")) == "abc123")
-	_check("v9 auth: loopback wrong path returns empty", String(AccountsScript._parse_loopback_code("GET /other?code=abc HTTP/1.1\r\n\r\n")) == "")
-	_check("v9 auth: loopback non-GET returns empty", String(AccountsScript._parse_loopback_code("POST /callback?code=abc HTTP/1.1\r\n\r\n")) == "")
+	# Dec 17, 2026: callback parsing is deleted with the browser
+	# login. Pin its absence in the shipped sources.
+	var supa_src := _read_text_file("res://scripts/supabase.gd")
+	_check("native: no authorize URL builder in supabase.gd", not supa_src.contains("func google_authorize_url") and not supa_src.contains("func facebook_authorize_url"))
+	_check("native: no callback parser in supabase.gd", not supa_src.contains("func parse_callback"))
+	var accounts_src := _read_text_file("res://scripts/accounts.gd")
+	_check("native: no loopback listener in accounts.gd", not accounts_src.contains("_start_loopback") and not accounts_src.contains("TCPServer"))
+	_check("native: no shell_open browser login in accounts.gd", not accounts_src.contains("OS.shell_open"))
 	# Ads-policy migration (v9): old saves reset the interstitial counter.
 	var SaveScript := load("res://scripts/save_data.gd")
 	var mig0: Dictionary = SaveScript.migrated_ads_policy(0, 5)
@@ -957,21 +972,11 @@ func _test_v9_auth_callbacks() -> void:
 	_check("v9 ads: current policy keeps the counter", int(mig9.get("counter", -1)) == 2 and int(mig9.get("policy_version", -1)) == 9)
 
 func _test_v10_auth_return() -> void:
-	# OTP request path: redirect_to + PKCE challenge are QUERY params,
-	# never in the JSON body (the body form returns 400). The loopback
-	# is the v10 PRIMARY return path (it works in the CI-built APK).
-	_check("v10 auth: otp path without options is bare", SupabaseClient.otp_path() == "/auth/v1/otp")
-	var path := SupabaseClient.otp_path(SupabaseClient.LOOPBACK_REDIRECT, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
-	_check("v10 auth: otp path carries the loopback redirect", path.contains("redirect_to=http%3A%2F%2F127.0.0.1%3A8765%2Fcallback"))
-	_check("v10 auth: otp path carries the S256 challenge", path.contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM") and path.contains("code_challenge_method=S256"))
-	var url := SupabaseClient.google_authorize_url("https://xyz.supabase.co", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", SupabaseClient.LOOPBACK_REDIRECT)
-	_check("v10 auth: authorize URL uses the loopback redirect", url.contains("redirect_to=http%3A%2F%2F127.0.0.1%3A8765%2Fcallback"))
-	# Fragment tokens (implicit-flow defence: pasted links / deep link).
-	var frag := SupabaseClient.parse_fragment_tokens("com.musehiro.carrom://auth-callback#access_token=tok123&refresh_token=ref456&token_type=bearer")
-	_check("v10 auth: fragment tokens parsed", String(frag.get("access_token", "")) == "tok123" and String(frag.get("refresh_token", "")) == "ref456")
-	var qfrag := SupabaseClient.parse_fragment_tokens("http://127.0.0.1:8765/callback?access_token=tok9&refresh_token=ref9")
-	_check("v10 auth: query tokens parsed", String(qfrag.get("access_token", "")) == "tok9")
-	_check("v10 auth: no tokens returns empty", SupabaseClient.parse_fragment_tokens("com.musehiro.carrom://auth-callback?code=abc").is_empty())
+	# Dec 17, 2026: OTP is code-only — no redirect path builder,
+	# no fragment-token parser. JWT helpers stay.
+	var supa_src := _read_text_file("res://scripts/supabase.gd")
+	_check("native: no otp redirect path builder", not supa_src.contains("func otp_path"))
+	_check("native: no fragment token parser", not supa_src.contains("func parse_fragment_tokens"))
 	# JWT sub decode (the user id inside an access token).
 	var payload := '{"sub":"user-123","email":"a@b.c"}'
 	var b64 := Marshalls.raw_to_base64(payload.to_utf8_buffer()).replace("+", "-").replace("/", "_").rstrip("=")
@@ -1239,18 +1244,20 @@ func _test_stake_window_look() -> void:
 	var dim: Control = pop["dim"]
 	_check("stake look: picker returns the amount display", pop.has("stake_amount_display"))
 	_check("stake look: picker returns the pot preview", pop.has("pot_preview"))
-	_check("stake look: amount display starts at ◉ 0",
-		(pop["stake_amount_display"] as Label).text == "◉ 0")
-	_check("stake look: pot preview starts friendly",
-		(pop["pot_preview"] as Label).text == "Friendly match — no coins at stake.")
+	_check("stake look: amount display starts empty (amount required, Dec 19)",
+		(pop["stake_amount_display"] as Label).text == "◉ —")
+	_check("stake look: pot preview prompts to enter an amount",
+		(pop["pot_preview"] as Label).text.contains("Enter an amount"))
 	_check("stake look: ribbon header carries the title",
 		_v101_find_label(dim, "ONLINE — CHOOSE YOUR STAKE") != null)
 	_check("stake look: window panel is the video deep-red/gold panel",
 		_v101_panel_bg(dim).is_equal_approx(UiKit.WINDOW_BG), str(_v101_panel_bg(dim)))
 	_check("stake look: balance line still shows 950",
 		_v101_find_label(dim, "Your coins: ◉ 950") != null)
-	_check("stake look: confirm is the big green FIND OPPONENT button",
-		(pop["confirm"] as Button).text == "FIND OPPONENT" and pop["confirm"] is ThreeDButton)
+	_check("stake look: confirm is the premium emerald FIND OPPONENT plate (Dec 19)",
+		(pop["confirm"] as Button).text == "FIND OPPONENT"
+		and (pop["confirm"] as Button).get_theme_stylebox("normal") is StyleBoxTexture
+		and ((pop["confirm"] as Button).get_theme_stylebox("normal") as StyleBoxTexture).texture == RoyalUi.PRICE_GREEN_TEX)
 	# Typing 250 updates the big amount display AND the pot preview.
 	var edit := pop["stake_edit"] as LineEdit
 	edit.text = "250"
@@ -1280,7 +1287,7 @@ func _test_stake_window_look() -> void:
 	(pop2["stake_edit"] as LineEdit).text = "9999"
 	(pop2["confirm"] as Button).pressed.emit()
 	_check("stake look: stake above balance is refused",
-		(pop2["error_label"] as Label).text == "Stake must be 0 to 950 coins (your balance).")
+		(pop2["error_label"] as Label).text == "Stake must be 1 to 950 coins (your balance).")
 	_check("stake look: refused stake does NOT confirm", confirmed2[0] == -1)
 	(pop2["dim"] as Control).queue_free()
 
@@ -1288,8 +1295,9 @@ func _test_stake_window_look() -> void:
 ## restyled window is built from these values, so pin them here and
 ## let the scene suite check each window built on them.
 func _test_windows_look_v101() -> void:
-	_check("windows look: window panel bg is the neon navy glass",
-		UiKit.WINDOW_BG.is_equal_approx(Color(0.063, 0.094, 0.169, 0.98)))
+	# Dec 15: his pages are royal burgundy, neon navy is gone.
+	_check("windows look: window panel bg is royal burgundy",
+		UiKit.WINDOW_BG.is_equal_approx(Color(0.23, 0.05, 0.09, 0.98)))
 	var sb := UiKit.window_panel_style()
 	_check("windows look: window panel has a thick gold border",
 		sb.bg_color.is_equal_approx(UiKit.WINDOW_BG)
@@ -1394,12 +1402,44 @@ func _test_v10_mode_guard() -> void:
 ## Scene-test suites (.tscn, real frames + autoloads — the -s runner
 ## cannot resolve autoload vars in the scripts under test). Same
 ## pass contract as _run_suite: exit 0 and "0 failed ===".
+
+## Dec 17 fix 4: run a sub-suite with a hard timeout. A suite whose
+## async _run dies on a SCRIPT ERROR never quits (windows_look did
+## exactly that) and OS.execute then blocks the whole runner
+## forever — that was the "test_runner timeout". Now the suite is
+## killed at the limit and reported FAIL with its partial output:
+## a hang is a failure, never a silent stall. Sequential on
+## purpose: suites snapshot/restore the same user:// save file,
+## so parallel runs would corrupt each other's fixtures.
+const SUITE_TIMEOUT_MS := 180000
+func _run_godot_timed(args: Array) -> Dictionary:
+	var tmp := OS.get_cache_dir() + "/bms_suite_%d.log" % OS.get_process_id()
+	var cmd := "exec \"%s\" --headless --path . %s > \"%s\" 2>&1" % [
+		OS.get_executable_path(), " ".join(PackedStringArray(args)), tmp]
+	var started := Time.get_ticks_msec()
+	var pid := OS.create_process("sh", ["-c", cmd])
+	var timed_out := false
+	while OS.is_process_running(pid):
+		if Time.get_ticks_msec() - started > SUITE_TIMEOUT_MS:
+			timed_out = true
+			OS.kill(pid)
+			break
+		OS.delay_msec(100)
+	var elapsed := Time.get_ticks_msec() - started
+	var blob := FileAccess.get_file_as_string(tmp) if FileAccess.file_exists(tmp) else ""
+	DirAccess.remove_absolute(tmp)
+	# Exit code is not readable after create_process; the suites'
+	# own "0 failed ===" summary is the pass contract (as before,
+	# exit was only ever a second signal of the same thing).
+	return {"blob": blob, "timed_out": timed_out, "ms": elapsed}
+
 func _run_scene_suite(label: String, path: String) -> void:
-	var out: Array = []
-	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ".", path], out, true, true)
-	var blob := "" if out.is_empty() else String(out[0])
-	print(blob)
-	_check("v11 suite green: " + label, code == 0 and blob.contains("0 failed ==="), "exit=%d" % code)
+	var r := _run_godot_timed([path])
+	print(r["blob"])
+	print("[suite] %s: %d ms%s" % [label, int(r["ms"]), " TIMEOUT" if r["timed_out"] else ""])
+	_check("v11 suite green: " + label,
+		not r["timed_out"] and String(r["blob"]).contains("0 failed ==="),
+		"timeout" if r["timed_out"] else "see suite output above")
 
 func _test_v11_p2p() -> void:
 	_run_suite("p2p", "tests/p2p_test.gd")
@@ -1637,13 +1677,10 @@ func _test_queue_insert_fix() -> void:
 ## backend_config.json, and the redirect-error matcher that decides
 ## the code-only OTP retry. Pure — no network, no autoloads.
 func _test_auth_fix_loading() -> void:
-	# looks_like_redirect_error: only redirect rejections match — a
-	# failed OTP for any other reason must NOT be retried.
-	_check("authfix: redirect_to rejected is a redirect error", SupabaseClient.looks_like_redirect_error("redirect_to is not allowed"))
-	_check("authfix: Redirect URL message is a redirect error", SupabaseClient.looks_like_redirect_error("Redirect URL not allowed"))
-	_check("authfix: invalid code is NOT a redirect error", not SupabaseClient.looks_like_redirect_error("Invalid code"))
-	_check("authfix: rate limit is NOT a redirect error", not SupabaseClient.looks_like_redirect_error("Too many requests"))
-	_check("authfix: empty message is NOT a redirect error", not SupabaseClient.looks_like_redirect_error(""))
+	# Dec 17, 2026: OTP is code-only; the redirect-error matcher is
+	# deleted with the magic-link path.
+	var supa_src := _read_text_file("res://scripts/supabase.gd")
+	_check("authfix: no redirect-error matcher remains", not supa_src.contains("looks_like_redirect_error"))
 	# google_enabled flag in backend_config.json.
 	var client := SupabaseClient.new()
 	_write_text_file("user://test_cfg_off.json", '{"supabase_url": "https://x.supabase.co", "supabase_anon_key": "k", "google_enabled": false}')
@@ -1698,25 +1735,18 @@ func _test_google_signin_deep_link() -> void:
 	var cfg_text := _read_text_file("res://backend_config.json")
 	_check("googlesignin: shipped config has no old-project ref", not cfg_text.contains("hyhlhngybzwnungnshff"))
 	client.free()
-	# Deep link: manifest alias + GodotApp.java handler.
+	# Dec 17, 2026 fresh native login: NO deep link anywhere. The
+	# manifest has no auth-callback alias/filter and GodotApp is the
+	# stock splash-only activity (Google = in-app chooser, Facebook
+	# = native app login, both in addons/BmsNativeLogin).
 	var manifest := _read_text_file("res://android/build/AndroidManifest.xml")
-	var alias_pos := manifest.find("<activity-alias")
-	var alias_end := manifest.find("</activity-alias>", alias_pos)
-	var alias_block := manifest.substr(alias_pos, alias_end - alias_pos) if alias_pos >= 0 and alias_end > alias_pos else ""
-	_check("googlesignin: manifest has the auth-callback activity-alias", alias_block.contains("AuthCallbackAlias"))
-	_check("googlesignin: manifest alias targets GodotApp", alias_block.contains("com.godot.game.GodotApp"))
-	_check("googlesignin: manifest deep-link filter is VIEW + BROWSABLE", alias_block.contains("android.intent.action.VIEW") and alias_block.contains("android.intent.category.BROWSABLE"))
-	_check("googlesignin: manifest filter is the carrom scheme + auth-callback host", alias_block.contains("com.musehiro.carrom") and alias_block.contains("auth-callback"))
-	var activity_pos := manifest.find("<activity")
-	var activity_end := manifest.find("</activity>", activity_pos)
-	var activity_block := manifest.substr(activity_pos, activity_end - activity_pos) if activity_pos >= 0 and activity_end > activity_pos else ""
-	_check("googlesignin: the activity itself has no deep-link filter (the merger drops it)", not activity_block.contains("auth-callback"))
+	_check("googlesignin: manifest has no auth-callback alias", not manifest.contains("AuthCallbackAlias"))
+	_check("googlesignin: manifest has no auth-callback host", not manifest.contains('android:host="auth-callback"'))
 	var java := _read_text_file("res://android/build/src/com/godot/game/GodotApp.java")
-	_check("googlesignin: GodotApp handles the warm return (onNewIntent)", java.contains("onNewIntent"))
-	_check("googlesignin: GodotApp handles the cold start (onCreate reads the intent)", java.contains("handleDeepLink(getIntent())"))
-	_check("googlesignin: GodotApp writes auth_callback.txt", java.contains("auth_callback.txt"))
-	_check("googlesignin: GodotApp writes into the app files dir (Godot user://)", java.contains("getFilesDir()"))
-	_check("googlesignin: GodotApp guards the scheme + host", java.contains("com.musehiro.carrom") and java.contains("auth-callback"))
+	_check("googlesignin: GodotApp has no deep-link handler", not java.contains("onNewIntent") and not java.contains("handleDeepLink"))
+	_check("googlesignin: GodotApp writes no auth_callback.txt", not java.contains("AUTH_CALLBACK_FILE"))
+	_check("googlesignin: old GodotGoogleSignIn addon is deleted", not FileAccess.file_exists("res://addons/GodotGoogleSignIn/plugin.cfg"))
+	_check("googlesignin: BmsNativeLogin addon exists", FileAccess.file_exists("res://addons/BmsNativeLogin/plugin.cfg"))
 	# Removed pill: no "Create Your Account" text in the login screen.
 	# The auth screen is deleted (login rework, 2026-12-06); the entry
 	# screen is the only login screen now, so the pill must not live
@@ -1725,17 +1755,17 @@ func _test_google_signin_deep_link() -> void:
 	_check("googlesignin: dead Create Your Account pill is gone", not entry_src.contains("Create Your Account"))
 	# Startup loading reads 0 -> 100 (main.gd startup path).
 	var main_src := _read_text_file("res://scripts/main.gd")
-	_check("googlesignin: startup loading starts at 0", main_src.contains("set_progress(0.0)"))
+	_check("googlesignin: startup loading bar starts shown at 0", main_src.contains("var _shown := 0.0"))
 	_check("googlesignin: startup loading reaches 1.0 before home", main_src.contains("set_progress(1.0)"))
 	# Boot splash (v10 launch): the engine boot image is OUR OWN logo
 	# (art/logo_carrom_loading.png), 0 s minimum display time — the
 	# very first frame is our brand, and the intro takes over at once.
 	# The dark first-frame colour stays.
 	var proj := _read_text_file("res://project.godot")
-	_check("googlesignin: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	_check("googlesignin: boot splash image is our supplied splash", proj.contains('boot_splash/image="res://art/splash_bg.png"'))
 	_check("googlesignin: boot splash minimum display time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
 	_check("googlesignin: static splash file is gone", not FileAccess.file_exists("res://art/bms_splash.png"))
-	_check("googlesignin: boot splash bg is the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)"))
+	_check("googlesignin: boot splash bg is the dark brown", proj.contains("boot_splash/bg_color=Color(0.063, 0.039, 0.016, 1)"))
 	# System splash theme: dark background, transparent icon, drawable exists.
 	var theme := _read_text_file("res://android/build/res/values/themes.xml")
 	_check("googlesignin: system splash background is dark #100D0A", theme.contains("#100D0A"))
@@ -1755,8 +1785,8 @@ func _test_google_signin_native() -> void:
 	_run_suite("google signin native", "tests/google_signin_native_test.gd")
 
 ## v9 native Google sign-in gaps: wrapper pre-flight + cancel,
-## double-tap guard, Java 60 s watchdog + cancelSignIn, Accounts
-## cancel-on-native-end, link-sheet browser fallback memory.
+## double-tap guard, Java watchdog + cancelGoogle/cancelFacebook,
+## native-only wiring (no browser fallback).
 func _test_v9_signin() -> void:
 	_run_suite("v9 signin", "tests/v9_signin_test.gd")
 
@@ -1771,11 +1801,12 @@ func _write_text_file(path: String, text: String) -> void:
 	f.close()
 
 func _run_suite(label: String, path: String) -> void:
-	var out: Array = []
-	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ".", "-s", path], out, true, true)
-	var blob := "" if out.is_empty() else String(out[0])
-	print(blob)
-	_check("v11 suite green: " + label, code == 0 and blob.contains("0 failed ==="), "exit=%d" % code)
+	var r := _run_godot_timed(["-s", path])
+	print(r["blob"])
+	print("[suite] %s: %d ms%s" % [label, int(r["ms"]), " TIMEOUT" if r["timed_out"] else ""])
+	_check("v11 suite green: " + label,
+		not r["timed_out"] and String(r["blob"]).contains("0 failed ==="),
+		"timeout" if r["timed_out"] else "see suite output above")
 
 # ------------------------------------------------- Play Games Services
 ## Mock plugin clients (same method names as the real v3.4.0 clients,
@@ -1945,7 +1976,7 @@ func _image_size(path: String) -> Vector2i:
 func _test_perf_fixes() -> void:
 	# Boot splash (v10 launch): our own logo, 0 s minimum time.
 	var proj := _read_text_file("res://project.godot")
-	_check("perf: boot splash image is OUR logo", proj.contains('boot_splash/image="res://art/logo_carrom_loading.png"'))
+	_check("perf: boot splash image is our supplied splash", proj.contains('boot_splash/image="res://art/splash_bg.png"'))
 	_check("perf: boot splash minimum time is 0", proj.contains("boot_splash/minimum_display_time=0.0"))
 	_check("perf: splash png gone", not FileAccess.file_exists("res://art/bms_splash.png"))
 	# F1: release export.
@@ -2007,10 +2038,14 @@ func _test_perf_fixes() -> void:
 	# idempotent. The rule stays "never before the player sees a
 	# screen" — only the mechanism is later and safer.
 	_check("perf: main never inits ads at startup/home", not main_src.contains("Ads.call_deferred(\"warm_up\")") and not main_src.contains("\n\tAds.initialize_sdk()\n"))
-	# Lazy init lives in the ad entry points: warm_up (kept for
-	# explicit callers) + show_match_banner + show_rewarded +
-	# maybe_show_interstitial each call initialize_sdk() once.
-	_check("perf: ads entry points lazy-init the SDK", ads_src.count("\n\tinitialize_sdk()") == 4)
+	# Lazy init lives in the EXPLICIT ad entry points only:
+	# warm_up (kept for explicit callers) + show_rewarded +
+	# maybe_show_interstitial. Dec 19 night crash-again: the
+	# match/VS banners no longer initialize the SDK at all —
+	# that first native call at match entry is the crash suspect
+	# (board shown, app closes); banners show only once the SDK
+	# is already running.
+	_check("perf: ads entry points lazy-init the SDK", ads_src.count("\n\tinitialize_sdk()") == 3)
 	# v10.5 lazy Play Games init (Dec 7): the plugin must NEVER start
 	# during boot/intro/loading/home — the JNI bind froze the intro
 	# and got the app killed. It starts only on the first Leaderboard
@@ -2023,7 +2058,7 @@ func _test_perf_fixes() -> void:
 	# of every page, so the top content on all four main screens drops
 	# 30 px — match HUD, home scroll, entry scroll, shop page origin.
 	var match_top_src := _read_text_file("res://scripts/match.gd")
-	_check("top drop: match HUD drops 30", match_top_src.contains("TOP_HUD_DROP := 30.0") and match_top_src.contains("12 + TOP_HUD_DROP"))
+	_check("top drop: match HUD drops 40 (Dec 15)", match_top_src.contains("TOP_HUD_DROP := 40.0") and match_top_src.contains("6 + TOP_HUD_DROP"))
 	var home_top_src := _read_text_file("res://scripts/home.gd")
 	_check("top drop: home scroll drops 30", home_top_src.contains("_scroll.offset_top = 44"))
 	var entry_top_src := _read_text_file("res://scripts/entry_screen.gd")
@@ -2048,10 +2083,10 @@ func _test_perf_fixes() -> void:
 	# future thin button stands out: main 22, match 8, home 9,
 	# entry 5, bms_pass 1.
 	_check("buttons v10.7: main has 22 centred 420x96 buttons", main_src.count("custom_minimum_size = Vector2(420, 96)") == 22)
-	_check("buttons v10.7: match has 8 centred 420x96 buttons", _read_text_file("res://scripts/match.gd").count("custom_minimum_size = Vector2(420, 96)") == 8)
+	_check("buttons v10.7: match has 4 centred 420x96 buttons", _read_text_file("res://scripts/match.gd").count("custom_minimum_size = Vector2(420, 96)") == 4)
 	_check("buttons v10.7: home has 9 centred 420x96 buttons", _read_text_file("res://scripts/home.gd").count("custom_minimum_size = Vector2(420, 96)") == 9)
-	_check("buttons v10.7: entry has 5 centred 420x96 buttons", _read_text_file("res://scripts/entry_screen.gd").count("custom_minimum_size = Vector2(420, 96)") == 5)
-	_check("buttons v10.7: bms pass back is centred 420x96", _read_text_file("res://scripts/bms_pass_screen.gd").contains("back.custom_minimum_size = Vector2(420, 96)"))
+	_check("buttons v10.7: entry has 2 centred 420x96 buttons", _read_text_file("res://scripts/entry_screen.gd").count("custom_minimum_size = Vector2(420, 96)") == 2)
+	_check("buttons v10.7: bms pass back is the royal back button", _read_text_file("res://scripts/bms_pass_screen.gd").contains("RoyalUi.back_button"))
 	# v10.7: popups that grew taller buttons grew taller too, so the
 	# bottom button is never cut off.
 	_check("buttons v10.7: settings popup is 440 tall", _read_text_file("res://scripts/home.gd").contains("popup_window(\"SETTINGS\", Vector2(560, 440)"))
@@ -2072,7 +2107,7 @@ func _test_perf_fixes() -> void:
 	# F13: housekeeping.
 	_check("perf: dead admob music is gone", not FileAccess.file_exists("res://addons/admob/assets/music.ogg"))
 	var icon := Image.new()
-	_check("perf: icon.png loads as a real PNG", icon.load("res://icon.png") == OK and icon.get_width() == 512)
+	_check("perf: icon.png loads as a real PNG", icon.load("res://icon.png") == OK and icon.get_width() == 1024)
 	_check("perf: icon.png is binary, not base64 text", not _read_text_file("res://icon.png").begins_with("iVBORw0K"))
 
 # ------------------------------------------------------------------ aim toggle
@@ -2211,8 +2246,15 @@ func _test_striker_slider() -> void:
 	_check("slider: track left edge -> 0", s._value_at_x(StrikerSlider.TRACK_LEFT) == 0.0)
 	_check("slider: track right edge -> 1", s._value_at_x(StrikerSlider.TRACK_RIGHT) == 1.0)
 	_check("slider: track middle -> 0.5", _approx(s._value_at_x(360.0), 0.5))
-	_check("slider: track sits under the board frame (968 > 930)", StrikerSlider.STRIP_TOP > 930.0)
-	_check("slider: track clears the power bar (1118 < 1126)", StrikerSlider.STRIP_BOTTOM < 1126.0)
+	# Dec 17 fix 4: design constants moved Dec 14 (track 1067, strip
+	# 992..1142) and the Dec 16 board bottom is 1010 at 720 wide, so
+	# the runtime strip is strip_layout's job, pinned below.
+	_check("slider: design strip top is 992", StrikerSlider.STRIP_TOP == 992.0)
+	var lay1280 := StrikerSlider.strip_layout(Vector2(720, 1280), 1010.0)
+	_check("slider: 720x1280 strip 1016..1120 clears board+power", lay1280["top"] == 1016.0 and lay1280["height"] == 104.0 and lay1280["top"] + lay1280["height"] < 1126.0, str(lay1280))
+	_check("slider: 720x1280 track centre stays 1067", _approx(lay1280["top"] + lay1280["track_y_local"], 1067.0, 0.01), str(lay1280))
+	var lay1640 := StrikerSlider.strip_layout(Vector2(720, 1640), 1010.0)
+	_check("slider: 720x1640 strip full 150 below board", lay1640["height"] == 150.0 and lay1640["top"] > 1010.0 and lay1640["top"] + 150.0 < 1640.0 - 154.0, str(lay1640))
 	# v10.4 (user 2026-12-07: the slider sits too close to the
 	# board on his tall phone — move it much further down): the
 	# strip drops into the free band between the board and the
@@ -2220,10 +2262,12 @@ func _test_striker_slider() -> void:
 	# Y (top 968, track 1043); on his 1640 phone it drops 270 px
 	# (top 1238, track 1313) and still clears the power bar.
 	# Second ask the same day (still too close): share 0.5 -> 0.75.
-	_check("slider: 1280 screen strip top stays 968", _approx(StrikerSlider.strip_top_for_viewport(1280.0), 968.0, 0.01))
-	_check("slider: 1640 phone strip drops to 1238", _approx(StrikerSlider.strip_top_for_viewport(1640.0), 1238.0, 0.01))
-	_check("slider: 1640 strip bottom (1388) clears power bar top (1486)", StrikerSlider.strip_top_for_viewport(1640.0) + 150.0 < 1640.0 - 154.0)
-	_check("slider: 1640 track (1313) sits well below board shadow (967)", StrikerSlider.strip_top_for_viewport(1640.0) + StrikerSlider.TRACK_Y_LOCAL > 967.0 + 150.0)
+	# Dec 14 hug-the-bottom share 0.92 superseded the Dec 7 numbers:
+	# 1280 -> top 992 track 1067; 1640 -> top 1323.2 track 1398.2.
+	_check("slider: 1280 screen strip top stays 992", _approx(StrikerSlider.strip_top_for_viewport(1280.0), 992.0, 0.01))
+	_check("slider: 1640 phone strip drops to 1323.2", _approx(StrikerSlider.strip_top_for_viewport(1640.0), 1323.2, 0.01))
+	_check("slider: 1640 strip bottom clears power bar top", StrikerSlider.strip_top_for_viewport(1640.0) + 150.0 < 1640.0 - 154.0)
+	_check("slider: 1640 track sits well below board bottom 1010", StrikerSlider.strip_top_for_viewport(1640.0) + StrikerSlider.TRACK_Y_LOCAL > 1010.0 + 150.0)
 	s.free()
 
 ## v9-home / v9-match / v9-motion scene suites (merge wiring — the
@@ -2314,18 +2358,19 @@ func _test_striker_drag_smooth() -> void:
 ## test tests/v9_theme_test.tscn.
 func _test_v9_theme() -> void:
 	var tex := UiKit.deep_red_gradient_texture()
-	_check("v9 theme: gradient top is our neon navy #10182B",
-		tex.gradient.get_color(0).is_equal_approx(Color(0.063, 0.094, 0.169)))
-	_check("v9 theme: gradient bottom is our neon navy #060A15",
-		tex.gradient.get_color(1).is_equal_approx(Color(0.024, 0.039, 0.082)))
+	_check("v9 theme: gradient top is royal deep red",
+		tex.gradient.get_color(0).is_equal_approx(Color(0.35, 0.05, 0.09)))
+	_check("v9 theme: gradient bottom is royal deep red",
+		tex.gradient.get_color(1).is_equal_approx(Color(0.16, 0.02, 0.05)))
 	_check("v9 theme: gradient runs vertically",
 		tex.fill_from == Vector2(0, 0) and tex.fill_to == Vector2(0, 1))
 	var gt := UiKit.gold_title("VS", 88)
 	_check("v9 theme: gold title is GOLD_LIGHT with a dark outline",
 		gt.get_theme_color("font_color").is_equal_approx(UiKit.GOLD_LIGHT)
-		and gt.get_theme_constant("outline_size") >= 4)
-	_check("v9 theme: gold title is Baloo 2 Bold",
-		String(gt.get_theme_font("font").resource_path).contains("Baloo2-Bold"))
+		and gt.get_theme_constant("outline_size") >= 3)
+	# Dec 15: Cinzel everywhere (his pages), Baloo is gone.
+	_check("v9 theme: gold title is Cinzel Bold",
+		String(gt.get_theme_font("font").resource_path).contains("Cinzel-Bold"))
 	gt.free()
 	var pop: Dictionary = UiKit.popup_window("TEST", Vector2(400, 300))
 	_check("v9 theme: popup dim still defaults to black 0.6",

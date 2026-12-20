@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmscarrom winrewards"]
+
+[ext_resource type="Script" path="res://tests/dec15_win_rewards_test_node.gd" id="1"]
+
+[node name="WinRewardsTest" type="Node"]
+script = ExtResource("1")

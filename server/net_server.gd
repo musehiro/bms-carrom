@@ -1,8 +1,11 @@
 extends Node
 
 ## BMS Carrom server — matchmaking + relay (NOT a physics authority).
-## The server matches players of similar level on the same table AND
-## the exact same stake (v8.5 equal-stake rule), then only relays
+## The server matches players on the same table AND the exact same
+## stake (v8.5 equal-stake rule): at high stake (Dec 18 corrected
+## rule, stake >= HIGH_STAKE_MIN) BOTH sides are big-level
+## players (Lv20+) with a paid disc equipped, similar level
+## (±2, ±4 after 30 s) below it. Then it only relays
 ## their shot/state messages. Both clients simulate the same
 ## physics from the same inputs, with a full state snapshot after each shot
 ## to resync. This keeps the server tiny and cheap to host.
@@ -55,6 +58,18 @@ extends Node
 const DEFAULT_PORT := 8910
 const MAX_PEERS := 1024 # ENet cap per process; see docs for real capacity
 const WIDEN_AFTER_SEC := 30.0
+# Dec 18 corrected high-stake rule (mirrors Stakes in the client
+# and the find_match SQL): at/above this stake a real match pairs
+# only players who BOTH qualify — big level (>= BIG_LEVEL_MIN,
+# Platinum rank) AND a paid disc equipped (striker02..20 or a
+# legacy paid disc; the free classic/striker01 never qualifies).
+# Among qualified players there is no level window. Ownership is
+# verified when Phase 2 verification is on (profile disc replaces
+# the claim); unverified, the claimed disc type is judged.
+const HIGH_STAKE_MIN := 1000
+const BIG_LEVEL_MIN := 20
+const PAID_LEGACY_DISCS := ["ivory", "crimson", "golden", "shadow",
+	"bms_gold", "diamond"]
 const MATCH_SCAN_INTERVAL := 1.0 # seconds between widening re-scans
 # Invite rooms (v7): friends join by group_id after accepting an invite.
 # The match starts when every expected player has joined; the room is
@@ -240,11 +255,17 @@ func _enqueue_player(sender: int, claim: Dictionary, verified: Dictionary) -> vo
 	var entry := {"id": sender, "name": String(claim["name"]),
 		"level": int(claim["level"]), "table": int(claim["table"]),
 		"stake": int(claim["stake"]), "mode": mode,
+		"board": String(claim.get("board", "")), "puck": String(claim.get("puck", "")),
+		"striker": String(claim.get("striker", "")),
 		"at": Time.get_unix_time_from_system()}
 	if not verified.is_empty():
 		entry["verified"] = verified
 		entry["level"] = int(verified["level"])
 		entry["stake"] = int(verified["stake"])
+		# The VERIFIED equipped disc (owned, from the profile)
+		# replaces the claim — high-stake qualification judges it.
+		if verified.has("striker"):
+			entry["striker"] = String(verified["striker"])
 	_queue.append(entry)
 	print("[Server] %s (Lv %d) queued for %s table %d, stake %d%s" % [claim["name"], int(entry["level"]), mode, int(entry["table"]), int(entry["stake"]), " [verified]" if not verified.is_empty() else ""])
 	_try_match()
@@ -304,7 +325,7 @@ func _on_verify_request_completed(result: int, response_code: int, _headers: Pac
 		pending["stage"] = "profile"
 		pending["user_id"] = String(user["id"])
 		_pending_verify[peer_id] = pending
-		var err := http.request(_verify_url + "/rest/v1/profiles?select=id,coins,xp&id=eq." + String(user["id"]).uri_encode(),
+		var err := http.request(_verify_url + "/rest/v1/profiles?select=id,coins,xp,owned_strikers,equipped_striker&id=eq." + String(user["id"]).uri_encode(),
 			PackedStringArray(["apikey: " + _verify_key, "Authorization: Bearer " + _verify_key]))
 		if err != OK:
 			_fail_verification(peer_id, "Verification service error — try again.")
@@ -335,7 +356,8 @@ func _complete_verification(peer_id: int, check: Dictionary) -> void:
 	var claim: Dictionary = pending.get("claim", {})
 	_cleanup_verification(peer_id)
 	var verified := {"level": int(check["level"]), "stake": int(check["stake"]),
-		"balance": int(check["balance"])}
+		"balance": int(check["balance"]),
+		"striker": String(check.get("striker", ""))}
 	if kind == "invite_join":
 		_join_invite_room(peer_id, data, verified)
 	else:
@@ -410,10 +432,32 @@ static func sanitize_claim(data: Dictionary) -> Dictionary:
 		pname = "Player"
 	if pname.length() > MAX_CLAIMED_NAME_LEN:
 		pname = pname.substr(0, MAX_CLAIMED_NAME_LEN)
+	# Dec 16 night: bought board/puck set ids (cosmetic, match-only
+	# display) — strict shape or dropped, never raw client text.
+	var board := String(data.get("board", ""))
+	if not (board.begins_with("board") and board.length() == 7
+			and int(board.right(2)) >= 1 and int(board.right(2)) <= 20
+			and board == "board%02d" % int(board.right(2))):
+		board = ""
+	var puck := String(data.get("puck", ""))
+	if not (puck.begins_with("puckset") and puck.length() == 9
+			and int(puck.right(2)) >= 1 and int(puck.right(2)) <= 20
+			and puck == "puckset%02d" % int(puck.right(2))):
+		puck = ""
+	# Dec 18: the player's OWN disc id — strict shape or dropped.
+	# Shown only on that player's turns; never lent to an opponent.
+	var striker := String(data.get("striker", ""))
+	if striker not in ["classic", "ivory", "crimson", "golden",
+			"shadow", "bms_gold", "diamond"]:
+		if not (striker.begins_with("striker") and striker.length() == 9
+				and int(striker.right(2)) >= 1 and int(striker.right(2)) <= 20
+				and striker == "striker%02d" % int(striker.right(2))):
+			striker = ""
 	return {"ok": true, "name": pname,
 		"level": clampi(int(level_raw), 1, MAX_CLAIMED_LEVEL),
 		"table": clampi(int(table_raw), 0, MAX_TABLE),
-		"stake": mini(stake, MAX_CLAIMED_STAKE), "mode": mode, "error": ""}
+		"stake": mini(stake, MAX_CLAIMED_STAKE), "mode": mode,
+		"board": board, "puck": puck, "striker": striker, "error": ""}
 
 ## F13 Phase 1 — one relay-rate-limit step for a peer. `state` is the
 ## peer's {window_start, count, violations} ({} for a new peer).
@@ -439,13 +483,42 @@ static func relay_rate_check(state: Dictionary, now: float) -> Dictionary:
 	return {"allowed": true, "disconnect": false,
 		"state": {"window_start": window_start, "count": count, "violations": violations}}
 
-## Pair up waiting players. 2p: two players, same mode+table, levels
-## within ±2 (±4 after 30 s), and — v8.5 equal-stake rule (user
-## 2026-12-02) — the EXACT same stake (never widened: a player who
-## staked 250 meets only 250-stakers, never 100 or 300). 4p: four
-## players on the same mode+table+stake whose levels are all within
-## the window of the first player's level. Runs on queue/disconnect
-## events + once a second (widening only).
+
+## Dec 18 corrected high-stake rule: is this disc id a bought disc?
+static func is_paid_disc_id(disc_id: String) -> bool:
+	if disc_id in PAID_LEGACY_DISCS:
+		return true
+	if disc_id.begins_with("striker") and disc_id.length() == 9:
+		var n := int(disc_id.right(2))
+		return n >= 2 and n <= 20 and disc_id == "striker%02d" % n
+	return false
+
+## Does a queue entry qualify for a high-stake real match?
+static func high_stake_qualified(entry: Dictionary) -> bool:
+	return int(entry.get("level", 1)) >= BIG_LEVEL_MIN \
+		and is_paid_disc_id(String(entry.get("striker", "")))
+
+## May anchor and other pair? Dec 18 FINAL rule: EXACT same
+## stake first, at every amount — different stakes never pair
+## (checked here AND by the caller). High stake: BOTH qualified,
+## no level window. Below: levels within `window` (±2, ±4).
+static func pair_allowed(anchor: Dictionary, other: Dictionary,
+		window: int) -> bool:
+	if int(anchor.get("stake", 0)) != int(other.get("stake", 0)):
+		return false
+	if int(anchor.get("stake", 0)) >= HIGH_STAKE_MIN:
+		return high_stake_qualified(anchor) and high_stake_qualified(other)
+	return absf(int(anchor["level"]) - int(other["level"])) <= window
+
+## Pair up waiting players. 2p: two players, same mode+table and
+## — v8.5 equal-stake rule (user 2026-12-02) — the EXACT same stake
+## (never widened: a player who staked 250 meets only 250-stakers,
+## never 100 or 300). Levels: at high stake BOTH sides big-level
+## with a paid disc, no window between them (Dec 18 corrected
+## rule — an unqualified player is never paired for real there);
+## within ±2 (±4 after 30 s) below it. 4p: four players on the
+## same mode+table+stake under the same rule. Runs on
+## queue/disconnect events + once a second (widening only).
 func _try_match() -> void:
 	var now := Time.get_unix_time_from_system()
 	var i := 0
@@ -480,7 +553,7 @@ func _try_match() -> void:
 				var w := window
 				if wait_b >= WIDEN_AFTER_SEC:
 					w = 4
-				if absf(int(a["level"]) - int(b["level"])) <= w:
+				if pair_allowed(a, b, w):
 					_queue.remove_at(j)
 					_queue.remove_at(i)
 					_start_match_2p(a, b)
@@ -490,8 +563,10 @@ func _try_match() -> void:
 				i += 1
 
 ## Collect up to 4 queue entries for a 4p group: same mode+table,
-## levels within `window` of the anchor's level, and the EXACT same
-## stake as the anchor (v8.5 equal-stake rule — never widened).
+## levels within `window` of the anchor's level below high stake
+## (at high stake every seat must be big-level with a paid disc,
+## Dec 18 corrected rule), and the EXACT same stake as the anchor
+## (v8.5 equal-stake rule — never widened).
 ## Returns the group (may be < 4).
 func _collect_group(anchor: Dictionary, window: int, now: float) -> Array:
 	var group: Array = [anchor]
@@ -510,7 +585,7 @@ func _collect_group(anchor: Dictionary, window: int, now: float) -> Array:
 		var w := window
 		if wait_e >= WIDEN_AFTER_SEC:
 			w = 4
-		if absf(int(e["level"]) - int(anchor["level"])) <= w:
+		if pair_allowed(anchor, e, w):
 			group.append(e)
 	return group
 
@@ -557,6 +632,8 @@ func _join_invite_room(sender: int, data: Dictionary, verified: Dictionary = {})
 	var players: Array = room["players"]
 	players.append({"id": sender, "name": String(claim["name"]),
 		"level": plevel, "stake": pstake,
+		"board": String(claim.get("board", "")), "puck": String(claim.get("puck", "")),
+		"striker": String(claim.get("striker", "")),
 		"is_inviter": bool(data.get("is_inviter", false)), "verified": verified})
 	_peer_invite[sender] = group_id
 	print("[Server] Invite room %s: %s joined (%d/%d)" % [group_id, data.get("name"), players.size(), expected])
@@ -666,7 +743,9 @@ static func invite_room_players_to_infos(ordered: Array) -> Array:
 	for k in range(ordered.size()):
 		var p: Dictionary = ordered[k]
 		infos.append({"name": String(p["name"]), "level": int(p["level"]),
-			"stake": maxi(0, int(p.get("stake", 0))), "seat": k})
+			"stake": maxi(0, int(p.get("stake", 0))), "seat": k,
+			"board": String(p.get("board", "")), "puck": String(p.get("puck", "")),
+			"striker": String(p.get("striker", ""))})
 	return infos
 
 func _new_room(mode: String, player_ids: Array, stakes: Dictionary = {}, seats: Dictionary = {}, verified_stakes: bool = false) -> int:
@@ -710,7 +789,9 @@ func _start_match_4p(group: Array) -> void:
 		var e: Dictionary = group[k]
 		ids.append(int(e["id"]))
 		infos.append({"name": String(e["name"]), "level": int(e["level"]),
-			"stake": maxi(0, int(e.get("stake", 0))), "seat": k})
+			"stake": maxi(0, int(e.get("stake", 0))), "seat": k,
+			"board": String(e.get("board", "")), "puck": String(e.get("puck", "")),
+			"striker": String(e.get("striker", ""))})
 	# F13 Phase 2: the room plays for the (verified, when present)
 	# stakes in the infos, and the payloads say so.
 	var verified_all := true
@@ -738,10 +819,14 @@ static func matched_payloads(a: Dictionary, b: Dictionary, a_breaks: bool) -> Di
 	return {
 		"a": {"type": "matched", "opponent": String(b["name"]),
 			"opp_level": int(b["level"]), "you_break": a_breaks,
-			"opp_stake": int(b.get("stake", 0))},
+			"opp_stake": int(b.get("stake", 0)),
+			"opp_board": String(b.get("board", "")), "opp_puck": String(b.get("puck", "")),
+			"opp_striker": String(b.get("striker", ""))},
 		"b": {"type": "matched", "opponent": String(a["name"]),
 			"opp_level": int(a["level"]), "you_break": not a_breaks,
-			"opp_stake": int(a.get("stake", 0))},
+			"opp_stake": int(a.get("stake", 0)),
+			"opp_board": String(a.get("board", "")), "opp_puck": String(a.get("puck", "")),
+			"opp_striker": String(a.get("striker", ""))},
 	}
 
 ## 4p matched payloads (pure function, unit-tested): every player gets
@@ -754,7 +839,9 @@ static func matched_payloads_4p(infos: Array, breaker_seat: int) -> Array:
 		var roster: Array = []
 		for e in infos:
 			roster.append({"name": String(e["name"]), "level": int(e["level"]),
-				"stake": maxi(0, int(e.get("stake", 0))), "seat": int(e["seat"])})
+				"stake": maxi(0, int(e.get("stake", 0))), "seat": int(e["seat"]),
+				"board": String(e.get("board", "")), "puck": String(e.get("puck", "")),
+			"striker": String(e.get("striker", ""))})
 		out.append({"type": "matched", "mode": "4p", "players": roster,
 			"your_seat": k, "breaker_seat": breaker_seat,
 			"you_break": k == breaker_seat})
@@ -786,10 +873,19 @@ static func verify_profile(claimed_id: String, token_sub: String, profile: Dicti
 		return {"ok": false, "level": 1, "balance": 0, "stake": 0, "error": "Account could not be verified."}
 	var balance := maxi(0, int(profile.get("coins", 0)))
 	var level := profile_level(int(profile.get("xp", 0)))
+	# Dec 18 corrected high-stake rule: the verified disc is the
+	# profile's equipped disc ONLY when it is in the owned list —
+	# a claimed/trial disc the profile does not own verifies as
+	# no disc, so it can never qualify at high stake.
+	var equipped := String(profile.get("equipped_striker", ""))
+	var owned: Variant = profile.get("owned_strikers", [])
+	var verified_striker := equipped if (owned is Array and owned.has(equipped)) else ""
 	if claimed_stake < 0 or claimed_stake > balance:
 		return {"ok": false, "level": level, "balance": balance, "stake": 0,
+			"striker": verified_striker,
 			"error": "Stake is more than your coin balance."}
-	return {"ok": true, "level": level, "balance": balance, "stake": claimed_stake, "error": ""}
+	return {"ok": true, "level": level, "balance": balance, "stake": claimed_stake,
+		"striker": verified_striker, "error": ""}
 
 ## Effective entry for a matched payload: a verified entry plays for
 ## its VERIFIED level/stake; an unverified one for its claimed values.
@@ -797,10 +893,14 @@ static func _effective_entry(entry: Dictionary, ver: Dictionary) -> Dictionary:
 	if ver.is_empty():
 		return {"name": String(entry.get("name", "Player")),
 			"level": int(entry.get("level", 1)),
-			"stake": maxi(0, int(entry.get("stake", 0)))}
+			"stake": maxi(0, int(entry.get("stake", 0))),
+			"board": String(entry.get("board", "")), "puck": String(entry.get("puck", "")),
+			"striker": String(entry.get("striker", ""))}
 	return {"name": String(entry.get("name", "Player")),
 		"level": int(ver.get("level", entry.get("level", 1))),
-		"stake": maxi(0, int(ver.get("stake", 0)))}
+		"stake": maxi(0, int(ver.get("stake", 0))),
+		"board": String(entry.get("board", "")), "puck": String(entry.get("puck", "")),
+			"striker": String(entry.get("striker", ""))}
 
 ## The two "matched" payloads with verified stakes (pure, unit-tested).
 ## Each side gets the opponent's VERIFIED name/level/stake, its OWN
@@ -817,10 +917,14 @@ static func matched_payloads_verified(a: Dictionary, b: Dictionary, a_breaks: bo
 		"a": {"type": "matched", "opponent": String(eb["name"]),
 			"opp_level": int(eb["level"]), "you_break": a_breaks,
 			"opp_stake": int(eb["stake"]), "your_stake": int(ea["stake"]),
+			"opp_board": String(eb.get("board", "")), "opp_puck": String(eb.get("puck", "")),
+			"opp_striker": String(eb.get("striker", "")),
 			"verified_stakes": verified},
 		"b": {"type": "matched", "opponent": String(ea["name"]),
 			"opp_level": int(ea["level"]), "you_break": not a_breaks,
 			"opp_stake": int(ea["stake"]), "your_stake": int(eb["stake"]),
+			"opp_board": String(ea.get("board", "")), "opp_puck": String(ea.get("puck", "")),
+			"opp_striker": String(ea.get("striker", "")),
 			"verified_stakes": verified},
 	}
 
@@ -834,7 +938,9 @@ static func matched_payloads_4p_verified(infos: Array, breaker_seat: int, verifi
 		var roster: Array = []
 		for e in infos:
 			roster.append({"name": String(e["name"]), "level": int(e["level"]),
-				"stake": maxi(0, int(e.get("stake", 0))), "seat": int(e["seat"])})
+				"stake": maxi(0, int(e.get("stake", 0))), "seat": int(e["seat"]),
+				"board": String(e.get("board", "")), "puck": String(e.get("puck", "")),
+			"striker": String(e.get("striker", ""))})
 		out.append({"type": "matched", "mode": "4p", "players": roster,
 			"your_seat": k, "breaker_seat": breaker_seat,
 			"you_break": k == breaker_seat,

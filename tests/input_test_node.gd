@@ -3,10 +3,9 @@ extends Node
 ## Input-path test: drives the REAL Main scene and feeds synthetic touch
 ## events through Input.parse_input_event (the same path a phone uses).
 ## Verifies:
-##   A: real touch-drag slides the striker along the baseline
-##      (press ON the baseline away from the striker — pressing the
-##      striker itself aims since the aim-rotate fix, it never slides)
-##   B: direct _unhandled_input call slides (control — proves handler logic)
+##   A: real touch-drag on the board baseline does NOT move the disc
+##      (Dec 18 slider-only positioning)
+##   B: direct _unhandled_input same rule + slider drag moves disc
 ##   C: real pull-back aim + release fires a shot
 ##   D: home Carrom opens the stake picker first (v8.5 fault 5),
 ##      then FIND OPPONENT starts 2P matchmaking; the Play menu
@@ -121,7 +120,11 @@ func _popup_has_buttons(root: Node, wanted: Array) -> bool:
 	return true
 
 func _run() -> void:
-	await _frames(5)
+	# Wait for the entry flow to land on home first — starting a
+	# match during startup gets cleared when home shows.
+	var deadline := Time.get_ticks_msec() + 8000
+	while _main._home == null and Time.get_ticks_msec() < deadline:
+		await _frames(5)
 	# --- start a solo match, force the local turn ---
 	_main._start_solo(1)
 	await _frames(5)
@@ -136,41 +139,44 @@ func _run() -> void:
 	await _frames(2)
 	var start: Vector2 = _match._striker["pos"]
 	print("INFO: striker start ", start)
-	# --- A: real-pipeline slide ---
-	# Press ON the baseline away from the striker (150 px left of it):
-	# pressing the striker itself aims now, so the slide press must be
-	# on the baseline band, not on the striker.
-	Input.parse_input_event(_touch_press(_ev(Vector2(start.x - 150.0, start.y))))
+	# --- A: REAL pipeline, board baseline drag does NOTHING (Dec 18
+	# slider-only positioning; the disc must not slide on the board).
+	_match.rules_state["turn"] = 0
+	_match.phase = "place"
+	_match._place_striker_for_turn()
+	Input.parse_input_event(_touch_press(_ev(_match._to_screen_pos(Vector2(250, 799)))))
 	await _frames(2)
-	for x in [start.x + 25.0, start.x + 60.0, start.x + 100.0]:
-		Input.parse_input_event(_touch_drag(_ev(Vector2(x, start.y))))
-		await _frames(2)
-	Input.parse_input_event(_touch_release(_ev(Vector2(start.x + 100.0, start.y))))
+	Input.parse_input_event(_touch_drag(_ev(_match._to_screen_pos(Vector2(300, 799)))))
 	await _frames(2)
-	var after_slide: Vector2 = _match._striker["pos"]
-	print("INFO: striker after real-pipeline slide ", after_slide)
-	_check("A: real touch-drag slides striker", absf(after_slide.x - (start.x + 100.0)) < 5.0, str(after_slide))
-	# --- B: direct-call slide (control — handler logic in isolation) ---
-	# Same as A: the slide press is on the baseline away from the striker.
-	_match._striker["pos"] = Vector2(360.0, 795.0)
-	_match._dragging = false
-	_match._unhandled_input(_touch_press(Vector2(250.0, 795.0)))
-	_match._unhandled_input(_touch_drag(Vector2(420.0, 795.0)))
-	_match._unhandled_input(_touch_release(Vector2(420.0, 795.0)))
-	var after_direct: Vector2 = _match._striker["pos"]
-	print("INFO: striker after direct-call slide ", after_direct)
-	_check("B: direct _unhandled_input slides striker", absf(after_direct.x - 420.0) < 5.0, str(after_direct))
+	Input.parse_input_event(_touch_release(_ev(_match._to_screen_pos(Vector2(300, 799)))))
+	await _frames(2)
+	_check("A: real board baseline drag does not move the disc", absf(float(_match._striker["pos"].x) - 360.0) < 1.0, str(_match._striker["pos"]))
+	_check("A: real board drag fires no shot", _match.phase == "place", _match.phase)
+	# --- B: direct handler, same rule; slider is the positioning ---
+	_match.rules_state["turn"] = 0
+	_match.phase = "place"
+	_match._place_striker_for_turn()
+	_match._unhandled_input(_touch_press(_match._to_screen_pos(Vector2(250, 799))))
+	_match._unhandled_input(_touch_drag(_match._to_screen_pos(Vector2(300, 799))))
+	_match._unhandled_input(_touch_release(_match._to_screen_pos(Vector2(300, 799))))
+	_check("B: direct board drag does not move the disc", absf(float(_match._striker["pos"].x) - 360.0) < 1.0, str(_match._striker["pos"]))
+	var slider = _match.get("_striker_slider")
+	_match._sync_slider_to_striker()
+	slider._gui_input(_touch_press(Vector2(360, slider.track_y_local)))
+	slider._input(_touch_drag(Vector2(460, slider.track_y_local)))
+	slider._input(_touch_release(Vector2(460, slider.track_y_local)))
+	_check("B: slider drag moves the disc (~444)", absf(float(_match._striker["pos"].x) - 444.0) < 3.0, str(_match._striker["pos"]))
 	# --- C: real-pipeline pull-back aim + release shoots ---
 	_match._striker["pos"] = Vector2(360.0, 795.0)
 	_match._dragging = false
 	_match.phase = "place"
 	_match.rules_state["turn"] = 0
-	Input.parse_input_event(_touch_press(_ev(Vector2(360.0, 795.0))))
+	Input.parse_input_event(_touch_press(_ev(_match._to_screen_pos(Vector2(360.0, 795.0)))))
 	await _frames(2)
 	for y in [830.0, 870.0, 920.0]:
-		Input.parse_input_event(_touch_drag(_ev(Vector2(360.0, y))))
+		Input.parse_input_event(_touch_drag(_ev(_match._to_screen_pos(Vector2(360.0, y)))))
 		await _frames(2)
-	Input.parse_input_event(_touch_release(_ev(Vector2(360.0, 920.0))))
+	Input.parse_input_event(_touch_release(_ev(_match._to_screen_pos(Vector2(360.0, 920.0)))))
 	await _frames(3)
 	var shot_fired: bool = _match.phase == "shooting" or (_match._striker["vel"] as Vector2).length() > 1.0
 	print("INFO: phase after aim+release ", _match.phase, " vel ", (_match._striker["vel"] as Vector2))

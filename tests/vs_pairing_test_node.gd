@@ -120,9 +120,8 @@ func _run() -> void:
 	_check("vs A1: no FINDING OPPONENT label anywhere", _count_labels(vs, "FINDING OPPONENT") == 0)
 	_check("vs A1: back button visible while searching",
 		vs._back_button != null and vs._back_button.visible)
-	_check("vs A1: back button is a labelled BACK button, not a bare arrow",
-		vs._back_button != null and String(vs._back_button.text) == "← BACK",
-		vs._back_button.text if vs._back_button != null else "null")
+	_check("vs A1: back button is his back element (Dec 15 design)",
+		vs._back_button != null and vs._back_button.texture_normal != null)
 	_check("vs A1: pot label hidden while searching",
 		vs._pot_label != null and vs._pot_label.modulate.a == 0.0)
 	_check("vs A1: arena banner is our table name",
@@ -144,37 +143,27 @@ func _run() -> void:
 	# board opens. Fails on the old code (visible == false).
 	_check("vs A3: back button STAYS visible once found",
 		vs._back_button != null and vs._back_button.visible)
-	_check("vs A3: back button still says BACK once found",
-		vs._back_button != null and String(vs._back_button.text) == "← BACK")
+	_check("vs A3: back button still his back element once found",
+		vs._back_button != null and vs._back_button.texture_normal != null)
 	_back_presses = 0
 	vs.back_pressed.connect(_on_back_capture)
 	vs._back_button.pressed.emit()
 	_check("vs A3: pressing BACK in the found state emits back_pressed",
 		_back_presses == 1, str(_back_presses))
-	# Geometry (2026-12-01): the old arrow never set a size, so its
-	# rect came out as whatever the Button minimum worked out to
-	# ((72,118) headless — 22 px past the bottom edge on a 1280
-	# screen) instead of the intended 72x72. The button must have a
-	# real 220-wide, >=72-tall rect at the bottom-left, below the pot
-	# label (pot: vp.y-150..vp.y-96) and clear of the VS row (ends
-	# well above it). Fails on the old code (size == (72,118)).
+	# Geometry (Dec 15, his VS design): back element top-left,
+	# real tappable rect, clear of the ad window in the middle.
 	vs.size = Vector2(720, 1280)
 	vs._layout()
-	_check("vs A3: back button has a real tappable rect (220 wide, >=72 tall)",
-		vs._back_button != null and vs._back_button.size.x == 220.0 and vs._back_button.size.y >= 72.0
-			and vs._back_button.position.y + vs._back_button.size.y <= 1280.0,
+	_check("vs A3: back button has a real tappable rect",
+		vs._back_button != null and vs._back_button.size.x >= 60.0
+			and vs._back_button.size.y >= 60.0
+			and vs._back_button.position.x < 60.0
+			and vs._back_button.position.y < 120.0,
 		str(vs._back_button.size) if vs._back_button != null else "null")
-	_check("vs A3: back button sits bottom-left below the pot label",
-		vs._back_button != null and vs._back_button.position == Vector2(24, 1184),
-		str(vs._back_button.position) if vs._back_button != null else "null")
-	_check("vs A3: back button does not overlap the pot label",
-		vs._pot_label != null and vs._back_button != null
-			and vs._back_button.position.y >= 1280.0 + float(vs._pot_label.offset_bottom),
-		"pot bottom=%s button top=%s" % [str(1280.0 + float(vs._pot_label.offset_bottom)) if vs._pot_label != null else "?", str(vs._back_button.position.y) if vs._back_button != null else "?"])
-	_check("vs A3: back button does not overlap the VS row",
-		vs._row != null and vs._back_button != null
-			and vs._row.position.y + 340.0 < vs._back_button.position.y,
-		"row bottom=%s button top=%s" % [str(vs._row.position.y + 340.0) if vs._row != null else "?", str(vs._back_button.position.y) if vs._back_button != null else "?"])
+	_check("vs A3: ad window sits in the empty middle, clear of back",
+		vs._ad_slot != null and vs._back_button != null
+			and vs._ad_slot.position.y > vs._back_button.position.y + vs._back_button.size.y,
+		str(vs._ad_slot.position) if vs._ad_slot != null else "null")
 	# A3b — the 2026-11-30 two-phone test: Damith (Lv 1) created the
 	# match, so Bm (Lv 2) is seat 1. The 2p payload used to omit
 	# "your_seat", so the screen kept my_seat = 0 and showed Bm's own

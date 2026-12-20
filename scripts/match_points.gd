@@ -19,9 +19,10 @@ extends RefCounted
 ## pocketing); only the win bonus is win-only. A draw keeps the
 ## per-coin + queen points, no win bonus.
 ##
-## Online matches only (solo/tour pay no points, like coins).
-## Points feed the XP/level system: MatchScreen adds the points
-## earned to the XP of an online match (see _show_result).
+## Shown-as-online matches only (solo/tour pay no points, like coins).
+## Dec 17 (user 08:47): points feed XP in every match shown as
+## online — real online and the matchmaking bot alike; only
+## direct Bot/Freestyle earn 0 XP; World Tour earns (Dec 18).
 ## Lifetime total in Save.match_points, shown live during the match
 ## (running score beside the board score) and on the win screen next
 ## to the coins won.

@@ -52,11 +52,13 @@ func _run() -> void:
 	_check("guard: default expected mode is classic",
 		net_a.expected_game_mode == "classic", net_a.expected_game_mode)
 	_check("guard: default join message carries classic",
-		net_a._join_message() == {"type": "join", "game_mode": "classic"},
+		# Join also carries board+puck display ids (bought-set sync)
+		# + my own disc id (Dec 18: shown only on my turns).
+		net_a._join_message() == {"type": "join", "game_mode": "classic", "board": Save.equipped_board, "puck": Save.equipped_puck, "striker": Save.equipped_striker, "avatar_id": Save.shared_avatar_id()},
 		str(net_a._join_message()))
 	net_a.expected_game_mode = "discpool"
 	_check("guard: join message carries discpool once set",
-		net_a._join_message() == {"type": "join", "game_mode": "discpool"},
+		net_a._join_message() == {"type": "join", "game_mode": "discpool", "board": Save.equipped_board, "puck": Save.equipped_puck, "striker": Save.equipped_striker, "avatar_id": Save.shared_avatar_id()},
 		str(net_a._join_message()))
 	net_a.queue_free()
 

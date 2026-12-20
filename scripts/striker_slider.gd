@@ -4,12 +4,14 @@ extends Control
 ## Striker-position slider (user 2026-11-30): a long horizontal wooden
 ## track directly under the board with a circular handle on it — the
 ## look of a 4-player screen, recreated with our own art (never
-## their assets). Drag the handle, or tap anywhere on the track, and
-## the striker slides left/right along the baseline. Board-drag
-## positioning keeps working too — this is an additional control, not
-## a replacement, and the handle stays in sync with the striker both
-## ways (the match screen drives it through value_changed, and syncs
-## it back whenever the striker moves another way).
+## their assets). Dec 18 (user screenshot 6475): this slider is the
+## ONLY side-to-side positioning control — the disc sits on the
+## board and must not be dragged on the board itself. The drag is
+## RELATIVE and exact: pressing anywhere on the strip never jumps
+## the disc to the finger; from the press point the handle (and the
+## disc, through value_changed) follows the finger's movement 1:1,
+## smooth, no jumps or jitter. The match screen syncs the handle
+## back whenever the striker moves another way (turn placement).
 ##
 ## Geometry (720x1280 design size, board coords == screen coords):
 ## the track spans x 130..590, centred on the board (360), at y 1043
@@ -62,8 +64,34 @@ const TRACK_Y_LOCAL := 75.0
 static func strip_top_for_viewport(viewport_h: float) -> float:
 	return STRIP_TOP + maxf(0.0, (viewport_h - 1280.0) * 0.92) # Dec 14: hug the bottom on tall phones
 
+## Dec 17 fix 4: the strip must clear the REAL board bottom and the
+## power bar, not the old design board. The Dec 16 edge-to-edge
+## board (scaled, dropped 64) ends at y 1010 on a 720-wide phone,
+## so the old 150 px strip (992..1142 at 1280 tall) overlapped the
+## board frame by 18 px and the power bar (1126) by 16 px — taps
+## on the board's bottom frame slid the striker instead. The track
+## itself never moved: this layout keeps the track centre exactly
+## where strip_top_for_viewport puts it and shrinks the invisible
+## touch strip to the free band between board bottom + 6 and the
+## power bar top - 6. On tall phones the band is roomy and the
+## strip stays the full 150 px. Pure — pinned in test_runner.
+static func strip_layout(viewport: Vector2, board_bottom: float) -> Dictionary:
+	var desired_top := strip_top_for_viewport(viewport.y)
+	var track_y := desired_top + TRACK_Y_LOCAL
+	var top := maxf(desired_top, board_bottom + 6.0)
+	var bottom_limit := viewport.y - 160.0 # power bar top is h-154
+	var height := clampf(bottom_limit - top, 72.0, STRIP_BOTTOM - STRIP_TOP)
+	var local := clampf(track_y - top, HANDLE_R + 4.0, height - HANDLE_R - 4.0)
+	return {"top": top, "height": height, "track_y_local": local}
+
 ## Slider fraction 0..1: 0 = one end of the baseline, 1 = the other.
 var value := 0.5
+## Track centre inside the strip. 75 in the full-height strip;
+## match.gd squeezes it (strip_layout) when the free band between
+## the board and the power bar is shorter than 150 px, so drawing,
+## the handle and the tutorial finger all read this, never the
+## design constant.
+var track_y_local := TRACK_Y_LOCAL
 ## When true the slider ignores input and draws dimmed (not your turn).
 var slider_disabled := false:
 	set(v):
@@ -72,12 +100,26 @@ var slider_disabled := false:
 		queue_redraw()
 
 var _dragging := false
+var _drag_start_x := 0.0 # press x: the relative drag measures from here
+var _drag_start_value := 0.5 # value at press: no jump on touch-down
 var _track_style: StyleBoxFlat
+var _disc_cache := {}
+
+## Selected striker texture, cached; same id->path rule as
+## BoardView._striker_art_texture so the two never disagree.
+func _selected_striker_texture() -> Texture2D:
+	var sv = get_node_or_null("/root/Save")
+	var sid := String(sv.equipped_striker) if sv != null else "striker01"
+	if _disc_cache.has(sid):
+		return _disc_cache[sid]
+	var spath := "res://art/strikers20c/%s.png" % sid if sid.begins_with("striker") and sid.length() == 9 else "res://art/striker_%s.png" % sid
+	var tex: Texture2D = load(spath) as Texture2D if ResourceLoader.exists(spath) else load("res://art/strikers20c/striker01.png") as Texture2D
+	_disc_cache[sid] = tex
+	return tex
 
 ## Baseline coordinate (px from the board centre, along the seat's
-## slide axis) for a slider fraction. Pure — the match screen shares
-## it with the board drag, so both controls can never disagree, and
-## the logic runner pins it.
+## slide axis) for a slider fraction. Pure — the match screen's one
+## positioning path reads it, and the logic runner pins it.
 static func fraction_to_coord(t: float) -> float:
 	return -CarromPhysics.BASELINE_HALF_LEN + clampf(t, 0.0, 1.0) * 2.0 * CarromPhysics.BASELINE_HALF_LEN
 
@@ -94,19 +136,30 @@ func _ready() -> void:
 	_track_style.anti_aliasing = true
 
 func _handle_center() -> Vector2:
-	return Vector2(TRACK_LEFT + value * (TRACK_RIGHT - TRACK_LEFT), TRACK_Y_LOCAL)
+	return Vector2(TRACK_LEFT + value * (TRACK_RIGHT - TRACK_LEFT), track_y_local)
 
 func _value_at_x(x: float) -> float:
 	return clampf((x - TRACK_LEFT) / (TRACK_RIGHT - TRACK_LEFT), 0.0, 1.0)
 
-## Set the value without emitting (match screen syncing the handle to
-## a striker moved by board-drag — must not echo back).
+## Set the value without emitting (match screen syncing the handle
+## to the striker's placed position — must not echo back).
 func set_value_no_signal(v: float) -> void:
 	value = clampf(v, 0.0, 1.0)
 	queue_redraw()
 
 func _set_from_x(x: float) -> void:
 	var v := _value_at_x(x)
+	if v != value:
+		value = v
+		queue_redraw()
+		value_changed.emit(v)
+
+## Relative drag (Dec 18): value moves by exactly the finger's
+## travel since touch-down, mapped through the track width — the
+## disc follows the slider movement 1:1 and never teleports to a
+## tap point elsewhere on the track.
+func _drag_to_x(x: float) -> void:
+	var v := clampf(_drag_start_value + (x - _drag_start_x) / (TRACK_RIGHT - TRACK_LEFT), 0.0, 1.0)
 	if v != value:
 		value = v
 		queue_redraw()
@@ -134,13 +187,15 @@ func _gui_input(event: InputEvent) -> void:
 		pos = event.position
 		dragged = true
 	if pressed:
-		# Grab the handle AND the track alike: tapping anywhere on
-		# the track jumps the striker there, dragging slides it.
+		# Grab anywhere on the strip: record the start and move
+		# NOTHING yet — a tap never jumps the disc (Dec 18 smooth
+		# slider); the drag that follows is relative and exact.
 		_dragging = true
-		_set_from_x(pos.x)
+		_drag_start_x = pos.x
+		_drag_start_value = value
 		accept_event()
 	elif dragged and _dragging:
-		_set_from_x(pos.x)
+		_drag_to_x(pos.x)
 		accept_event()
 	elif released and _dragging:
 		_dragging = false
@@ -178,12 +233,12 @@ func _input(event: InputEvent) -> void:
 		pos = event.position
 		released = true
 	if dragged:
-		_set_from_x(pos.x)
+		_drag_to_x(pos.x)
 	elif released:
 		_dragging = false
 
 func _draw() -> void:
-	var cy := TRACK_Y_LOCAL
+	var cy := track_y_local
 	var track_rect := Rect2(TRACK_LEFT, cy - TRACK_HALF_H, TRACK_RIGHT - TRACK_LEFT, 2.0 * TRACK_HALF_H)
 	# Wooden track: light-wood bar with a gold border, and a darker
 	# groove line down the middle for the handle to sit in.
@@ -195,13 +250,24 @@ func _draw() -> void:
 	# striker at a glance. Dark outline + gloss dot for depth.
 	var hc := _handle_center()
 	draw_circle(hc + Vector2(2, 3), HANDLE_R + 1.0, Color(0, 0, 0, 0.35), true, -1.0, true)
-	# Handle = the equipped striker's own art.
-	var sv = get_node_or_null("/root/Save")
-	var sid := String(sv.equipped_striker) if sv != null else "striker01"
-	var spath := "res://art/strikers20c/%s.png" % sid if sid.begins_with("striker") and sid.length() == 9 else "res://art/strikers20c/striker01.png"
-	var stex := load(spath) as Texture2D
+	# Handle = the SELECTED striker's own art, drawn as a true
+	# ROUND disc (Dec 16): a circle polygon UV-mapped with the
+	# striker texture, so no square corners ever show, and the
+	# path rule is BoardView's exact rule (incl. the "golden"
+	# trial striker) so slider disc and board striker always
+	# match. Texture cached per id — _draw runs every drag frame
+	# and must never load() (freeze hardening).
+	var stex := _selected_striker_texture()
 	if stex != null:
-		draw_texture_rect(stex, Rect2(hc - Vector2(HANDLE_R, HANDLE_R), Vector2(2.0 * HANDLE_R, 2.0 * HANDLE_R)), false)
+		var pts := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		for k in range(48):
+			var a := TAU * float(k) / 48.0
+			var d := Vector2(cos(a), sin(a))
+			pts.append(hc + d * HANDLE_R)
+			uvs.append(Vector2(0.5, 0.5) + d * 0.5)
+		draw_colored_polygon(pts, Color.WHITE, uvs, stex)
+		draw_arc(hc, HANDLE_R - 1.0, 0, TAU, 48, Color(0.45, 0.28, 0.08, 0.65), 2.0, true)
 		return
 	draw_circle(hc, HANDLE_R, Color(0.95, 0.78, 0.32), true, -1.0, true)
 	draw_arc(hc, HANDLE_R - 1.0, 0, TAU, 32, Color(0.45, 0.28, 0.08), 2.5, true)

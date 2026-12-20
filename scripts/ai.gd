@@ -1,18 +1,29 @@
 class_name CarromAI
 extends RefCounted
 
-## Error-based AI (design doc 6.2): the AI picks the best shot by geometry,
+## Error-based AI (design doc 6.2): the AI picks a shot by geometry,
 ## then adds Gaussian aim/power error per difficulty. Easy never chases the
 ## queen; Medium sometimes does; Hard chases her and plays cut + bank shots.
 ##
+## Dec 17 night (user): difficulty scales by LEVEL — a higher-level bot
+## plays very well and is hard to beat, but a real player must always
+## have a genuine chance: never unbeatable, never weak at high level.
+## Measured before this change (open single-coin probe, 240 shots per
+## tier): even Master pocketed only 42% — the aim went at the coin's
+## CENTRE, so every cut shot sent the coin along the striker's line
+## instead of to the pocket. The aim now goes at the ghost-ball contact
+## point (coin centre minus pocket direction x contact distance), the
+## striker slides to line the shot up, and the error table below is
+## calibrated by simulation so each tier pockets open coins at a human
+## rate and still misses sometimes (see dec17_bot_difficulty verify).
+## Shot CHOICE is human too: among near-best candidates the pick is
+## weighted-random (skilled bots pick the best more often), never the
+## same robotic best shot every time.
+##
 ## Difficulties: 0 Easy, 1 Medium, 2 Hard, 3 Advanced, 4 Expert, 5 Master
-## (World Tour bots, v8 — all above Hard).
-##   Easy:     aim error ~2 deg, power error ~16%, misses ~1 in 5
-##   Medium:   aim error ~1 deg, power error ~8%
-##   Hard:     aim error ~0.3 deg, power error ~3%
-##   Advanced: aim error ~0.15 deg, power error ~2%
-##   Expert:   aim error ~0.1 deg, power error ~1.5%
-##   Master:   aim error ~0.05 deg, power error ~1%
+## (World Tour bots, v8 — all above Hard). Aim sigma in degrees; a
+## small outright-miss chance remains at EVERY tier, Master included —
+## that is what keeps a high-level bot beatable.
 ## Difficulties 3+ also play SMARTER, not just straighter (v8):
 ##   * Queen cover is urgent: when the queen is pending for the AI (she
 ##     must be covered on this very shot or she returns), own-coin shots
@@ -30,13 +41,26 @@ extends RefCounted
 ##     falling back to a defensive nudge.
 
 const ERRORS := [
-	{"aim_deg": 2.0, "power": 0.16, "miss_chance": 0.20, "queen_chase": 0.0},
-	{"aim_deg": 1.0, "power": 0.08, "miss_chance": 0.05, "queen_chase": 0.5},
-	{"aim_deg": 0.3, "power": 0.03, "miss_chance": 0.0, "queen_chase": 1.0},
-	{"aim_deg": 0.15, "power": 0.02, "miss_chance": 0.0, "queen_chase": 1.0},
-	{"aim_deg": 0.10, "power": 0.015, "miss_chance": 0.0, "queen_chase": 1.0},
-	{"aim_deg": 0.05, "power": 0.01, "miss_chance": 0.0, "queen_chase": 1.0},
+	{"aim_deg": 3.0, "power": 0.16, "miss_chance": 0.12, "queen_chase": 0.0},
+	{"aim_deg": 1.7, "power": 0.09, "miss_chance": 0.04, "queen_chase": 0.5},
+	{"aim_deg": 1.0, "power": 0.055, "miss_chance": 0.015, "queen_chase": 1.0},
+	{"aim_deg": 0.85, "power": 0.04, "miss_chance": 0.008, "queen_chase": 1.0},
+	{"aim_deg": 0.68, "power": 0.03, "miss_chance": 0.004, "queen_chase": 1.0},
+	{"aim_deg": 0.50, "power": 0.022, "miss_chance": 0.002, "queen_chase": 1.0},
 ]
+
+## Shot-choice temperature per tier: lower = picks the geometrically
+## best shot more often. Even Master sometimes takes the second shot
+## a human would fancy; Easy wanders among the decent ones.
+const CHOICE_TEMP := [110.0, 85.0, 60.0, 42.0, 30.0, 22.0]
+
+## Fine level scaling inside a tier (Dec 17): a Lv 24 Advanced bot is
+## a little straighter than a Lv 15 one, a Lv 60 Master straighter
+## than a Lv 45 one — smooth, never a cliff, never zero error.
+static func level_error_scale(bot_level: int) -> float:
+	if bot_level < 1:
+		return 1.0
+	return clampf(1.30 - 0.011 * float(bot_level), 0.72, 1.28)
 
 static func _gauss(sigma: float) -> float:
 	# Box-Muller gaussian.
@@ -46,10 +70,16 @@ static func _gauss(sigma: float) -> float:
 		u1 = 0.00001
 	return sqrt(-2.0 * log(u1)) * cos(TAU * u2) * sigma
 
-## Choose a shot. Returns {"striker_x": float, "dir": Vector2, "power": float}.
-## ai_seat is the AI's seat (default 1, the top seat in solo/tour matches).
-static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules_state: Dictionary, is_break: bool, ai_seat: int = 1) -> Dictionary:
-	var cfg: Dictionary = ERRORS[clampi(difficulty, 0, ERRORS.size() - 1)]
+## Choose a shot. Returns {"striker_x": float, "dir": Vector2,
+## "power": float, "complexity": float 0..1}. ai_seat is the AI's
+## seat (default 1, the top seat in solo/tour matches). bot_level
+## (>= 1 for matchmaking/tour bots with a real level) fine-scales
+## the error inside the tier; -1 = tier only (direct BOT choice).
+static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules_state: Dictionary, is_break: bool, ai_seat: int = 1, bot_level: int = -1) -> Dictionary:
+	var cfg: Dictionary = (ERRORS[clampi(difficulty, 0, ERRORS.size() - 1)] as Dictionary).duplicate()
+	var scale := level_error_scale(bot_level)
+	cfg["aim_deg"] = float(cfg["aim_deg"]) * scale
+	cfg["power"] = float(cfg["power"]) * scale
 	var baseline_y := CarromPhysics.baseline_y(1) # AI plays from the top
 	var best := {}
 	var best_score := -1.0e9
@@ -76,7 +106,12 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	var is_discpool := String(rules_state.get("game_mode", "classic")) == "discpool"
 	var queen_state := String(rules_state.get("queen", "board"))
 	var queen_pending_me := not is_discpool and queen_state == "pending" and int(rules_state.get("queen_owner", -1)) == ai_seat
-	var last_coin_guard := not is_discpool and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and queen_state != "covered" and not queen_pending_me
+	# Dec 17 (user): a bot under the queen-cover requirement also
+	# forfeits by clearing after the OPPONENT covered her, so for
+	# it "covered" only counts when it covered her itself.
+	var cover_required := int(rules_state.get("queen_cover_required_team", -1)) == my_team
+	var queen_covered_by_me := queen_state == "covered" and int(rules_state.get("queen_owner", -1)) >= 0 and CarromRules.team_of(rules_state, int(rules_state["queen_owner"])) == my_team
+	var last_coin_guard := not is_discpool and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and not queen_pending_me and (queen_state != "covered" or (cover_required and not queen_covered_by_me))
 	# Queen pending for the AI: she MUST be covered on this shot or she
 	# goes back to the centre — covering her outranks everything.
 
@@ -92,10 +127,12 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 		if p["kind"] == own_color:
 			if not last_coin_guard:
 				targets.append(p)
-		elif p["kind"] == "queen" and (last_coin_guard or (float(cfg["queen_chase"]) > 0.0 and not defending)):
+		elif p["kind"] == "queen" and (last_coin_guard or cover_required or (float(cfg["queen_chase"]) > 0.0 and not defending)):
 			# "returned" is on the board too (she went back to the centre).
+			# A cover-required bot MUST hunt her (pieces alone can
+			# never win for it), even while defending / on Easy.
 			if my_pocketed >= 1 and (queen_state == "board" or queen_state == "returned"):
-				if last_coin_guard or randf() < float(cfg["queen_chase"]):
+				if last_coin_guard or randf() < maxf(float(cfg["queen_chase"]), 0.65 if cover_required else 0.0):
 					targets.append(p)
 
 	if is_break or targets.is_empty():
@@ -104,57 +141,91 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 			# NEVER blast the centre cluster — a hard break could pocket
 			# the 9th coin and lose the board on the spot. Soft nudge
 			# straight down the middle instead.
-			return _apply_error({"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.3}, cfg)
+			return _apply_error({"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.3, "complexity": 0.8}, cfg)
 		# Break: aim at the centre cluster with near-full power.
 		var sx := CarromPhysics.BOARD_CENTER.x + _gauss(30.0)
 		var from := Vector2(sx, baseline_y)
 		var dir := (CarromPhysics.BOARD_CENTER - from).normalized()
-		return _apply_error({"striker_x": sx, "dir": dir, "power": 0.95}, cfg)
+		return _apply_error({"striker_x": sx, "dir": dir, "power": 0.95, "complexity": 0.5}, cfg)
 
 	var pockets := CarromPhysics.pocket_centers()
-	# Try striker positions along the baseline.
-	for sx_i in range(9):
-		var sx := CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN + float(sx_i) * (2.0 * CarromPhysics.BASELINE_HALF_LEN / 8.0)
-		var from := Vector2(sx, baseline_y)
-		for target in targets:
-			var tpos: Vector2 = target["pos"]
-			if not CarromPhysics.path_clear(pieces, from, tpos, target):
+	# Direct shots, ghost-ball geometry (Dec 17): for each target and
+	# pocket, the striker must arrive at the contact point
+	# coin - pocket_dir * (coin_r + striker_r) so the coin leaves
+	# toward the pocket. Striker spots: lined up with the contact
+	# point, plus offsets a human might slide to for a better angle.
+	# Opponent-last-coin guard: pocketing the opponent's final coin
+	# forfeits the board, so when they sit at 8 the bot avoids shots
+	# whose target or coin path runs near that last coin.
+	var opp_last := Vector2.INF
+	if not is_discpool and opp_pocketed == CarromRules.pieces_per_side(rules_state) - 1:
+		for p in pieces:
+			if p["active"] and p["kind"] != own_color and p["kind"] != "queen" and p["kind"] != "striker":
+				opp_last = p["pos"]
+	var candidates: Array = []
+	var contact := CarromPhysics.COIN_R + CarromPhysics.STRIKER_R
+	var base_lo := CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN
+	var base_hi := CarromPhysics.BOARD_CENTER.x + CarromPhysics.BASELINE_HALF_LEN
+	for target in targets:
+		var tpos: Vector2 = target["pos"]
+		for pocket in pockets:
+			var pk: Vector2 = pocket
+			if not CarromPhysics.path_clear(pieces, tpos, pk, target):
 				continue
-			for pocket in pockets:
-				var pk: Vector2 = pocket
-				# Coin -> pocket must be clear.
-				if not CarromPhysics.path_clear(pieces, tpos, pk, target):
+			var to_pocket: Vector2 = pk - tpos
+			var d2: float = to_pocket.length()
+			if d2 < 1.0:
+				continue
+			var pocket_dir := to_pocket / d2
+			var ghost: Vector2 = tpos - pocket_dir * contact
+			var tried: Array = []
+			for off in [0.0, -70.0, 70.0, -140.0, 140.0]:
+				var sx := clampf(ghost.x + off, base_lo, base_hi)
+				var dup := false
+				for t in tried:
+					if absf(float(t) - sx) < 8.0:
+						dup = true
+				if dup:
 					continue
-				var to_coin := (tpos - from)
-				var to_pocket: Vector2 = (pk - tpos)
-				var d1 := to_coin.length()
-				var d2: float = to_pocket.length()
-				if d1 < 1.0 or d2 < 1.0:
+				tried.append(sx)
+				var from := Vector2(sx, baseline_y)
+				if not CarromPhysics.path_clear(pieces, from, ghost, target):
 					continue
-				# Cut angle: how far off straight the hit is.
-				var cut := rad_to_deg(acos(clampf(to_coin.normalized().dot(to_pocket.normalized()), -1.0, 1.0)))
-				if cut > 75.0:
+				var to_ghost := ghost - from
+				var d1 := to_ghost.length()
+				if d1 < 1.0:
 					continue
-				# Score: prefer short total distance and small cut angle.
-				# Queen targets get a bonus on Hard (she is worth covering).
-				var score: float = 1000.0 - d1 * 0.5 - d2 * 0.8 - cut * 6.0
+				var shot_dir := to_ghost / d1
+				# Cut angle between striker line and coin-to-pocket line.
+				var cut := rad_to_deg(acos(clampf(shot_dir.dot(pocket_dir), -1.0, 1.0)))
+				if cut > 72.0:
+					continue
+				var score: float = 1000.0 - d1 * 0.35 - d2 * 0.55 - cut * 7.0
 				if target["kind"] == "queen":
 					score += 120.0
-				# v8 game sense:
 				if queen_pending_me and target["kind"] == own_color:
 					# Cover first — losing the queen costs 3 points.
 					score += 200.0
 				if defending:
 					# Protect the lead: high cut angles are a gamble.
 					score -= cut * 4.0
-				# Striker safety: the striker runs on past the coin
-				# roughly along the shot line — if it would end up
-				# near a pocket, that is a foul waiting to happen.
-				score -= _striker_end_risk(tpos, to_coin.normalized(), pockets)
-				if score > best_score:
-					best_score = score
-					var power := clampf(0.35 + (d1 + d2) / 1100.0, 0.3, 0.95)
-					best = {"striker_x": sx, "dir": to_coin.normalized(), "power": power}
+				# Striker safety: follow-through past the coin toward a
+				# pocket is a foul waiting to happen.
+				score -= _striker_end_risk(tpos, shot_dir, pockets)
+				if opp_last != Vector2.INF:
+					if tpos.distance_to(opp_last) < 110.0:
+						score -= 300.0
+					var seg_t := clampf((opp_last - tpos).dot(pocket_dir), 0.0, d2)
+					if (tpos + pocket_dir * seg_t).distance_to(opp_last) < 50.0:
+						score -= 220.0
+				# Power: enough for striker + coin travel; a cut coin
+				# only takes cos(cut) of the speed, so hit cuts firmer.
+				var power := clampf((0.24 + (d1 + d2) / 1700.0) / sqrt(maxf(cos(deg_to_rad(cut)), 0.45)), 0.28, 0.9)
+				candidates.append({"striker_x": sx, "dir": shot_dir,
+					"power": power, "score": score,
+					"complexity": clampf(cut / 72.0 * 0.7 + d2 / 700.0 * 0.3, 0.0, 1.0)})
+	if not candidates.is_empty():
+		best = _pick_candidate(candidates, difficulty)
 	if best.is_empty():
 		# No direct shot: try a one-cushion bank before the nudge.
 		best = _find_bank_shot(pieces, targets, pockets, baseline_y, cfg, queen_pending_me, defending)
@@ -169,10 +240,181 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 				nearest_d = d
 				nearest = target
 		if nearest == null:
-			return {"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.4}
+			return {"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.4, "complexity": 0.4}
 		var from := Vector2(clampf(nearest["pos"].x, CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN, CarromPhysics.BOARD_CENTER.x + CarromPhysics.BASELINE_HALF_LEN), baseline_y)
-		best = {"striker_x": from.x, "dir": (nearest["pos"] - from).normalized(), "power": 0.45}
+		best = {"striker_x": from.x, "dir": (nearest["pos"] - from).normalized(), "power": 0.45, "complexity": 0.6}
 	return _apply_error(best, cfg)
+
+## Human shot choice (Dec 17): weighted pick among near-best
+## candidates — skilled bots take the best shot most of the time,
+## weaker bots wander. Never an absurd shot (score floor), never
+## the identical robotic best every single time.
+static func _pick_candidate(candidates: Array, difficulty: int) -> Dictionary:
+	var sorted := candidates.duplicate()
+	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["score"]) > float(b["score"]))
+	var best_score := float(sorted[0]["score"])
+	var temp: float = CHOICE_TEMP[clampi(difficulty, 0, CHOICE_TEMP.size() - 1)]
+	var weights: Array = []
+	var total := 0.0
+	for c in sorted:
+		var gap := best_score - float(c["score"])
+		var w := 0.0 if gap > 260.0 else exp(-gap / temp)
+		weights.append(w)
+		total += w
+	var roll := randf() * total
+	for i in range(sorted.size()):
+		roll -= float(weights[i])
+		if roll <= 0.0:
+			var pick: Dictionary = (sorted[i] as Dictionary).duplicate()
+			pick.erase("score")
+			return pick
+	var pick0: Dictionary = (sorted[0] as Dictionary).duplicate()
+	pick0.erase("score")
+	return pick0
+
+## ---- Human-like aiming (Dec 17 + Dec 18, user) ----
+## After the 10 s matchmaking wait the player must never start
+## thinking "this is a bot": the striker searches smoothly like a
+## person thinking which piece to hit, pauses, adjusts, then shoots.
+## No instant/teleporting aim, no fixed robotic timing.
+## Dec 18 (user phone): while the disc is moving side to side there
+## are NO aim dots/arrow at all — a real player shows no guide while
+## sliding the striker into place. The guide appears only once the
+## disc has settled at the aiming point, briefly, while the pull
+## builds and the last small correction lands, then the shot fires.
+## human_plan() rolls one shot's timeline; human_pose() samples it.
+## Match plays the pose each frame and fires the exact chosen shot
+## when the plan completes — presentation only, physics untouched.
+static func human_plan(shot: Dictionary, difficulty: int, start_x: float) -> Dictionary:
+	var complexity := clampf(float(shot.get("complexity", 0.4)), 0.0, 1.0)
+	var final_x := float(shot["striker_x"])
+	var base_lo := CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN
+	var base_hi := CarromPhysics.BOARD_CENTER.x + CarromPhysics.BASELINE_HALF_LEN
+	# Thinking time: longer on hard/queen/bank shots, never fixed.
+	var think := randf_range(0.55, 1.35) + complexity * randf_range(0.3, 0.9)
+	# Search: the player first slides to a spot they are
+	# considering, looks, then moves to the final spot — every
+	# turn (Dec 18 v13.2 check: the 55% roll left turns with no
+	# side-to-side searching slide at all, which reads robotic;
+	# the user expects the bot to slide searching, guide-free,
+	# then settle and aim briefly).
+	var search_x := start_x
+	var has_search := true
+	if has_search:
+		var dir_sign := 1.0 if randf() < 0.5 else -1.0
+		search_x = clampf(final_x + dir_sign * randf_range(55.0, 175.0), base_lo, base_hi)
+		if absf(search_x - start_x) < 25.0:
+			search_x = clampf(start_x + dir_sign * randf_range(60.0, 140.0), base_lo, base_hi)
+	var search_time := clampf(absf(search_x - start_x) / randf_range(240.0, 400.0), 0.0, 1.5)
+	if not has_search:
+		search_time = 0.0
+	var search_pause := randf_range(0.3, 0.85) if has_search else randf_range(0.0, 0.25)
+	# Slide to final + aim settle: skilled hands settle a bit quicker,
+	# weaker bots wobble longer. Small overshoot past the spot, then
+	# back, is a very human adjustment.
+	var skill := clampf(float(difficulty) / 5.0, 0.0, 1.0)
+	var aim_time := randf_range(1.05, 1.75) - skill * randf_range(0.1, 0.35)
+	var overshoot := 0.0
+	if randf() < 0.4:
+		overshoot = (1.0 if randf() < 0.5 else -1.0) * randf_range(6.0, 22.0)
+	# Dec 18: "settle" is now the ONLY guide-visible window — the
+	# disc is stopped at the final point, dots/arrow show briefly
+	# (skilled hands a touch quicker), then the shot. Never during
+	# the side-to-side slides or the considering pause.
+	var settle := randf_range(0.5, 0.95) - skill * randf_range(0.0, 0.15)
+	var plan := {
+		"think": think,
+		"search_x": search_x,
+		"search_time": search_time,
+		"search_pause": search_pause,
+		"aim_time": aim_time,
+		"settle": settle,
+		"aim_offset_deg": (1.0 if randf() < 0.5 else -1.0) * randf_range(4.0, 11.0),
+		# Small visible correction once settled: the guide starts a
+		# degree or two off and lands on the shot before firing.
+		"guide_offset_deg": (1.0 if randf() < 0.5 else -1.0) \
+			* randf_range(0.8, 2.4) * (1.1 - skill * 0.35),
+		"wobble_deg": randf_range(0.5, 1.6) * (1.15 - skill * 0.45),
+		"overshoot_x": overshoot,
+		"final_x": final_x,
+		"start_x": start_x,
+	}
+	plan["total"] = think + search_time + search_pause + aim_time + float(plan["settle"])
+	return plan
+
+static func _smooth(u: float) -> float:
+	u = clampf(u, 0.0, 1.0)
+	return u * u * (3.0 - 2.0 * u)
+
+## Sample the plan at time t. Returns {"x", "angle_offset_deg",
+## "power_frac", "aiming", "guide_visible", "phase", "done"}.
+## Striker x moves with eased (accelerate/decelerate) slides.
+## Dec 18 (user): "aiming"/"guide_visible" are true ONLY in the
+## settled aiming window at the final point — never while the disc
+## slides side to side (search slide, considering pause, slide to
+## the final spot incl. the overshoot correction). In that brief
+## window the guide starts a degree or two off, corrects onto the
+## chosen shot with a hand wobble, and the pull builds to full.
+static func human_pose(plan: Dictionary, t: float) -> Dictionary:
+	var start_x := float(plan["start_x"])
+	var final_x := float(plan["final_x"])
+	var think := float(plan["think"])
+	var total := float(plan["total"])
+	if t < think:
+		return {"x": start_x, "angle_offset_deg": float(plan["aim_offset_deg"]),
+			"power_frac": 0.0, "aiming": false, "guide_visible": false,
+			"phase": "think", "done": false}
+	var t1 := think + float(plan["search_time"])
+	if t < t1:
+		# Sliding to a considered spot: no dots, no arrow.
+		var u := _smooth((t - think) / maxf(float(plan["search_time"]), 0.001))
+		return {"x": lerpf(start_x, float(plan["search_x"]), u),
+			"angle_offset_deg": float(plan["aim_offset_deg"]) * (1.0 - u * 0.35)
+				+ float(plan["wobble_deg"]) * 0.5 * sin(t * 5.3),
+			"power_frac": 0.0, "aiming": false, "guide_visible": false,
+			"phase": "search", "done": false}
+	var t2 := t1 + float(plan["search_pause"])
+	if t < t2:
+		# Paused at the considered spot, looking: still no guide —
+		# this is not the aiming point yet. Tiny hand sway only.
+		return {"x": float(plan["search_x"]) + 1.6 * sin(t * 2.1),
+			"angle_offset_deg": float(plan["aim_offset_deg"]) * 0.65
+				+ float(plan["wobble_deg"]) * 0.4 * sin(t * 4.7),
+			"power_frac": 0.0, "aiming": false, "guide_visible": false,
+			"phase": "search_pause", "done": false}
+	var t3 := t2 + float(plan["aim_time"])
+	if t < t3:
+		# Sliding to the final spot (small overshoot, then back):
+		# the disc is moving side to side, so no dots/arrow.
+		var u := clampf((t - t2) / maxf(float(plan["aim_time"]), 0.001), 0.0, 1.0)
+		var x: float
+		if u < 0.68:
+			x = lerpf(float(plan["search_x"]), final_x + float(plan["overshoot_x"]), _smooth(u / 0.68))
+		else:
+			x = lerpf(final_x + float(plan["overshoot_x"]), final_x, _smooth((u - 0.68) / 0.32))
+		var offset := float(plan["aim_offset_deg"]) * 0.65 * pow(1.0 - u, 1.6) * cos(u * TAU * 1.25) \
+			+ float(plan["wobble_deg"]) * 0.35 * sin(t * 7.0) * (1.0 - u)
+		return {"x": x, "angle_offset_deg": offset,
+			"power_frac": 0.0, "aiming": false, "guide_visible": false,
+			"phase": "slide", "done": false}
+	if t < total:
+		# Settled at the aiming point: dots/arrow show briefly.
+		# The guide starts slightly off, corrects in one small
+		# swing onto the shot, and the pull builds to full —
+		# like a player pulling back and releasing.
+		var u2 := clampf((t - t3) / maxf(float(plan["settle"]), 0.001), 0.0, 1.0)
+		var guide_off := float(plan.get("guide_offset_deg", 1.5))
+		var offset2 := guide_off * pow(1.0 - u2, 1.4) * cos(u2 * PI * 0.9) \
+			+ float(plan["wobble_deg"]) * 0.12 * sin(t * 6.0) * (1.0 - u2)
+		var pull := clampf(0.3 + 0.7 * _smooth(minf(u2 / 0.75, 1.0)) \
+			- 0.06 * sin(PI * u2) * (1.0 - u2), 0.0, 1.0)
+		return {"x": final_x, "angle_offset_deg": offset2,
+			"power_frac": pull, "aiming": true, "guide_visible": true,
+			"phase": "aim", "done": false}
+	return {"x": final_x, "angle_offset_deg": 0.0,
+		"power_frac": 1.0, "aiming": false, "guide_visible": false,
+		"phase": "done", "done": true}
 
 ## Penalty when the striker's estimated resting spot (220 px past the
 ## hit coin, along the shot line) lands near a pocket. 0 when safe.
@@ -204,7 +446,7 @@ static func _find_bank_shot(pieces: Array, targets: Array, pockets: Array, basel
 				score -= 40.0 # banks are a gamble; less so when protecting a lead
 			if score > best_score:
 				best_score = score
-				best = {"striker_x": sx, "dir": shot["dir"], "power": shot["power"]}
+				best = {"striker_x": sx, "dir": shot["dir"], "power": shot["power"], "complexity": 0.9}
 	return best
 
 ## The bank geometry for one striker position and one target coin.

@@ -17,8 +17,13 @@ the Godot client (scripts/supabase.gd) to run its full flow against it:
            GET/POST/PATCH /rest/v1/invites (filters: to_id/group_id/status)
   v11 P2P: GET/POST/DELETE /rest/v1/matchmaking_queue (upsert by id)
            GET/PATCH /rest/v1/matches (filters: player_ids cs.{id}, group_id, status)
-           POST /rest/v1/rpc/find_match {p_mode, p_widen} (atomic pairing,
-             ±2 / ±4 window, stake validated against profiles.coins, and
+           POST /rest/v1/rpc/find_match {p_mode, p_widen, p_strict?} (atomic
+             pairing; Dec 18 corrected rule: high stake >= 1000
+             pairs only BOTH-qualified players (profile level
+             >= 20 + owned paid disc equipped), below it ±2 / ±4
+             window, p_strict same level (qualified too at high
+             stake);
+             stake validated against profiles.coins, and
              v8.5 (2026-12-02): only opponents who staked the EXACT same
              amount are paired, mirroring
              supabase/migrations/2026-12-02-find-match-equal-stake.sql;
@@ -105,6 +110,7 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 import struct
 import threading
 import uuid
@@ -176,7 +182,8 @@ class State:
             "token_type": "bearer",
             "expires_in": 3600,
             "refresh_token": "ref-" + uid,
-            "user": {"id": uid, "email": user["email"]},
+            "user": {"id": uid, "email": user["email"],
+                     "user_metadata": {"full_name": user.get("name", "")}},
         }
 
 
@@ -257,7 +264,7 @@ def _fresh_queue_row(row, now):
     return ts is None or now - ts <= timedelta(minutes=10)
 
 
-def find_match_impl(mode, widen, caller_id=None):
+def find_match_impl(mode, widen, caller_id=None, strict=False):
     """Mirror of the FIXED find_match
     (supabase/migrations/2026-11-28-find-match-lock.sql as corrected
     by ...-find-match-composite-fix.sql, plus the v7 changes in
@@ -271,7 +278,15 @@ def find_match_impl(mode, widen, caller_id=None):
     levels) and opponents older than 10 minutes are never paired
     (ghost rows — the caller's own row is never age-filtered). Only
     opponents who staked the EXACT same amount are paired (the stake
-    filter never widens — a 250-staker meets only 250-stakers). The
+    filter never widens — a 250-staker meets only 250-stakers).
+    Dec 18 CORRECTED high-stake rule
+    (2026-12-18-find-match-high-stake-big-level-paid-disc.sql v6,
+    superseding the same-day any-level v5): at stake >= 1000 BOTH
+    sides must qualify — profile level >= 20 (xp/500+1) AND an
+    owned paid disc equipped (striker02..20 / legacy paid; free
+    classic/striker01 never) — with no level window between
+    qualified players; strict (SAME LEVEL) is window 0 and at
+    high stake also needs both qualified. The
     mock has no auth, so the caller is the oldest queue row unless
     caller_id names a queued row (MOCK-ONLY seam p_caller_id, never
     sent by the client); the tests call it per-player via the queue
@@ -284,14 +299,31 @@ def find_match_impl(mode, widen, caller_id=None):
             me = STATE.queue[caller_id]
         else:
             me = rows[0]
-        window = 4 if widen else 2
+        def qualified(row):
+            prof = STATE.profiles.get(row["id"], {})
+            disc = prof.get("equipped_striker", "")
+            paid = disc in ("ivory", "crimson", "golden", "shadow",
+                            "bms_gold", "diamond") or bool(
+                re.fullmatch(r"striker(0[2-9]|1[0-9]|20)", str(disc)))
+            return (int(prof.get("xp", 0)) // 500 + 1 >= 20 and paid
+                    and disc in prof.get("owned_strikers", []))
+
+        def level_ok(r):
+            if me["stake"] >= 1000:  # HIGH_STAKE_MIN: both qualified
+                return (not strict or r["level"] == me["level"]) \
+                    and qualified(me) and qualified(r)
+            if strict:
+                return r["level"] == me["level"]
+            window = 4 if widen else 2
+            return me["level"] - window <= r["level"] <= me["level"] + window
+
         need = 3 if mode == "4p" else 1
         now = datetime.now(timezone.utc)
         others = [r for r in rows
                   if r["id"] != me["id"]
                   and r["mode"] == mode and r["table"] == me["table"]
                   and r["stake"] == me["stake"]
-                  and me["level"] - window <= r["level"] <= me["level"] + window
+                  and level_ok(r)
                   and _fresh_queue_row(r, now)]
         others.sort(key=lambda r: r["created_at"])
         if len(others) < need:
@@ -303,7 +335,10 @@ def find_match_impl(mode, widen, caller_id=None):
                 STATE.queue.pop(r["id"], None)
                 return {"matched": False, "error": "A player staked more coins than they own."}
         players = [{"id": r["id"], "name": r["display_name"], "level": r["level"],
-                    "stake": r["stake"], "seat": i} for i, r in enumerate(group)]
+                    "stake": r["stake"],
+                    "striker": STATE.profiles.get(r["id"], {}).get(
+                        "equipped_striker", ""),
+                    "seat": i} for i, r in enumerate(group)]
         match_id = str(uuid.uuid4())
         STATE.matches.append({
             "id": match_id, "group_id": None, "mode": mode,
@@ -509,6 +544,9 @@ def create_match_from_invites_impl(group_id):
                     "stake": inviter_stake, "seat": 0}]
         ids = [inviter_id]
         for i, inv in enumerate(inv_rows):
+            # Dec 18 FINAL same-stake rule (v7): exact inviter stake.
+            if inv["stake"] != inviter_stake:
+                return {"ok": False, "error": "Different stake — every player must stake exactly the same amount."}
             p = STATE.profiles.get(inv["to_id"], {})
             if inv["stake"] < 0 or inv["stake"] > p.get("coins", 0):
                 return {"ok": False, "error": "A player staked more coins than they own."}
@@ -608,13 +646,6 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 counts = dict(STATE.rpc_counts)
             self._json(200, counts)
-            return
-        if path == "/auth/v1/user/identities/authorize":
-            # v8.2 Google-link browser path: GoTrue answers the
-            # authorize URL as JSON (skip_http_redirect=true) — the
-            # client opens it in the browser; the return carries
-            # ?code= like the sign-in flow.
-            self._json(200, {"url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=com.musehiro.carrom%3A%2F%2Fauth-callback&response_type=code&scope=email+profile&code_challenge=test&code_challenge_method=S256"})
             return
         if path == "/auth/v1/user/identities":
             # v8.2: the bearer's linked identities (GoTrue returns the
@@ -856,39 +887,60 @@ class Handler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             grant = qs.get("grant_type", [""])[0]
             if grant == "id_token":
-                # v7 native Google sign-in: the ID token is
-                # "IDTOKEN-<email>" (test stand-in for a real Google
-                # ID token minted by the Credential Manager chooser
-                # for the project's Web OAuth client). Anything else
-                # is rejected like GoTrue rejects a token whose
-                # audience is not the project's Web client.
-                if body.get("provider", "") != "google" or not str(body.get("id_token", "")).startswith("IDTOKEN-"):
-                    self._json(400, {"error_description": "Invalid ID token."})
+                # Native login (Dec 17, 2026): Google ID token is
+                # "IDTOKEN-<email>", Facebook access token is
+                # "FBTOKEN-<display name>" (test stand-ins for the
+                # real Credential Manager / Facebook SDK tokens).
+                # Anything else is rejected like GoTrue rejects a
+                # token that is not for this project.
+                provider = body.get("provider", "")
+                token = str(body.get("id_token", ""))
+                if provider == "google" and token.startswith("IDTOKEN-"):
+                    email = token[len("IDTOKEN-"):]
+                    if body.get("link_identity"):
+                        if STATE.link_already_linked:
+                            self._json(422, {"error_code": "identity_already_exists",
+                                             "msg": "Identity is already linked to a user"})
+                            return
+                        uid = _bearer_uid(self.headers)
+                        if uid and uid in STATE.users:
+                            STATE.users[uid]["email"] = email
+                            STATE.email_to_id[email] = uid
+                            _add_identity(uid, "google", email)
+                            self._json(200, STATE.session(uid))
+                            return
+                    uid = STATE.email_to_id.get(email)
+                    if uid is None:
+                        uid = STATE.new_user(email)
+                    _add_identity(uid, "google", email)
+                    self._json(200, STATE.session(uid))
                     return
-                email = str(body.get("id_token", ""))[len("IDTOKEN-"):]
-                if body.get("link_identity"):
-                    # v8.2 Google LINK (not sign-in): the bearer is
-                    # the current (anonymous) session — the identity
-                    # attaches to THAT user id, same session back.
-                    # Already linked elsewhere -> 422, like GoTrue.
-                    if STATE.link_already_linked:
-                        self._json(422, {"error_code": "identity_already_exists",
-                                         "msg": "Identity is already linked to a user"})
-                        return
-                    uid = _bearer_uid(self.headers)
-                    if uid and uid in STATE.users:
-                        STATE.users[uid]["email"] = email
-                        STATE.email_to_id[email] = uid
-                        _add_identity(uid, "google", email)
-                        self._json(200, STATE.session(uid))
-                        return
-                    # No usable bearer: fall through to the plain
-                    # sign-in behaviour below (a fresh user by email).
-                uid = STATE.email_to_id.get(email)
-                if uid is None:
-                    uid = STATE.new_user(email)
-                _add_identity(uid, "google", email)
-                self._json(200, STATE.session(uid))
+                if provider == "facebook" and token.startswith("FBTOKEN-"):
+                    name = token[len("FBTOKEN-"):]
+                    if body.get("link_identity"):
+                        if STATE.link_already_linked:
+                            self._json(422, {"error_code": "identity_already_exists",
+                                             "msg": "Identity is already linked to a user"})
+                            return
+                        uid = _bearer_uid(self.headers)
+                        if uid and uid in STATE.users:
+                            STATE.users[uid]["name"] = name
+                            _add_identity(uid, "facebook", "")
+                            self._json(200, STATE.session(uid))
+                            return
+                    uid = None
+                    for cand, u in STATE.users.items():
+                        if u.get("fb_name") == name:
+                            uid = cand
+                            break
+                    if uid is None:
+                        uid = STATE.new_user(None)
+                        STATE.users[uid]["fb_name"] = name
+                    STATE.users[uid]["name"] = name
+                    _add_identity(uid, "facebook", "")
+                    self._json(200, STATE.session(uid))
+                    return
+                self._json(400, {"error_description": "Invalid ID token."})
                 return
             if grant == "refresh_token":
                 # v11 session restore: "ref-<uid>" (or the rotated
@@ -908,43 +960,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess["refresh_token"] = "ref-refreshed-" + uid
                 self._json(200, sess)
                 return
-            if body.get("auth_code") == PKCE_TEST_CODE:
-                uid = STATE.email_to_id.get(GOOGLE_TEST_EMAIL)
-                if uid is None:
-                    uid = STATE.new_user(GOOGLE_TEST_EMAIL)
-                _add_identity(uid, "google", GOOGLE_TEST_EMAIL)
-                self._json(200, STATE.session(uid))
-                return
-            if str(body.get("auth_code", "")).startswith("LINKFAIL-"):
-                # v8.2 browser link that lands on an already-linked
-                # Google identity: GoTrue 422s identity_already_exists
-                # at the exchange (same outcome as the native seam).
-                self._json(422, {"error_code": "identity_already_exists",
-                                 "msg": "Identity is already linked to a user"})
-                return
-            if str(body.get("auth_code", "")).startswith("LINKCODE-"):
-                # v8.2 browser Google LINK: the code names the anon
-                # uid it links (test-only shape — the test writes the
-                # callback file itself). The session comes back for
-                # the SAME uid, with the Google identity attached.
-                # Shape: LINKCODE-<uid> or LINKCODE-<uid>:<email>
-                # (a custom email keeps the link test off the
-                # google-user@gmail.com row the native sections
-                # already created — the live gmail unique index
-                # would 409 a second row with that gmail).
-                rest = str(body.get("auth_code", ""))[len("LINKCODE-"):]
-                parts = rest.split(":", 1)
-                uid = parts[0]
-                link_email = parts[1] if len(parts) > 1 else GOOGLE_TEST_EMAIL
-                if uid not in STATE.users:
-                    self._json(400, {"error_description": "Invalid auth code."})
-                    return
-                STATE.users[uid]["email"] = link_email
-                STATE.email_to_id[link_email] = uid
-                _add_identity(uid, "google", link_email)
-                self._json(200, STATE.session(uid))
-                return
-            self._json(400, {"error_description": "Invalid auth code."})
+            self._json(400, {"error_description": "Invalid grant."})
             return
         if path == "/rest/v1/profiles":
             row = dict(body)
@@ -1034,7 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
             caller = body.get("p_caller_id") or None
             self._json(200, find_match_impl(str(body.get("p_mode", "2p")),
                                             bool(body.get("p_widen", False)),
-                                            str(caller) if caller else None))
+                                            str(caller) if caller else None,
+                                            bool(body.get("p_strict", False))))
             return
         if path == "/rest/v1/rpc/create_match_from_invites":
             with STATE.lock:

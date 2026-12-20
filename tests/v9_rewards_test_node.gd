@@ -48,7 +48,7 @@ func _ready() -> void:
 	Ads.rewarded_earned.connect(_on_earned)
 	Ads.rewarded_failed.connect(_on_failed)
 	print("=== BMS Carrom v9 rewards tests ===")
-	_test_chests()
+	await _test_chests()
 	_test_coin_rewards_math()
 	_test_coin_rewards_layout()
 	await _test_coin_rewards_flow()
@@ -164,10 +164,14 @@ func _test_chests() -> void:
 	_check("chests popup: tap starts the unlock", Chests.slots()[0]["state"] == "unlocking")
 	Chests.slots()[0]["unlock_at"] = int(Time.get_unix_time_from_system()) - 1
 	pop._refresh()
-	_check("chests popup: ready chest offers OPEN +50", action0.text == "OPEN  +◉ 50", action0.text)
+	# Dec 19 chest ad gate: ready chest offers WATCH AD, the tap
+	# grants nothing until the ad completes, then +50 once.
+	_check("chests popup: ready chest offers WATCH AD +50", action0.text == "WATCH AD  +◉ 50", action0.text)
 	coins0 = Save.coins
 	action0.pressed.emit()
-	_check("chests popup: opening grants +50", Save.coins == coins0 + 50, str(Save.coins))
+	_check("chests popup: tap grants nothing before ad", Save.coins == coins0 and Chests.slots().size() == 1, str(Save.coins))
+	var chest_paid := await _wait_for(func() -> bool: return Save.coins == coins0 + 50, 5.0)
+	_check("chests popup: ad complete grants +50", chest_paid, str(Save.coins))
 	_check("chests popup: slot empties after open", Chests.slots().is_empty())
 	# Full notice: slots full + no new chest -> honest message.
 	Save.chest_slots = []
@@ -346,6 +350,7 @@ func _test_ads_chrome_integration() -> void:
 	# A simulated rewarded ad shows the chrome and still earns.
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0 # >1.5s since last tap (double-tap guard)
 	Ads.show_rewarded("coin_rewards")
 	var chrome := _find_chrome()
 	_check("ads chrome: simulated rewarded shows the chrome", chrome != null)
@@ -357,6 +362,7 @@ func _test_ads_chrome_integration() -> void:
 	# Closing the simulated rewarded ad early earns NOTHING.
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0 # >1.5s since last tap (double-tap guard)
 	Ads.show_rewarded("coin_rewards")
 	chrome = _find_chrome()
 	_check("ads chrome: second ad shows the chrome", chrome != null)
@@ -368,6 +374,7 @@ func _test_ads_chrome_integration() -> void:
 	_interstitial_closed = false
 	Ads.interstitial_closed.connect(_on_interstitial_closed)
 	Save.interstitial_counter = 3
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	Ads.maybe_show_interstitial()
 	_check("ads chrome: simulated interstitial shows the chrome", _find_chrome() != null)
 	var done := await _wait_for(func() -> bool: return _interstitial_closed, 5.0)

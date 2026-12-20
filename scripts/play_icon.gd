@@ -127,6 +127,7 @@ func _draw() -> void:
 			var fs := int(s * 0.62)
 			var tw := DISPLAY_FONT.get_string_size("i", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var pos := Vector2(c.x - tw * 0.5, c.y + DISPLAY_FONT.get_ascent(fs) * 0.5 - s * 0.02)
+			draw_string_outline(DISPLAY_FONT, pos, "i", HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, maxi(2, fs / 7), Color(0.14, 0.04, 0.01, 0.85))
 			draw_string(DISPLAY_FONT, pos, "i", HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, col)
 		"robot":
 			var blue := Color(0.10, 0.32, 0.62)
@@ -189,6 +190,7 @@ func _draw() -> void:
 			var hfs := int(s * 0.60)
 			var qw := DISPLAY_FONT.get_string_size("?", HORIZONTAL_ALIGNMENT_LEFT, -1, hfs).x
 			var qpos := Vector2(hc.x - qw * 0.5, hc.y + DISPLAY_FONT.get_ascent(hfs) * 0.5 - s * 0.02)
+			draw_string_outline(DISPLAY_FONT, qpos, "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, hfs, maxi(2, hfs / 7), Color(0.14, 0.04, 0.01, 0.85))
 			draw_string(DISPLAY_FONT, qpos, "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, hfs, col)
 		"home":
 			# House: roof triangle + body + door.

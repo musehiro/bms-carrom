@@ -1,10 +1,10 @@
 extends Node
 
-## Ads gate test (v9): ZERO ads before registration, and the
-## interstitial only after 3 completed matches.
+## Ads gate test: Dec 18 guests watch ads too (user tap played
+## nothing as guest); interstitial only after 3 completed matches.
 ## Phases:
-##   1. No account -> show_rewarded fails (gate), maybe_show_interstitial
-##      returns false, show_home_banner does nothing.
+##   1. No account (guest) -> show_rewarded earns (simulated),
+##      show_home_banner does nothing.
 ##   2. Account set -> show_rewarded earns (simulated), interstitial
 ##      blocked at counter 1 and 2, allowed at counter 3.
 ##   3. Migration: a save with policy_version 0 + counter 5 loads as
@@ -61,26 +61,30 @@ func _run() -> void:
 	Save.save()
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0
 	Ads.show_rewarded("coins")
-	await get_tree().create_timer(0.2).timeout
-	_check("v9 ads: rewarded blocked before registration", _failed_sig and not _earned)
-	_check("v9 ads: interstitial blocked before registration", not Ads.maybe_show_interstitial())
+	var guest_got := await _wait_for_condition(func() -> bool: return _earned or _failed_sig, 5.0)
+	_check("ads: guest rewarded earns (Dec 18)", guest_got and _earned and not _failed_sig)
 	Ads.show_home_banner()
-	_check("v9 ads: banner not shown before registration", not Ads._banner_shown)
+	_check("ads: home banner still no-op", not Ads._banner_shown)
 	# --- Phase 2: account set ---
 	Save.account_gmail = "test.player@gmail.com"
 	Save.save()
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0
 	Ads.show_rewarded("coins")
 	var got := await _wait_for_condition(func() -> bool: return _earned or _failed_sig, 5.0)
-	_check("v9 ads: rewarded earns after registration", got and _earned and not _failed_sig)
+	_check("ads: rewarded earns with account", got and _earned and not _failed_sig)
 	Save.interstitial_counter = 1
-	_check("v9 ads: interstitial blocked at counter 1", not Ads.maybe_show_interstitial())
+	Ads._last_interstitial_msec = 0
+	_check("ads: interstitial blocked at counter 1", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 2
-	_check("v9 ads: interstitial blocked at counter 2", not Ads.maybe_show_interstitial())
+	Ads._last_interstitial_msec = 0
+	_check("ads: interstitial blocked at counter 2", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 3
-	_check("v9 ads: interstitial allowed at counter 3", Ads.maybe_show_interstitial())
+	Ads._last_interstitial_msec = 0
+	_check("ads: interstitial allowed at counter 3", Ads.maybe_show_interstitial())
 	# --- Phase 2b: L9 — simulated-ad timers are freed after firing ---
 	# The rewarded timer from Phase 2 above must already be gone.
 	_check("L9: simulated rewarded timer freed after firing", Ads._rewarded_timer == null)

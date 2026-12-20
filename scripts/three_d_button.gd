@@ -151,6 +151,9 @@ func _ready() -> void:
 	add_theme_color_override("font_pressed_color", clear)
 	add_theme_color_override("font_disabled_color", clear)
 	add_theme_color_override("font_focus_color", clear)
+	add_theme_color_override("font_shadow_color", clear)
+	add_theme_color_override("font_outline_color", clear)
+	add_theme_constant_override("outline_size", 0)
 	button_down.connect(func() -> void:
 		_sink_target = 1.0
 		queue_redraw())

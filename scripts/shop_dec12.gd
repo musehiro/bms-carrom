@@ -3,7 +3,8 @@ extends Control
 ## Dec 14 night rebuild: Shop in the approved royal style — title
 ## at the top (never cut off), back button, coin + gem balances,
 ## sections on burgundy cards, Cinzel, animated coins/gems/chests.
-## Purchase behaviour unchanged from the Dec 12 shop.
+## Dec 18: purchases run through ShopData's one rule set
+## (deduct-or-refuse; money items billing-only, never free).
 
 signal closed
 
@@ -17,42 +18,21 @@ func _ready() -> void:
 	size = get_viewport_rect().size
 	RoyalUi.page_bg(self)
 	RoyalUi.back_button(self, func() -> void: emit_signal("closed"))
-	RoyalUi.title(self, "SHOP", 34, 48, 268.0)
-	_coin_label = RoyalUi.coin_pill(self)
-	# Gem balance under the coin pill.
-	var gp := Panel.new()
-	gp.add_theme_stylebox_override("panel",
-		RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 16.0))
-	gp.position = Vector2(size.x - 252, 100)
-	gp.size = Vector2(238, 58)
-	gp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(gp)
-	var gem := TextureRect.new()
-	gem.texture = load("res://art/balance_gem.png")
-	gem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	gem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	gem.position = Vector2(size.x - 240, 106)
-	gem.size = Vector2(46, 46)
-	gem.pivot_offset = Vector2(23, 23)
-	gem.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(gem)
-	var gtw := create_tween().bind_node(gem).set_loops()
-	gtw.tween_property(gem, "scale", Vector2(1.18, 1.18), 0.7).set_trans(Tween.TRANS_SINE)
-	gtw.tween_property(gem, "scale", Vector2.ONE, 0.7).set_trans(Tween.TRANS_SINE)
-	gtw.tween_interval(1.4)
-	_gem_label = RoyalUi.label("", 30, Color(1.0, 0.62, 0.72))
-	_gem_label.position = Vector2(size.x - 186, 110)
-	_gem_label.size = Vector2(168, 42)
-	_gem_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(_gem_label)
+	# Dec 15 (user design 6040): SHOP banner centred at top,
+	# COINS / GEMS balance pills side by side under it, then the
+	# 2x3 hero grid as the first screen. Existing sections and
+	# every purchasable item stay below in the scroll.
+	RoyalUi.title(self, "SHOP", 34, 52, 110.0)
+	_coin_label = _balance_pill(42.0, "res://art/shop_mine/coins_small.png",
+		Color(1.0, 0.90, 0.58))
+	_gem_label = _balance_pill(size.x - 342.0,
+		"res://art/shop_mine/gems_small.png", Color(1.0, 0.62, 0.72))
 	_refresh_balances()
 
-	RoyalUi.ornate_panel(self, Rect2(12, 170, size.x - 24, size.y - 182))
-	var scroll := ScrollContainer.new()
-	scroll.position = Vector2(30, 222)
-	scroll.size = Vector2(size.x - 60, size.y - 262)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(scroll)
+	# Scroll clipped INSIDE the ornate frame (Dec 15 v126).
+	var panel_rect := Rect2(12, 252 + RoyalUi.SAFE_TOP, size.x - 24,
+		size.y - 264 - RoyalUi.SAFE_TOP)
+	var scroll := RoyalUi.framed_scroll(self, panel_rect)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 6)
 	margin.add_theme_constant_override("margin_right", 6)
@@ -60,20 +40,43 @@ func _ready() -> void:
 	scroll.add_child(margin)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 20)
-	box.custom_minimum_size = Vector2(size.x - 108, 0)
+	box.custom_minimum_size = Vector2(size.x - 116, 0)
 	margin.add_child(box)
 
+	# Hero 2x3 like his design, built ONLY from existing product
+	# data/logic (data wins where it differs from the design's
+	# 100,000 COINS $0.99 / ROYAL CHEST $4.99 / 500,000 COINS
+	# $3.99 / MEGA CHEST $9.99 — no such products exist):
+	# smallest coin pack, 50 gems, pro chest, next coin pack,
+	# 150 gems, supreme chest. Same entries repeat in their
+	# sections below; nothing purchasable was removed.
+	_hero_grid(box, [
+		["250,000 COINS", "5 GEMS", "res://art/shop_mine/coins_big.png",
+			func() -> void: _buy_coins(250000)],
+		["50 GEMS", "$0.99", "res://art/shop_mine/gems_big.png",
+			func() -> void: _buy_gems(50)],
+		["PRO CHEST", "100 GEMS", "res://art/home_user/chest.png",
+			func() -> void: _buy_chest(100)],
+		["550,000 COINS", "10 GEMS", "res://art/shop_mine/coins_big.png",
+			func() -> void: _buy_coins(550000)],
+		["150 GEMS", "$2.99", "res://art/shop_mine/gems_big.png",
+			func() -> void: _buy_gems(150)],
+		["SUPREME CHEST", "520 GEMS", "res://art/home_user/chest.png",
+			func() -> void: _buy_chest(520)],
+	])
 	_section(box, "SPECIAL OFFERS")
+	# Dec 15 v126 (user): no empty middle — every card carries a
+	# fitting icon from the ones he supplied, no duplicates.
 	_row3(box, [
-		["NO ADS\n1 hour", "100,000 COINS", func() -> void: _buy_adfree()],
-		["STARTER PACK\n50 gems + 250k", "$0.99", func() -> void: _buy(50, true)],
-		["GOLDEN STRIKER\nLegendary", "1.5M COINS", func() -> void: _show_toast("Find it in EQUIPMENT — Strikers!")],
+		["NO ADS\n1 hour", "100,000 COINS", func() -> void: _buy_adfree(), "res://art/royal/powers/time.png"],
+		["STARTER PACK\n50 gems + 250k", "$0.99", func() -> void: _buy_starter(), "res://art/shop_mine/gems_small.png"],
+		["GOLDEN STRIKER\nLegendary", "1.5M COINS", func() -> void: _show_toast("Find it in EQUIPMENT — Strikers!"), "res://art/strikers20c/striker01.png"],
 	])
 	_section(box, "ROYAL REWARDS")
 	_row3(box, [
-		["COINS x500", "FREE", func() -> void: _buy(500, false)],
-		["PUCKS x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!")],
-		["TRAIL x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!")],
+		["COINS x500", "FREE", func() -> void: _claim_free(), "res://art/shop_mine/coins_small.png"],
+		["PUCKS x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!"), "res://art/pucks20c/set03.png"],
+		["TRAIL x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!"), "res://art/strikers20c/striker03.png"],
 	])
 	_section(box, "PREMIUM CHESTS")
 	_row3(box, [
@@ -82,12 +85,15 @@ func _ready() -> void:
 		["SUPREME CHEST", "520 GEMS", func() -> void: _buy_chest(520)],
 	], "res://art/home_user/chest.png")
 	_section(box, "GEMS")
-	_pack_grid(box, "gem", [[50, "$0.99"], [150, "$2.99"], [400, "$4.99"],
-		[900, "$9.99"], [2000, "$19.99"], [5000, "$49.99"]], true)
+	var gem_packs: Array = []
+	for gp in ShopData.GEM_PACKS:
+		gem_packs.append([int(gp["gems"]), String(gp["price"])])
+	_pack_grid(box, "gem", gem_packs, true)
 	_section(box, "COINS")
-	_pack_grid(box, "coin", [[250000, "5 gems"], [550000, "10 gems"],
-		[1200000, "20 gems"], [3000000, "45 gems"], [7000000, "100 gems"],
-		[15000000, "200 gems"]], false)
+	var coin_packs: Array = []
+	for cp in ShopData.COIN_PACKS:
+		coin_packs.append([int(cp["coins"]), "%d gems" % int(cp["gems"])])
+	_pack_grid(box, "coin", coin_packs, false)
 
 	_toast = RoyalUi.label("", 30, RoyalUi.GOLD_LIGHT)
 	_toast.position = Vector2(24, size.y - 84)
@@ -95,6 +101,86 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.z_index = 70
 	add_child(_toast)
+	# Dec 15 (user): every element animates separately.
+	RoyalUi.animate_in(self)
+	RoyalUi.animate_in(box, 0.07)
+
+## One balance pill (his red banner element + animated icon +
+## centred amount) under the SHOP banner; returns its label.
+func _balance_pill(x: float, art: String, col: Color) -> Label:
+	var pill := Panel.new()
+	pill.add_theme_stylebox_override("panel",
+		RoyalUi.tex_style(RoyalUi.BANNER_RED_TEX, 150.0, 90.0, 16.0))
+	pill.position = Vector2(x, 168 + RoyalUi.SAFE_TOP)
+	pill.size = Vector2(300, 62)
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(pill)
+	var icon := TextureRect.new()
+	icon.texture = load(art)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.position = Vector2(x + 18, 175 + RoyalUi.SAFE_TOP)
+	icon.size = Vector2(48, 48)
+	icon.pivot_offset = Vector2(24, 24)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(icon)
+	RoyalUi.bob(icon, 3.0, 1.5)
+	RoyalUi.sparkle(self, Vector2(x + 42, 199 + RoyalUi.SAFE_TOP),
+		Vector2(30, 18), Color(1, 0.85, 0.3), 14)
+	var l := RoyalUi.label("", 32, col)
+	l.position = Vector2(x + 72, 176 + RoyalUi.SAFE_TOP)
+	l.size = Vector2(210, 46)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	add_child(l)
+	return l
+
+## His 2x3 hero grid: name centred at the card top, big art in
+## the middle, gold price button at the bottom of every card.
+func _hero_grid(box: VBoxContainer, cards: Array) -> void:
+	var cw := (size.x - 116.0 - 18.0) / 2.0
+	for r in range(3):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 18)
+		box.add_child(row)
+		for c in range(2):
+			var card: Array = cards[r * 2 + c]
+			var holder := Control.new()
+			# Dec 17 fix5: hero cards 356 -> 328 so SPECIAL OFFERS sits
+			# inside the frame, not on its bottom border.
+			holder.custom_minimum_size = Vector2(cw, 328)
+			row.add_child(holder)
+			var panel := Panel.new()
+			panel.add_theme_stylebox_override("panel",
+				RoyalUi.card_style())
+			panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+			panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			holder.add_child(panel)
+			var name_l := RoyalUi.label(str(card[0]), 29,
+				RoyalUi.GOLD_LIGHT)
+			name_l.position = Vector2(12, 34)
+			name_l.size = Vector2(cw - 24, 44)
+			name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			holder.add_child(name_l)
+			var img := TextureRect.new()
+			img.texture = load(str(card[2]))
+			img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			img.position = Vector2(cw * 0.5 - 82, 80)
+			img.size = Vector2(164, 140)
+			img.pivot_offset = img.size * 0.5
+			img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			holder.add_child(img)
+			RoyalUi.bob(img, 4.0, 1.7)
+			RoyalUi.sparkle(holder, Vector2(cw * 0.5, 160),
+				Vector2(56, 42), Color(1, 0.85, 0.3), 14)
+			var btn := RoyalUi.button(str(card[1]), 30, RoyalUi.GREEN)
+			btn.position = Vector2(28, 238)
+			btn.size = Vector2(cw - 56, 72)
+			var fn: Callable = card[3]
+			btn.pressed.connect(fn)
+			holder.add_child(btn)
 
 func _refresh_balances() -> void:
 	var sv = get_node_or_null("/root/Save")
@@ -111,56 +197,86 @@ func _show_toast(text: String) -> void:
 func _section(box: VBoxContainer, text: String) -> void:
 	var l := RoyalUi.label(text, 42, RoyalUi.GOLD_LIGHT)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.custom_minimum_size = Vector2(size.x - 108, 56)
+	l.custom_minimum_size = Vector2(size.x - 116, 56)
 	box.add_child(l)
 
 func _row3(box: VBoxContainer, cards: Array, art: String = "") -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	box.add_child(row)
-	var cw := (size.x - 108.0 - 32.0) / 3.0
+	var cw := (size.x - 116.0 - 32.0) / 3.0
+	var idx := 0
 	for c in cards:
 		var holder := Control.new()
-		holder.custom_minimum_size = Vector2(cw, 268 if art != "" else 196)
+		holder.custom_minimum_size = Vector2(cw, 268 if art != "" else 252)
 		row.add_child(holder)
 		var panel := Panel.new()
 		panel.add_theme_stylebox_override("panel", RoyalUi.card_style())
 		panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 		holder.add_child(panel)
-		var y := 14.0
+		var card_art: String = art if art != "" else (str(c[3]) if c.size() > 3 else "")
 		if art != "":
+			# Dec 15 v126 (user): the Premium bag sits CENTRED inside
+			# its box (it had dropped low / sat small at the top),
+			# bigger, each tier a little grander; name smaller below
+			# so it fits inside the card (SUPREME CHEST was clipped).
+			var bag_w := 118.0 + float(idx) * 14.0
 			var img := TextureRect.new()
-			img.texture = load(art)
+			img.texture = load(card_art)
 			img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			img.position = Vector2(cw * 0.5 - 52, 10)
-			img.size = Vector2(104, 92)
-			img.pivot_offset = Vector2(52, 46)
+			img.position = Vector2(cw * 0.5 - bag_w * 0.5, 26)
+			img.size = Vector2(bag_w, 132)
+			img.pivot_offset = img.size * 0.5
 			img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			if idx == 1:
+				img.modulate = Color(1.08, 1.0, 0.92)
+			elif idx == 2:
+				img.modulate = Color(1.16, 1.02, 0.82)
 			holder.add_child(img)
-			var tw := create_tween().bind_node(img).set_loops()
-			tw.tween_property(img, "rotation", 0.06, 0.9).set_trans(Tween.TRANS_SINE)
-			tw.tween_property(img, "rotation", -0.06, 0.9).set_trans(Tween.TRANS_SINE)
-			y = 108.0
-		var title_l := RoyalUi.label(str(c[0]), 21)
-		title_l.position = Vector2(6, y)
-		title_l.size = Vector2(cw - 12, 76)
-		title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		holder.add_child(title_l)
+			RoyalUi.bob(img, 4.0, 1.7)
+			RoyalUi.sparkle(holder, Vector2(cw * 0.5, 92), Vector2(52, 40),
+				Color(1, 0.85, 0.3), 14)
+			var title_l := RoyalUi.label(str(c[0]), 18)
+			title_l.position = Vector2(6, 166)
+			title_l.size = Vector2(cw - 12, 30)
+			title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			holder.add_child(title_l)
+		else:
+			var title_l := RoyalUi.label(str(c[0]), 21)
+			title_l.position = Vector2(6, 14)
+			title_l.size = Vector2(cw - 12, 62)
+			title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			title_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			holder.add_child(title_l)
+			if card_art != "":
+				# Fitting supplied icon filling the middle, animated.
+				var img := TextureRect.new()
+				img.texture = load(card_art)
+				img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				img.position = Vector2(cw * 0.5 - 52, 76)
+				img.size = Vector2(104, 92)
+				img.pivot_offset = img.size * 0.5
+				img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				holder.add_child(img)
+				RoyalUi.bob(img, 4.0, 1.6)
+				RoyalUi.sparkle(holder, Vector2(cw * 0.5, 122), Vector2(48, 36),
+					Color(1, 0.85, 0.3), 12)
 		var btn := RoyalUi.button(str(c[1]), 22, RoyalUi.GREEN)
 		btn.position = Vector2(12, holder.custom_minimum_size.y - 84)
 		btn.size = Vector2(cw - 24, 68)
 		var fn: Callable = c[2]
 		btn.pressed.connect(fn)
 		holder.add_child(btn)
+		idx += 1
 
 func _pack_grid(box: VBoxContainer, kind: String, packs: Array, is_gem: bool) -> void:
 	for r in range(2):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
 		box.add_child(row)
-		var cw := (size.x - 108.0 - 32.0) / 3.0
+		var cw := (size.x - 116.0 - 32.0) / 3.0
 		for c in range(3):
 			var i := r * 3 + c
 			var holder := Control.new()
@@ -171,11 +287,21 @@ func _pack_grid(box: VBoxContainer, kind: String, packs: Array, is_gem: bool) ->
 			panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 			holder.add_child(panel)
 			var img := TextureRect.new()
-			img.texture = load("res://art/shop_dec12/%s%d.png" % [kind, i])
+			# Dec 15 v126 (user): HIS supplied gem/coin images (red
+			# gems, gold coins), small art for small packs, big art
+			# for big packs, growing inside the card.
+			var art_path := ""
+			if kind == "gem":
+				art_path = "res://art/shop_mine/gems_small.png" if i < 3 else "res://art/shop_mine/gems_big.png"
+			else:
+				art_path = "res://art/shop_mine/coins_small.png" if i < 3 else "res://art/shop_mine/coins_big.png"
+			img.texture = load(art_path)
 			img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			img.position = Vector2(14, 12)
-			img.size = Vector2(cw - 28, 128)
+			var grow := 0.72 + 0.09 * float(i % 3) + (0.10 if i >= 3 else 0.0)
+			var iw := (cw - 28.0) * grow
+			img.position = Vector2((cw - iw) * 0.5, 12 + (128.0 - 128.0 * grow) * 0.5)
+			img.size = Vector2(iw, 128.0 * grow)
 			img.pivot_offset = img.size * 0.5
 			img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			holder.add_child(img)
@@ -192,49 +318,47 @@ func _pack_grid(box: VBoxContainer, kind: String, packs: Array, is_gem: bool) ->
 			var btn := RoyalUi.button(str(packs[i][1]).to_upper(), 27, RoyalUi.GREEN)
 			btn.position = Vector2(12, 202)
 			btn.size = Vector2(cw - 24, 68)
-			btn.pressed.connect(func() -> void: _buy(amt, is_gem))
+			btn.pressed.connect(func() -> void: _buy_gems(amt) if is_gem else _buy_coins(amt))
 			holder.add_child(btn)
 
-func _buy(amt: int, is_gem: bool) -> void:
-	var sv = get_node_or_null("/root/Save")
-	if sv == null:
-		return
-	if is_gem:
-		sv.gems += amt
-	else:
-		var costs := [5, 10, 20, 45, 100, 200]
-		var amounts := [250000, 550000, 1200000, 3000000, 7000000, 15000000]
-		var idx := amounts.find(amt)
-		if idx >= 0:
-			if sv.gems < costs[idx]:
-				_show_toast("Not enough gems yet!")
-				return
-			sv.gems -= costs[idx]
-		sv.coins += amt
-	sv.save_now()
+## Dec 18 (user shop video): every purchase goes through the one
+## ShopData rule set — gems/coins deducted first or refused, money
+## items grant only through real Play Billing (not wired yet, so
+## they refuse plainly and grant nothing). No tap adds free items.
+func _settle(res: Dictionary) -> void:
 	_refresh_balances()
-	_show_toast("Added to your balance!")
+	_show_toast(String(res.get("msg", "")))
+
+func _buy_coins(amt: int) -> void:
+	var sv = get_node_or_null("/root/Save")
+	if sv != null:
+		_settle(ShopData.buy_coin_pack(sv, amt))
+
+func _buy_gems(amt: int) -> void:
+	var sv = get_node_or_null("/root/Save")
+	var pack := ShopData.gem_pack_for_gems(amt)
+	if sv != null and not pack.is_empty():
+		_settle(ShopData.buy_money_item(sv, String(pack["label"]),
+			String(pack["price"])))
+
+func _buy_starter() -> void:
+	var sv = get_node_or_null("/root/Save")
+	if sv != null:
+		_settle(ShopData.buy_money_item(sv,
+			String(ShopData.STARTER_PACK["label"]),
+			String(ShopData.STARTER_PACK["price"])))
+
+func _claim_free() -> void:
+	var sv = get_node_or_null("/root/Save")
+	if sv != null:
+		_settle(ShopData.claim_free_coins(sv))
 
 func _buy_adfree() -> void:
 	var sv = get_node_or_null("/root/Save")
-	if sv == null:
-		return
-	if sv.spend_coins(100000):
-		sv.save_now()
-		_refresh_balances()
-		_show_toast("Ad-free for 1 hour!")
-	else:
-		_show_toast("Not enough coins yet!")
+	if sv != null:
+		_settle(ShopData.buy_adfree(sv))
 
 func _buy_chest(gem_cost: int) -> void:
 	var sv = get_node_or_null("/root/Save")
-	if sv == null:
-		return
-	if sv.gems < gem_cost:
-		_show_toast("Not enough gems yet!")
-		return
-	sv.gems -= gem_cost
-	sv.coins += gem_cost * 5000
-	sv.save_now()
-	_refresh_balances()
-	_show_toast("Chest opened — coins added!")
+	if sv != null:
+		_settle(ShopData.buy_chest(sv, gem_cost))

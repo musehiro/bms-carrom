@@ -976,7 +976,7 @@ func _make_pack_card(pack: Dictionary, kind: String) -> PanelContainer:
 	var card := PanelContainer.new()
 	card.name = "ShopPack_" + String(pack["id"])
 	var sb := UiKit.window_panel_style(14, 2)
-	sb.shadow_color = Color(0.522, 0.173, 1.0, 0.45) # royal-purple inner glow
+	sb.shadow_color = Color(0.85, 0.62, 0.20, 0.45) # Dec 16: gold inner glow, never purple
 	sb.shadow_size = 10
 	card.add_theme_stylebox_override("panel", sb)
 	card.custom_minimum_size = Vector2(GRID_CARD_WIDTH, 0)

@@ -18,7 +18,7 @@ extends Node
 ##     emits. A real load failure (no fill) falls back to the labelled
 ##     simulated ad, which still earns; a stale load failure is ignored.
 ##   * Interstitial cadence: every 3rd match only (counters 1, 2, 4, 5
-##     blocked; 3 and 6 allowed), never before registration; a real
+##     blocked; 3 and 6 allowed), guests included Dec 18; a real
 ##     load failure falls back to the labelled simulated interstitial.
 ##   * Chrome: close X ALWAYS visible (t=0 and mid-ad), skip gated 5 s
 ##     then tappable, progress bar + countdown badge + mute + info
@@ -143,19 +143,21 @@ func _scan_ids_in_dir(path: String, regex: RegEx, found: Array, exts: Array) -> 
 
 # ------------------------------------------- rewarded: grant only on earned
 func _test_rewarded_grant_only_on_earned() -> void:
-	# Gate: no account -> the request fails, nothing is earned.
+	# Dec 18: guest (no linked Gmail) watches ads too — earns.
 	Save.account_gmail = ""
 	Save.save()
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0 # >1.5s since last tap (double-tap guard)
 	Ads.show_rewarded("coins")
-	await get_tree().create_timer(0.2).timeout
-	_check("v10 rewarded: blocked before registration (no grant)", _failed_sig and not _earned)
+	var guest_got := await _wait_for(func() -> bool: return _earned or _failed_sig, 5.0)
+	_check("v10 rewarded: guest earns (Dec 18)", guest_got and _earned and not _failed_sig)
 	Save.account_gmail = "test.player@gmail.com"
 	Save.save()
 	# Show is not a grant: nothing earned while the ad is still playing.
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0 # >1.5s since last tap (double-tap guard)
 	Ads.show_rewarded("coins")
 	await get_tree().create_timer(0.3).timeout
 	_check("v10 rewarded: showing the ad grants nothing yet", not _earned and not _failed_sig)
@@ -164,6 +166,7 @@ func _test_rewarded_grant_only_on_earned() -> void:
 	# Early close: the ad fails, nothing is earned.
 	_earned = false
 	_failed_sig = false
+	Ads._last_rewarded_msec = 0 # >1.5s since last tap (double-tap guard)
 	Ads.show_rewarded("coins")
 	var chrome := _find_chrome()
 	_check("v10 rewarded: simulated ad shows its chrome", chrome != null)
@@ -242,29 +245,39 @@ func _test_rewarded_grant_only_on_earned() -> void:
 func _test_interstitial_cadence() -> void:
 	_check("v10 interstitial: every-3rd-matches cadence", AdsConfig.INTERSTITIAL_EVERY_N_MATCHES == 3)
 	Save.interstitial_counter = 1
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: blocked after 1 match", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 2
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: blocked after 2 matches", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 4
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: blocked after 4 matches (not a 3rd)", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 5
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: blocked after 5 matches", not Ads.maybe_show_interstitial())
 	Save.interstitial_counter = 3
 	_interstitial_closed = false
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: allowed after 3 matches", Ads.maybe_show_interstitial())
 	_check("v10 interstitial: 3rd-match ad shows the chrome", _find_chrome() != null)
 	var done := await _wait_for(func() -> bool: return _interstitial_closed, 5.0)
 	_check("v10 interstitial: 3rd-match ad closes", done)
 	Save.interstitial_counter = 6
 	_interstitial_closed = false
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
 	_check("v10 interstitial: allowed again after 6 matches", Ads.maybe_show_interstitial())
 	done = await _wait_for(func() -> bool: return _interstitial_closed, 5.0)
 	_check("v10 interstitial: 6th-match ad closes", done)
-	# Gate: never before registration.
+	# Dec 18: guest interstitial follows the same cadence.
 	Save.account_gmail = ""
 	Save.save()
 	Save.interstitial_counter = 3
-	_check("v10 interstitial: blocked before registration", not Ads.maybe_show_interstitial())
+	_interstitial_closed = false
+	Ads._last_interstitial_msec = 0 # >1.5s since last ad (double-tap guard)
+	_check("v10 interstitial: guest allowed at cadence (Dec 18)", Ads.maybe_show_interstitial())
+	done = await _wait_for(func() -> bool: return _interstitial_closed, 5.0)
+	_check("v10 interstitial: guest ad closes", done)
 	Save.account_gmail = "test.player@gmail.com"
 	Save.save()
 	# v10: no fill on the REAL path falls back to the labelled

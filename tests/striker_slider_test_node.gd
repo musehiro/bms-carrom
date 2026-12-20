@@ -2,10 +2,10 @@ extends Node
 
 ## Striker slider test (2026-11-30, user request): a long horizontal
 ## wooden track + circular handle directly under the board — drag the
-## handle or tap the track to slide the striker left/right along the
-## baseline. The slider drives the SAME positioning path as the board
-## drag, stays in sync both ways, clamps to the baseline ends, and is
-## live only on the local player's turn.
+## handle to slide the striker left/right along the baseline.
+## Dec 18: the slider is the ONLY side-to-side positioning (no
+## board drag, no tap jump — relative drag), clamps to the
+## baseline ends, live only on the local player's turn.
 ## Run headless: godot --headless --path . res://tests/striker_slider_test.tscn
 ## Exit 0 = all pass, 1 = any fail.
 
@@ -131,10 +131,12 @@ func _run() -> void:
 	# around 26 px), and _input keeps a started drag alive even off
 	# the strip (drift proof lives in the v8.5 suite, S7). The old
 	# bottom panel is gone — the ad bar sits where it was.
-	_check("t1: slider strip sits at y 968..1118", slider.offset_top == 968.0 and slider.offset_bottom == 1118.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
-	_check("t1: slider top clears the board shadow (~967)", slider.offset_top > 967.0, str(slider.offset_top))
+	# Dec 17 fix 4 strip fits the free band: board bottom 1010,
+	# power top 1126 -> strip 1016..1120 at design height.
+	_check("t1: slider strip sits at y 1016..1120", slider.offset_top == 1016.0 and slider.offset_bottom == 1120.0, "top=%s bottom=%s" % [str(slider.offset_top), str(slider.offset_bottom)])
+	_check("t1: slider top clears the board bottom (1010)", slider.offset_top > 1010.0, str(slider.offset_top))
 	_check("t1: slider bottom clears the power bar top (1126)", slider.offset_bottom < 1126.0, str(slider.offset_bottom))
-	_check("t1: slider strip is 150 px tall (thicker than the old 110)", slider.offset_bottom - slider.offset_top == 150.0, str(slider.offset_bottom - slider.offset_top))
+	_check("t1: slider strip fills the free band (>=100 px)", slider.offset_bottom - slider.offset_top >= 100.0, str(slider.offset_bottom - slider.offset_top))
 	_check("t1: no bottom player panel exists any more (v10.1)", m.get("_my_panel") == null)
 	_check("t1: small ad bar sits where the panel was", m.get("_ad_bar") != null)
 	# ---- T2: slider moves the striker (local turn) ----
@@ -146,25 +148,24 @@ func _run() -> void:
 	_check("t2: value 1 -> striker at the right end (554)", _approx(float(m._striker["pos"].x), 554.0) and _approx(float(m._striker["pos"].y), base_y), str(m._striker["pos"]))
 	m._on_slider_value(0.25)
 	_check("t2: value 0.25 -> striker at x 263", _approx(float(m._striker["pos"].x), 263.0), str(m._striker["pos"]))
-	# Through the control itself (tap the track / drag the handle):
+	# _set_from_x unit mapping (real input is relative drag, t9):
 	slider._set_from_x(StrikerSlider.TRACK_LEFT)
-	_check("t2: tap track left end -> value 0 + striker at 166", slider.value == 0.0 and _approx(float(m._striker["pos"].x), 166.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
+	_check("t2: set-from-x left end -> value 0 + striker at 166", slider.value == 0.0 and _approx(float(m._striker["pos"].x), 166.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
 	slider._set_from_x(StrikerSlider.TRACK_RIGHT)
-	_check("t2: tap track right end -> value 1 + striker at 554", slider.value == 1.0 and _approx(float(m._striker["pos"].x), 554.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
+	_check("t2: set-from-x right end -> value 1 + striker at 554", slider.value == 1.0 and _approx(float(m._striker["pos"].x), 554.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
 	slider._set_from_x(360.0)
-	_check("t2: tap track middle -> value 0.5 + striker at 360", _approx(slider.value, 0.5) and _approx(float(m._striker["pos"].x), 360.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
+	_check("t2: set-from-x middle -> value 0.5 + striker at 360", _approx(slider.value, 0.5) and _approx(float(m._striker["pos"].x), 360.0), "v=%s x=%s" % [str(slider.value), str(m._striker["pos"].x)])
 	# ---- T3: two-way sync (striker moved another way moves the handle) ----
 	m._slide_striker_to(0.75)
 	m._sync_slider_to_striker()
 	_check("t3: slide helper to 0.75 -> handle follows (0.75)", _approx(slider.value, 0.75), str(slider.value))
-	# Board-drag path: a slide drag moves the striker AND the handle.
-	m._dragging = true
-	m._drag_mode = "slide"
-	m._press_pos = Vector2(360, base_y)
-	m._handle_drag(Vector2(300, base_y))
-	m._dragging = false
-	_check("t3: board slide drag moves the striker to x 300", _approx(float(m._striker["pos"].x), 300.0), str(m._striker["pos"]))
-	_check("t3: board slide drag moves the handle too (~0.345)", _approx(slider.value, (300.0 - 166.0) / 388.0, 0.01), str(slider.value))
+	# Dec 18 slider-only: a board drag NEVER positions the disc.
+	var x_t3 := float(m._striker["pos"].x)
+	m._unhandled_input(_touch(m._to_screen_pos(Vector2(500, base_y)), true))
+	m._unhandled_input(_sdrag(m._to_screen_pos(Vector2(300, base_y))))
+	m._unhandled_input(_touch(m._to_screen_pos(Vector2(300, base_y)), false))
+	_check("t3: board drag does not move the striker", _approx(float(m._striker["pos"].x), x_t3), str(m._striker["pos"]))
+	_check("t3: handle stays synced (0.75)", _approx(slider.value, 0.75, 0.01), str(slider.value))
 	# ---- T4: ends clamp, never past the baseline ----
 	m._slide_striker_to(-0.5)
 	_check("t4: slide below 0 clamps to the left end (166)", _approx(float(m._striker["pos"].x), 166.0), str(m._striker["pos"]))
@@ -237,6 +238,7 @@ func _run() -> void:
 		# Local shot resolves with nothing pocketed (the path
 		# _physics_process takes when the pieces stop: phase
 		# "settling", then _resolve_shot). Turn passes to the bot.
+		m8.is_break = false # mid-game resolve (break retry law is separate)
 		m8.phase = "settling"
 		m8._resolve_shot()
 		_check("t8: after local shot resolves, turn passed to opponent", int(m8.rules_state["turn"]) == 1, str(m8.rules_state["turn"]))
@@ -250,8 +252,9 @@ func _run() -> void:
 		_check("t8: LOCAL TURN AGAIN -> slider enabled (v5: stuck disabled)", slider8.slider_disabled == false, "disabled=%s" % str(slider8.slider_disabled))
 		# And it really moves the striker now (the user's complaint).
 		slider8._gui_input(_touch(Vector2(500, 26), true))
-		slider8._gui_input(_touch(Vector2(500, 26), false))
-		_check("t8: tap the track on the fresh turn moves the striker (~478)", _approx(float(m8._striker["pos"].x), 478.0), str(m8._striker["pos"]))
+		slider8._input(_sdrag(Vector2(640, 26)))
+		slider8._input(_touch(Vector2(640, 26), false))
+		_check("t8: drag the slider on the fresh turn moves the striker (~478)", _approx(float(m8._striker["pos"].x), 478.0), str(m8._striker["pos"]))
 	m8.queue_free()
 	# ---- T9: REAL input handlers on the live nodes (no internal
 	# setters). Real InputEventScreenTouch / InputEventScreenDrag /
@@ -262,10 +265,13 @@ func _run() -> void:
 	m._slide_striker_to(0.5)
 	m._sync_slider_to_striker()
 	var cy := StrikerSlider.TRACK_Y_LOCAL # local y of the track centre inside the strip (v8.5: 50)
-	# Touch tap on the track at screen x 500 -> value ~0.804, x ~478.
+	# Dec 18: press on the track never jumps; relative drag from
+	# the press point moves the disc by the finger travel.
 	slider._gui_input(_touch(Vector2(500, cy), true))
-	slider._gui_input(_touch(Vector2(500, cy), false))
-	_check("t9: touch tap on track -> striker to x ~478", _approx(float(m._striker["pos"].x), 478.0) and _approx(slider.value, 0.804, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
+	_check("t9: touch press on track does not jump", _approx(float(m._striker["pos"].x), 360.0), str(m._striker["pos"]))
+	slider._input(_sdrag(Vector2(640, cy)))
+	slider._input(_touch(Vector2(640, cy), false))
+	_check("t9: relative touch drag -> striker to x ~478", _approx(float(m._striker["pos"].x), 478.0) and _approx(slider.value, 0.804, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
 	# Touch drag on the handle: press on it, drag to screen x 200.
 	var hx: float = StrikerSlider.TRACK_LEFT + float(slider.value) * (StrikerSlider.TRACK_RIGHT - StrikerSlider.TRACK_LEFT)
 	slider._gui_input(_touch(Vector2(hx, cy), true))
@@ -276,7 +282,7 @@ func _run() -> void:
 	slider._gui_input(_mbtn(Vector2(550, cy), true))
 	slider._gui_input(_mmotion(Vector2(250, cy)))
 	slider._gui_input(_mbtn(Vector2(250, cy), false))
-	_check("t9: mouse drag on track -> striker to x ~267", _approx(float(m._striker["pos"].x), 267.0) and _approx(slider.value, 0.261, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
+	_check("t9: mouse relative drag -> striker clamped at left end", _approx(float(m._striker["pos"].x), 166.0) and _approx(slider.value, 0.0, 0.01), "x=%s v=%s" % [str(m._striker["pos"].x), str(slider.value)])
 	# Disabled slider ignores a real touch press outright.
 	m.rules_state["turn"] = 1
 	m._refresh_slider_state()
@@ -284,26 +290,28 @@ func _run() -> void:
 	slider._gui_input(_touch(Vector2(500, cy), true))
 	slider._gui_input(_touch(Vector2(500, cy), false))
 	_check("t9: disabled slider ignores the touch (striker unmoved)", _approx(float(m._striker["pos"].x), x_before_t9), str(m._striker["pos"]))
-	# Two-way sync, board -> slider, through the REAL _unhandled_input
-	# handler: press on the striker, drag along the baseline to 300.
+	# Dec 18 slider-only through the REAL _unhandled_input handler:
+	# press on the disc, drag sideways = aim, disc/handle unmoved.
 	_force_local_turn(m)
 	m._slide_striker_to(0.5)
 	m._sync_slider_to_striker()
 	var spos: Vector2 = m._striker["pos"]
-	m._unhandled_input(_touch(spos, true))
-	m._unhandled_input(_sdrag(Vector2(300, spos.y)))
-	m._unhandled_input(_touch(Vector2(300, spos.y), false))
-	_check("t9: board drag via _unhandled_input moves the striker to 300", _approx(float(m._striker["pos"].x), 300.0), str(m._striker["pos"]))
-	_check("t9: board drag moves the handle too (~0.345)", _approx(slider.value, 0.345, 0.01), str(slider.value))
-	# 4p side seat through the real handler as well: tap the track.
+	m._unhandled_input(_touch(m._to_screen_pos(spos), true))
+	m._unhandled_input(_sdrag(m._to_screen_pos(Vector2(300, spos.y))))
+	_check("t9: board drag via _unhandled_input aims, disc unmoved", m._drag_mode == "aim" and _approx(float(m._striker["pos"].x), spos.x), "%s %s" % [m._drag_mode, str(m._striker["pos"])])
+	_check("t9: handle stays synced (0.5)", _approx(slider.value, 0.5, 0.01), str(slider.value))
+	m._unhandled_input(_sdrag(m._to_screen_pos(spos)))
+	m._unhandled_input(_touch(m._to_screen_pos(spos), false))
+	# 4p side seat through the real handler as well.
 	if slider4 != null:
 		m4.rules_state["turn"] = 2
 		m4.phase = "place"
 		m4._place_striker_for_turn()
 		m4._refresh_slider_state()
-		slider4._gui_input(_touch(Vector2(500, cy), true))
-		slider4._gui_input(_touch(Vector2(500, cy), false))
-		_check("t9: 4p side seat tap -> striker at y ~708, x 151", _approx(float(m4._striker["pos"].y), 708.0) and _approx(float(m4._striker["pos"].x), 151.0), str(m4._striker["pos"]))
+		slider4._gui_input(_touch(Vector2(360, cy), true))
+		slider4._input(_sdrag(Vector2(500, cy)))
+		slider4._input(_touch(Vector2(500, cy), false))
+		_check("t9: 4p side seat slider drag -> striker at y ~708, x 151", _approx(float(m4._striker["pos"].y), 708.0) and _approx(float(m4._striker["pos"].x), 151.0), str(m4._striker["pos"]))
 	m.queue_free()
 	m4.queue_free()
 	_finish()

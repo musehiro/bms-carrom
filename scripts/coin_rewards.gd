@@ -98,7 +98,9 @@ func setup(pot_amount: int) -> void:
 	UiKit.full_rect(center)
 	add_child(center)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 0)
+	# Dec 17 popup-width audit: never wider than the canvas.
+	panel.custom_minimum_size = Vector2(
+		minf(640.0, get_viewport_rect().size.x - 36.0), 0)
 	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
@@ -204,6 +206,14 @@ func setup(pot_amount: int) -> void:
 	back_button.custom_minimum_size = Vector2(72, 56)
 	back_button.pressed.connect(_on_back_pressed)
 	bottom.add_child(back_button)
+	# Dec 16 polish: smooth fade-in + gentle gold twinkles over the
+	# popup (capped, code-drawn, stops while hidden).
+	PolishFx.fade_in(self)
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0:
+		vp = Vector2(720, 1280)
+	PolishFx.sparkles(self, Rect2(vp * Vector2(0.08, 0.22),
+		vp * Vector2(0.84, 0.5)), PolishFx.GOLD, 12, 11)
 
 func _segment_style(index: int, highlighted: bool) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -287,6 +297,10 @@ func _land_on(index: int, show_ad: bool) -> void:
 	bonus_value_label.text = "+◉ %d" % bonus_coins
 	state = "landed"
 	status_label.text = "Bonus ◉ %d — watch the ad to collect it!" % bonus_coins
+	# Dec 16 polish: celebration burst where the wheel landed.
+	if is_inside_tree() and collect_button != null:
+		PolishFx.burst(self, collect_button.get_global_rect().get_center()
+			- get_global_rect().position, PolishFx.GOLD, 22)
 	if show_ad:
 		Ads.show_rewarded(REWARDED_REASON)
 
@@ -312,6 +326,10 @@ func on_ad_earned(_simulated: bool) -> void:
 	collect_button.text = "Collected!"
 	collect_button.disabled = true
 	status_label.text = "Collected! +◉ %d coins!" % granted_coins
+	# Dec 16 polish: bigger burst on the actual grant.
+	if is_inside_tree() and collect_button != null:
+		PolishFx.burst(self, collect_button.get_global_rect().get_center()
+			- get_global_rect().position, PolishFx.GOLD, PolishFx.MAX_BURST)
 	_close_timer = Timer.new()
 	_close_timer.wait_time = 1.0
 	_close_timer.one_shot = true

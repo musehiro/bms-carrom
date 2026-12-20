@@ -80,6 +80,14 @@ var _presence_busy := false
 ## otherwise spam the log every 30 s. True at start (no failure yet).
 var _presence_last_ok := true
 
+## Dec 19 night crash-again (user: only needed/visible things
+## run, no background running): while a match screen is alive
+## the invite/group polls and realtime reconnect attempts pause
+## — an invite must never interrupt a match anyway, and the 2 s
+## fallback poll + HTTP churn is pure load on a low-end phone
+## mid-game. The 30 s presence heartbeat keeps running so
+## friends still see "in_match". MatchScreen sets/clears this.
+var match_active := false
 var _poll_timer := 0.0
 var _incoming_timer := 0.0
 var _incoming_busy := false
@@ -108,6 +116,8 @@ func _process(delta: float) -> void:
 	if _presence_timer >= PRESENCE_HEARTBEAT_SECONDS and not _presence_busy:
 		_presence_timer = 0.0
 		_heartbeat_presence_async()
+	if match_active:
+		return # Dec 19 night: no invite/group polling mid-match
 	# B4 incoming-invite poll (see incoming_poll_interval_seconds):
 	# 30 s backstop while Realtime is healthy, 2 s fallback while it
 	# is down. Runs on every frame, NOT behind the group-poll

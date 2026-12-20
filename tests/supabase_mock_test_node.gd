@@ -11,13 +11,10 @@ extends Node
 ##   second player seeded -> search (name only, no Gmail in results)
 ##   -> 2p invite send -> accept -> 4p group send -> all accept ->
 ##   group ready -> Realtime: connect + invite broadcast arrives in
-##   Friends.incoming -> Google loopback: begin_google_sign_in +
-##   GET /callback?code=TESTCODE -> google_finished ok, Gmail linked.
-##   Google deep link: begin + write user://auth_callback.txt with the
-##   custom-scheme URI -> google_finished ok (file path). Google paste:
-##   begin + finish_google_with_pasted_code(full URL / bare code) ->
-##   google_finished ok. The Google flow needs NO google_client_id
-##   (the mock config sets it to "").
+##   Friends.incoming -> native Google sign-in (mock plugin) ->
+##   google_finished ok, Gmail linked, local progress kept. Native
+##   Facebook sign-in/link the same way (mock plugin). Dec 17, 2026:
+##   the browser loopback/deep-link/paste paths are DELETED.
 ##   Session persistence (v11): OTP sign-in persists its tokens ->
 ##   simulated restart (in-memory session cleared) restores the
 ##   session with ROTATED tokens -> bad refresh token fails, needs
@@ -46,39 +43,41 @@ var _count_server: TCPServer = null # retry test: accepts + instantly drops
 var _count_accepted := 0 # connections the counting server has taken
 var _counting := false # drain the counting server in _process while set
 
-## Mock native Google plugin (v7): stands in for the real
-## GodotGoogleSignIn plugin (same signIn + signals). The ID token is
+## Mock native Google plugin: stands in for the real
+## BmsNativeLogin plugin (same googleSignIn + signals). The ID token is
 ## "IDTOKEN-<email>" — the mock server accepts that as the id_token
 ## grant. The token/email/name are configurable so the test can sign
 ## in as the account that already has a cloud profile.
 class MockGooglePlugin:
 	extends RefCounted
-	signal signInSucceeded(id_token: String, email: String, display_name: String)
-	signal signInFailed(message: String)
-	signal signInCancelled
+	signal googleSucceeded(id_token: String, email: String, display_name: String)
+	signal googleFailed(message: String)
+	signal googleCancelled
 	var mode := "success" # success | cancel | fail | deferred
 	var token := "IDTOKEN-google-user@gmail.com"
 	var email := "google-user@gmail.com"
 	var display_name := "Google User"
 	var last_client_id := ""
 	var calls := 0
-	func signIn(server_client_id: String) -> void:
+	func googleSignIn(server_client_id: String, hashed_nonce: String = "") -> void:
 		calls += 1
 		last_client_id = server_client_id
 		match mode:
 			"success":
-				signInSucceeded.emit(token, email, display_name)
+				googleSucceeded.emit(token, email, display_name)
 			"cancel":
-				signInCancelled.emit()
+				googleCancelled.emit()
 			"fail":
-				signInFailed.emit("No Google account on this device.")
+				googleFailed.emit("No Google account on this device.")
 			"deferred":
 				# Answer on the next frame, like a real chooser the
 				# player takes a moment to pick from — the dedup test
 				# needs a window where the chooser is still showing.
 				call_deferred("_emit_success")
+	func cancelGoogle() -> void:
+		pass
 	func _emit_success() -> void:
-		signInSucceeded.emit(token, email, display_name)
+		googleSucceeded.emit(token, email, display_name)
 
 func _ready() -> void:
 	_run()
@@ -200,20 +199,13 @@ func _run() -> void:
 	# --- OTP: send, resend, wrong code, right code ---
 	var sent := await Accounts.request_login_code("test.player@gmail.com")
 	_check("mock: OTP code sent", bool(sent.get("ok", false)))
-	# L5: resending reuses the pending OTP-link verifier — a fresh one
-	# would silently kill the first email's "Sign in" link.
-	var v1 := Accounts.pending_return_verifier()
 	var sent_again := await Accounts.request_login_code("test.player@gmail.com")
-	_check("mock: resend reuses the pending OTP verifier", bool(sent_again.get("ok", false)) and v1 != "" and Accounts.pending_return_verifier() == v1)
+	_check("mock: OTP resend sends a fresh code (code-only, no link)", bool(sent_again.get("ok", false)))
 	var wrong := await Accounts.verify_code_and_login("test.player@gmail.com", "000000", true)
 	_check("mock: wrong code rejected", not bool(wrong.get("ok", false)))
 	var right := await Accounts.verify_code_and_login("test.player@gmail.com", "123456", true)
 	_check("mock: right code verifies and creates the cloud profile", bool(right.get("ok", false)) and Accounts.is_verified())
-	# v10 regression: verifying the code ends the OTP-link pending
-	# return (loopback listener) — otherwise a later Google sign-in
-	# is told one is "already in flight" and its callback completes
-	# as an OTP-link return (wrong signal, wrong PKCE verifier).
-	_check("mock: OTP verify ends the pending return", not Accounts.is_return_pending())
+	_check("mock: OTP verify leaves no login pending", not Accounts.is_login_pending())
 	_check("mock: account id is now the Supabase user id", Save.account_id == Supabase.user_id and Save.account_id != "")
 	# v11 session persistence: the OTP sign-in persisted its session.
 	_check("mock: OTP sign-in persisted the session tokens", Save.session_refresh_token != "" and Save.session_access_token != "" and Supabase.refresh_token == Save.session_refresh_token)
@@ -235,25 +227,16 @@ func _run() -> void:
 	_check("mock: OTP code re-sent for the leading-zero check", bool(sent_lz.get("ok", false)))
 	var lz := await Accounts.verify_code_and_login("test.player@gmail.com", "012345", false)
 	_check("mock: code with a leading zero verifies (string, never int)", bool(lz.get("ok", false)) and Save.coins == 1000)
-	# --- Auth fix (2026-11-27): Google off + OTP redirect fallback ---
-	# Google disabled (new project): begin refuses fast — no browser
-	# opens, so the player never sees GoTrue's 400 "Unsupported
-	# provider" page. Re-enable right away: the Google loopback tests
-	# below need it on.
+	# --- Google off: begin refuses fast, no browser opens ---
 	Supabase.google_enabled = false
 	_check("mock: Google sign-in refuses fast while the provider is off", not Accounts.begin_google_sign_in())
 	Supabase.google_enabled = true
-	# OTP redirect rejected (fresh project, no Redirect URLs
-	# allow-listed): the code-only retry still sends the code, starts
-	# NO return listener (no magic link will come back), and the code
-	# verifies. The flag is turned off again right after.
-	await _set_otp_redirect_fail(true)
+	# OTP is code-only now (no magic-link redirect to reject).
 	var sent_fb := await Accounts.request_login_code("test.player@gmail.com")
-	_check("mock: OTP sent via the code-only fallback", bool(sent_fb.get("ok", false)))
-	_check("mock: fallback starts no return listener", not Accounts.is_return_pending())
+	_check("mock: OTP sent code-only", bool(sent_fb.get("ok", false)))
+	_check("mock: code-only OTP starts no login pending", not Accounts.is_login_pending())
 	var right_fb := await Accounts.verify_code_and_login("test.player@gmail.com", "123456", false)
-	_check("mock: fallback code verifies", bool(right_fb.get("ok", false)))
-	await _set_otp_redirect_fail(false)
+	_check("mock: code-only OTP verifies", bool(right_fb.get("ok", false)))
 	# --- Second player + search (name only) ---
 	var p2 := SupabaseClient.profile_row("user-nimal", "nimal@gmail.com", "Nimal Perera", 1500, 1200, 10, 6, 3, 2, ["classic"], ["classic"], "classic", "classic")
 	var up2 := await Supabase.upsert_profile(p2)
@@ -519,66 +502,31 @@ func _run() -> void:
 	_check("mock: live invite created", bool(live_sent.get("ok", false)))
 	var arrived := await _wait_for_condition(func() -> bool: return Friends.pending_count() > 0, 5.0)
 	_check("mock: Realtime invite arrived in the invite box", arrived)
-	# --- Google loopback: begin sign-in, fake the browser callback ---
-	var started := Accounts.begin_google_sign_in()
-	_check("mock: Google loopback server started", started)
-	if started:
-		var http := HTTPRequest.new()
-		add_child(http)
-		http.request("http://127.0.0.1:8765/callback?code=TESTCODE")
-		var gok := await _wait_for_signal(Accounts.google_finished, 5.0)
-		_check("mock: Google sign-in finished via loopback", gok)
-		_check("mock: Google Gmail linked", Save.account_gmail == "google-user@gmail.com" and Accounts.is_verified())
-		http.queue_free()
-	# --- Google deep link: begin, then the native side writes the file ---
-	var started2 := Accounts.begin_google_sign_in()
-	_check("mock: Google deep-link flow started (no client id)", started2)
-	if started2:
-		var f := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
-		f.store_string("com.musehiro.carrom://auth-callback?code=TESTCODE&state=x")
-		f.close()
-		var gok2 := await _wait_for_signal(Accounts.google_finished, 5.0)
-		_check("mock: Google sign-in finished via deep-link file", gok2)
-		_check("mock: deep-link Gmail linked", Save.account_gmail == "google-user@gmail.com" and Accounts.is_verified())
-	# --- Google paste-code fallback: full URL, then a bare code ---
-	var started3 := Accounts.begin_google_sign_in()
-	_check("mock: Google paste flow started", started3)
-	if started3:
-		var pasted := Accounts.finish_google_with_pasted_code("com.musehiro.carrom://auth-callback?code=TESTCODE&state=x")
-		_check("mock: paste-code accepted while pending", pasted)
-		var gok3 := await _wait_for_signal(Accounts.google_finished, 5.0)
-		_check("mock: Google sign-in finished via pasted URL", gok3)
-	var started4 := Accounts.begin_google_sign_in()
-	_check("mock: Google bare-code flow started", started4)
-	if started4:
-		var pasted4 := Accounts.finish_google_with_pasted_code("TESTCODE")
-		_check("mock: bare code accepted while pending", pasted4)
-		var gok4 := await _wait_for_signal(Accounts.google_finished, 5.0)
-		_check("mock: Google sign-in finished via pasted bare code", gok4)
-	# --- Google paste with nothing pending is refused ---
-	var pasted5 := Accounts.finish_google_with_pasted_code("TESTCODE")
-	_check("mock: paste-code refused when nothing is pending", not pasted5)
+	# --- Dec 17, 2026: NO browser Google path. Without a native
+	# plugin/client id the tap refuses — it never opens a browser.
+	_check("mock: Google sign-in refuses with no native path (no browser fallback)", not Accounts.begin_google_sign_in())
+	_check("mock: refused Google tap leaves nothing pending", not Accounts.is_login_pending())
 	# --- v7 native Google sign-in: the in-app chooser, no browser ---
-	# The mock plugin stands in for the real GodotGoogleSignIn plugin
-	# (same signIn + signals); the mock server accepts the test ID
+	# The mock plugin stands in for the real BmsNativeLogin plugin
+	# (same googleSignIn + signals); the mock server accepts the test ID
 	# token "IDTOKEN-<email>" as the id_token grant. The native path
-	# must claim/restore exactly like the browser path — and must
+	# must claim/restore the profile — and must
 	# NEVER wipe the existing account: give the local profile NEWER
 	# progress first (coins 2500 > the cloud's 1000), sign in natively
 	# as the same Gmail, and prove the local progress wins and lands
 	# in the cloud (no reset to 1000, no sign-out anywhere).
 	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
 	var native_mock := MockGooglePlugin.new()
-	Accounts.set_google_signin_test_plugin(native_mock)
+	Accounts.set_native_login_test_plugin(native_mock)
 	_check("mock: native chooser is available with a client id", Accounts.native_google_available())
 	# The id_token grant itself (Supabase client level): a good token
 	# returns a session, a bad one fails with a real error, an empty
 	# one refuses without any network.
-	var idtok := await Supabase.sign_in_with_id_token("IDTOKEN-google-user@gmail.com")
+	var idtok := await Supabase.sign_in_with_id_token("google", "IDTOKEN-google-user@gmail.com")
 	_check("mock: id_token grant returns a session", bool(idtok.get("ok", false)) and Supabase.user_id != "" and Supabase.access_token != "")
-	var idbad := await Supabase.sign_in_with_id_token("NOT-A-TOKEN")
+	var idbad := await Supabase.sign_in_with_id_token("google", "NOT-A-TOKEN")
 	_check("mock: bad ID token fails with a real error", not bool(idbad.get("ok", false)) and String(idbad.get("error", "")) != "")
-	var idempty := await Supabase.sign_in_with_id_token("")
+	var idempty := await Supabase.sign_in_with_id_token("google", "")
 	_check("mock: empty ID token refuses fast", not bool(idempty.get("ok", false)))
 	# Local progress NEWER than the cloud: the native sign-in must
 	# keep it (last-write-wins) and push it up — the exact regression
@@ -591,13 +539,11 @@ func _run() -> void:
 	Save.account_synced_at = int(Time.get_unix_time_from_system()) - 60
 	Save.coins = 2500
 	Save.xp = 700
-	# v8.2: a unique local name — the loopback sections already made a
-	# google-user cloud row named "Test Player", and the upsert below
-	# would 409 on the lower(display_name) unique index (live + mock).
+	# A unique local name for the first native sign-in's claim.
 	Save.player_name = "Native Tester"
 	Save.save()
 	var nok := [false]
-	var nfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, nok)
+	var nfired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, nok)
 	_check("mock: native Google sign-in finished", nfired)
 	_check("mock: native Google sign-in succeeded", bool(nok[0]))
 	_check("mock: native plugin received the Web client id", native_mock.last_client_id == "test-web-client-id.apps.googleusercontent.com" and native_mock.calls == 1)
@@ -614,31 +560,28 @@ func _run() -> void:
 	# would be no chooser-showing window to dedup against at all.
 	native_mock.mode = "deferred"
 	native_mock.calls = 0
-	var dd1 := Accounts.begin_native_google_sign_in()
-	var dd2 := Accounts.begin_native_google_sign_in()
+	var dd1 := Accounts.begin_google_sign_in()
+	var dd2 := Accounts.begin_google_sign_in()
 	_check("mock: second native begin while one is showing does not restart the chooser", dd1 and dd2 and native_mock.calls == 1, str(native_mock.calls))
 	var ddok := await _wait_for_signal(Accounts.google_finished, 5.0)
 	_check("mock: deduped native sign-in still finishes", ddok)
 	_check("mock: deduped native sign-in kept the account", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
 	native_mock.mode = "success"
-	# --- v7 native: unavailable without a client id, browser fallback intact ---
+	# --- Native unavailable without a client id: refuse, no browser ---
 	Supabase.set_config(MOCK_URL, "test-anon-key", "")
-	_check("mock: native chooser refuses without a client id", not Accounts.native_google_available() and not Accounts.begin_native_google_sign_in())
-	var fb_started := Accounts.begin_google_sign_in()
-	_check("mock: browser fallback still starts without a client id", fb_started)
-	if fb_started:
-		Accounts.cancel_pending_return()
+	_check("mock: native chooser refuses without a client id", not Accounts.native_google_available() and not Accounts.begin_google_sign_in())
+	_check("mock: no browser fallback without a client id", not Accounts.is_login_pending())
 	# --- v7 native: cancel + failure surface, account untouched ---
 	Supabase.set_config(MOCK_URL, "test-anon-key", "test-web-client-id.apps.googleusercontent.com")
 	native_mock.mode = "cancel"
 	var cok := [false]
-	var cfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, cok)
+	var cfired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, cok)
 	_check("mock: native cancel finishes the signal", cfired)
 	_check("mock: native cancel reports failure, not success", not bool(cok[0]))
 	_check("mock: native cancel leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500 and Accounts.is_verified())
 	native_mock.mode = "fail"
 	var fok := [false]
-	var ffired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, fok)
+	var ffired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, fok)
 	_check("mock: native failure finishes the signal", ffired)
 	_check("mock: native failure reports failure, not success", not bool(fok[0]))
 	_check("mock: native failure leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
@@ -652,7 +595,7 @@ func _run() -> void:
 	native_mock.display_name = "Lookup Fail"
 	await _set_fail_profiles(true)
 	var lok := [false]
-	var lfired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, lok)
+	var lfired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, lok)
 	_check("mock v8.1: native sign-in with a failing profile lookup finishes", lfired)
 	_check("mock v8.1: failing profile lookup reports failure, not success", not bool(lok[0]))
 	_check("mock v8.1: failing lookup leaves the account alone", Save.account_gmail == "google-user@gmail.com" and Save.coins == 2500)
@@ -666,7 +609,7 @@ func _run() -> void:
 	# behaviours those checks pinned (existing-Gmail routing, the
 	# code row, the browser fallback after a failed native tap)
 	# no longer exist to test; the entry screen's own native-failure
-	# fallback is covered by v9_signin_mock S3. The clean local
+	# refusal is covered by v9_signin_mock. The clean local
 	# slate below is kept — the restore checks after this need it.
 	# A clean local slate first (no account): a fresh registration
 	# WOULD have succeeded if the routing had not fired. Session
@@ -682,7 +625,7 @@ func _run() -> void:
 	native_mock.email = "google-user@gmail.com"
 	native_mock.token = "IDTOKEN-google-user@gmail.com"
 	native_mock.display_name = "Google User"
-	Accounts.set_google_signin_test_plugin(null)
+	Accounts.set_native_login_test_plugin(null)
 	_check("mock: native chooser unavailable after the test plugin is cleared", not Accounts.native_google_available())
 	Supabase.set_config(MOCK_URL, "test-anon-key", "")
 	# --- v11 session restore: simulated restart (in-memory session
@@ -804,9 +747,9 @@ func _run() -> void:
 	native_mock.email = "link-user@gmail.com"
 	native_mock.token = "IDTOKEN-link-user@gmail.com"
 	native_mock.display_name = "Link User"
-	Accounts.set_google_signin_test_plugin(native_mock)
+	Accounts.set_native_login_test_plugin(native_mock)
 	var link_ok := [false]
-	var link_fired := await _begin_native_link_and_wait(Accounts.begin_native_google_link, 5.0, link_ok)
+	var link_fired := await _begin_native_link_and_wait(Accounts.begin_google_link, 5.0, link_ok)
 	_check("mock v8.2: native link finished", link_fired)
 	_check("mock v8.2: native link succeeded", bool(link_ok[0]))
 	_check("mock v8.2: link keeps the SAME user id (no new account)", Supabase.user_id == anon_uid)
@@ -828,43 +771,6 @@ func _run() -> void:
 	_check("mock v8.2: SIGN OUT shown once linked", home_link._sign_out_button.visible)
 	_check("mock v8.2: SIGN IN hidden once linked", not home_link._sign_in_button.visible)
 	home_link.queue_free()
-	# --- v8.2: Google LINK (browser PKCE) — same user id via the code ---
-	Accounts.sign_out()
-	Save.player_name = "Player"
-	Save.save()
-	var anon_b := await Accounts.ensure_anonymous_session()
-	_check("mock v8.2: anon session created for the browser link", bool(anon_b.get("ok", false)))
-	var anon_b_uid := Supabase.user_id
-	var claim_b := await Accounts.claim_display_name("Browser Hero")
-	_check("mock v8.2: anon claims a name before the browser link", bool(claim_b.get("ok", false)))
-	# The link authorize URL itself (GoTrue GET, skip_http_redirect).
-	var link_fetched := await Supabase.fetch_link_identity_url("test-verifier-xyz")
-	_check("mock v8.2: link authorize URL fetched", bool(link_fetched.get("ok", false)) and String(link_fetched.get("url", "")).contains("accounts.google.com"))
-	# --- v10.4: Facebook URLs — provider-aware builders, same PKCE shape ---
-	var fb_url := Supabase.facebook_authorize_url("https://qigrifiqtarjgklfxmfg.supabase.co", "test-verifier-xyz", "com.musehiro.carrom://auth-callback")
-	_check("mock v10.4: Facebook authorize URL uses provider=facebook", fb_url.contains("provider=facebook") and fb_url.contains("code_challenge=") and fb_url.contains("code_challenge_method=S256"), fb_url)
-	var fb_link_url := Supabase.link_identity_authorize_url("", "test-verifier-xyz", "com.musehiro.carrom://auth-callback", "facebook")
-	_check("mock v10.4: Facebook link authorize URL uses provider=facebook", fb_link_url.contains("provider=facebook") and fb_link_url.contains("skip_http_redirect=true"), fb_link_url)
-	var fb_link_fetched := await Supabase.fetch_link_identity_url("test-verifier-xyz", "facebook")
-	_check("mock v10.4: Facebook link authorize URL fetched", bool(fb_link_fetched.get("ok", false)) and String(fb_link_fetched.get("url", "")) != "")
-	var blink_seen := [false]
-	var blink_ok := [false]
-	var blink_cb := func(ok: bool, _m: String = "") -> void:
-		blink_seen[0] = true
-		blink_ok[0] = ok
-	Accounts.google_link_finished.connect(blink_cb)
-	var blink_started := await Accounts.begin_google_link()
-	_check("mock v8.2: browser link started", blink_started)
-	if blink_started:
-		var bf := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
-		bf.store_string("com.musehiro.carrom://auth-callback?code=LINKCODE-" + anon_b_uid + ":browserlink@gmail.com&state=x")
-		bf.close()
-		var blink_done := await _wait_for_condition(func() -> bool: return blink_seen[0], 5.0)
-		_check("mock v8.2: browser link finished via the callback file", blink_done)
-		_check("mock v8.2: browser link succeeded", bool(blink_ok[0]))
-		_check("mock v8.2: browser link keeps the SAME user id", Supabase.user_id == anon_b_uid)
-		_check("mock v8.2: browser link sets the Gmail", Save.account_gmail == "browserlink@gmail.com" and Accounts.is_verified())
-	Accounts.google_link_finished.disconnect(blink_cb)
 	# --- v8.2: already-linked Google identity -> plain error, anon kept ---
 	# Native first: the link seam makes the id_token grant 422.
 	Accounts.sign_out()
@@ -875,7 +781,7 @@ func _run() -> void:
 	var anon_al_uid := Supabase.user_id
 	var claim_al := await Accounts.claim_display_name("Already Linked")
 	_check("mock v8.2: anon claims a name before the already-linked test", bool(claim_al.get("ok", false)))
-	Accounts.set_google_signin_test_plugin(native_mock)
+	Accounts.set_native_login_test_plugin(native_mock)
 	native_mock.mode = "success"
 	native_mock.email = "someone-else@gmail.com"
 	native_mock.token = "IDTOKEN-someone-else@gmail.com"
@@ -889,7 +795,7 @@ func _run() -> void:
 		al_ok[0] = ok
 		al_msg[0] = msg
 	Accounts.google_link_finished.connect(al_cb)
-	var al_started := Accounts.begin_native_google_link()
+	var al_started := Accounts.begin_google_link()
 	_check("mock v8.2: already-linked native link started", al_started)
 	var al_done := await _wait_for_condition(func() -> bool: return al_seen[0], 5.0)
 	_check("mock v8.2: already-linked link finished", al_done)
@@ -902,25 +808,6 @@ func _run() -> void:
 	var al_rows := await Supabase._http(HTTPClient.METHOD_GET, "/rest/v1/profiles?id=eq." + anon_al_uid, {}, true)
 	var al_row: Dictionary = ((al_rows.get("data", []) as Array)[0] if (al_rows.get("data", []) as Array).size() == 1 else {})
 	_check("mock v8.2: already-linked wrote no Gmail to the anon row", not str(al_row.get("gmail", "")).contains("someone-else"), str(al_row.get("gmail", "")))
-	# Browser flavour: the LINKFAIL code 422s at the exchange, and the
-	# same already_linked outcome surfaces (same anon session kept).
-	var bl_seen := [false]
-	var bl_msg := [""]
-	var bl_cb := func(ok: bool, msg: String = "") -> void:
-		bl_seen[0] = true
-		bl_msg[0] = msg
-	Accounts.google_link_finished.connect(bl_cb)
-	var bl_started := await Accounts.begin_google_link()
-	_check("mock v8.2: browser already-linked flow started", bl_started)
-	if bl_started:
-		var blf := FileAccess.open(Supabase.AUTH_CALLBACK_FILE, FileAccess.WRITE)
-		blf.store_string("com.musehiro.carrom://auth-callback?code=LINKFAIL-x&state=x")
-		blf.close()
-		var bl_done := await _wait_for_condition(func() -> bool: return bl_seen[0], 5.0)
-		_check("mock v8.2: browser already-linked finished", bl_done)
-		_check("mock v8.2: browser already-linked message is already_linked", bl_msg[0] == "already_linked", bl_msg[0])
-		_check("mock v8.2: browser already-linked keeps the anon session", Accounts.is_anonymous() and Supabase.user_id == anon_al_uid)
-	Accounts.google_link_finished.disconnect(bl_cb)
 	# --- v8.2: restore — an anon player signs in as a returning Google
 	# player (Bm Sirimanna, 900 coins, level 3) and the CLOUD row wins
 	# unconditionally; the local anon progress is abandoned, never
@@ -935,9 +822,9 @@ func _run() -> void:
 	native_mock.email = "bmsirimanna@gmail.com"
 	native_mock.token = "IDTOKEN-bmsirimanna@gmail.com"
 	native_mock.display_name = "Bm Sirimanna"
-	Accounts.set_google_signin_test_plugin(native_mock)
+	Accounts.set_native_login_test_plugin(native_mock)
 	var bm_first_ok := [false]
-	var bm_first := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, bm_first_ok)
+	var bm_first := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, bm_first_ok)
 	_check("mock v8.2: first Bm sign-in finished", bm_first)
 	_check("mock v8.2: first Bm sign-in succeeded", bool(bm_first_ok[0]))
 	var bm_uid := Supabase.user_id
@@ -958,7 +845,7 @@ func _run() -> void:
 	var claim_r := await Accounts.claim_display_name("Anon Restore")
 	_check("mock v8.2: anon claims a name before restoring", bool(claim_r.get("ok", false)))
 	var bm_ok := [false]
-	var bm_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, bm_ok)
+	var bm_fired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, bm_ok)
 	_check("mock v8.2: Bm restore sign-in finished", bm_fired)
 	_check("mock v8.2: Bm restore sign-in succeeded", bool(bm_ok[0]))
 	_check("mock v8.2: cloud row wins — 900 coins restored", Save.coins == 900, str(Save.coins))
@@ -988,7 +875,7 @@ func _run() -> void:
 	native_mock.token = "IDTOKEN-first.time@gmail.com"
 	native_mock.display_name = "First Timer"
 	var ft_ok := [false]
-	var ft_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, ft_ok)
+	var ft_fired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, ft_ok)
 	_check("mock v8.2: first-time Google sign-in finished", ft_fired)
 	_check("mock v8.2: first-time Google sign-in succeeded", bool(ft_ok[0]))
 	_check("mock v8.2: first-time sign-in keeps the local coins", Save.coins == 2500)
@@ -1008,7 +895,7 @@ func _run() -> void:
 	native_mock.token = "IDTOKEN-collision@gmail.com"
 	native_mock.display_name = "Taken Name"
 	var col_ok := [false]
-	var col_fired := await _begin_native_and_wait(Accounts.begin_native_google_sign_in, 5.0, col_ok)
+	var col_fired := await _begin_native_and_wait(Accounts.begin_google_sign_in, 5.0, col_ok)
 	_check("mock v8.2: collision sign-in finished", col_fired)
 	_check("mock v8.2: collision sign-in still succeeds (link held, name pending)", bool(col_ok[0]))
 	_check("mock v8.2: collision leaves the suggestion for the name sheet", Accounts.link_name_suggestion == "Taken Name 2", Accounts.link_name_suggestion)

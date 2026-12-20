@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/dec18_shop_pay_verify_node.gd" id="1"]
+
+[node name="ShopPayVerify" type="Node"]
+script = ExtResource("1")

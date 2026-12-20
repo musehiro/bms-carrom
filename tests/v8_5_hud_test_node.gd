@@ -9,7 +9,8 @@ extends Node
 ##       whole row (AIM ON + pause) must fit INSIDE the 720 px
 ##       viewport, and a long name must clip in the TOP bar.
 ##   F4: player panels + scores — on each phone the owner's panel is
-##       on the RIGHT and the other player on the other side; under
+##       on the LEFT and the other player on the RIGHT (Dec 17 user
+##       reversed the old owner-right rule, screenshot 6415); under
 ##       EACH player their points/score number is visible to BOTH
 ##       players, updating live as pieces are pocketed, from the
 ##       SHARED rules state (synced), not local-only counts.
@@ -149,38 +150,38 @@ func _run() -> void:
 	_check("f3: aim toggle is second-to-last, pause last (t2 contract)", tog.get_index() == row.get_child_count() - 2 and pause_btn.get_index() == row.get_child_count() - 1, "idx=%d count=%d" % [tog.get_index(), row.get_child_count()])
 	var my_name: Label = m._my_top_name_label
 	_check("f3: owner name lives in the top bar now (clips there)", my_name != null and my_name.get_global_rect().end.x <= m._opp_panel.get_global_rect().end.x - 8.0, "" if my_name == null else str(my_name.get_global_rect()))
-	# ---- F4: panels — owner right, opponent left; score under each name.
+	# ---- F4: panels — owner LEFT, opponent right (Dec 17); score under each name.
 	var opp_name: Label = m._opp_panel.get_node("OppBox/OppTop/OppName")
 	var my_top_name: Label = m._my_top_name_label
 	var opp_r := opp_name.get_global_rect()
 	var my_r := my_top_name.get_global_rect()
 	print("[V85] opp name rect=", opp_r, " my-top name rect=", my_r)
-	_check("f4: opponent name is on the LEFT half", opp_r.get_center().x < 360.0, str(opp_r))
-	_check("f4: owner name is on the RIGHT half", my_r.get_center().x > 360.0, str(my_r))
-	_check("f4: owner block starts right of the opponent block", my_r.position.x > opp_r.position.x, "opp.x=%f my.x=%f" % [opp_r.position.x, my_r.position.x])
+	_check("f4: opponent name is on the RIGHT half", opp_r.get_center().x > 360.0, str(opp_r))
+	_check("f4: owner name is on the LEFT half", my_r.get_center().x < 360.0, str(my_r))
+	_check("f4: owner block starts left of the opponent block", my_r.position.x < opp_r.position.x, "opp.x=%f my.x=%f" % [opp_r.position.x, my_r.position.x])
 	_check("f4: top bar shows the right names", String(opp_name.text).begins_with("Arjun Mehta") and String(my_top_name.text) == "buddhika2", "opp=%s mine=%s" % [opp_name.text, my_top_name.text])
 	var opp_score: Label = m._opp_score_label
 	var my_score: Label = m._my_score_label
 	var opp_s_r := opp_score.get_global_rect()
 	var my_s_r := my_score.get_global_rect()
-	_check("f4: opponent score sits UNDER the opponent name", opp_s_r.position.y >= opp_r.end.y - 2.0 and opp_s_r.get_center().x < 360.0, "score=%s name=%s" % [str(opp_s_r), str(opp_r)])
-	_check("f4: owner score sits UNDER the owner name", my_s_r.position.y >= my_r.end.y - 2.0 and my_s_r.get_center().x > 360.0, "score=%s name=%s" % [str(my_s_r), str(my_r)])
-	_check("f4: both scores start at Points: 0", String(opp_score.text) == "Points: 0" and String(my_score.text) == "Points: 0", "opp=%s mine=%s" % [opp_score.text, my_score.text])
+	_check("f4: opponent score sits UNDER the opponent name", opp_s_r.position.y >= opp_r.end.y - 2.0 and opp_s_r.get_center().x > 360.0, "score=%s name=%s" % [str(opp_s_r), str(opp_r)])
+	_check("f4: owner score sits UNDER the owner name", my_s_r.position.y >= my_r.end.y - 2.0 and my_s_r.get_center().x < 360.0, "score=%s name=%s" % [str(my_s_r), str(my_r)])
+	_check("f4: both scores start at Points: 0", String(opp_score.text) == "0/9 coins · 0 pts" and String(my_score.text) == "0/9 coins · 0 pts", "opp=%s mine=%s" % [opp_score.text, my_score.text])
 	# ---- F4: scores update live from the SHARED rules state.
 	m.rules_state["pocketed"] = [3, 0]
 	m._update_hud()
-	_check("f4: my 3 pocketed coins read Points: 30", String(m._my_score_label.text) == "Points: 30", m._my_score_label.text)
-	_check("f4: opponent still Points: 0", String(m._opp_score_label.text) == "Points: 0", m._opp_score_label.text)
+	_check("f4: my 3 pocketed coins read Points: 30", String(m._my_score_label.text) == "3/9 coins · 30 pts", m._my_score_label.text)
+	_check("f4: opponent still Points: 0", String(m._opp_score_label.text) == "0/9 coins · 0 pts", m._opp_score_label.text)
 	m.rules_state["pocketed"] = [3, 2]
 	m._update_hud()
-	_check("f4: opponent 2 pocketed coins read Points: 20", String(m._opp_score_label.text) == "Points: 20", m._opp_score_label.text)
+	_check("f4: opponent 2 pocketed coins read Points: 20", String(m._opp_score_label.text) == "2/9 coins · 20 pts", m._opp_score_label.text)
 	m.rules_state["queen"] = "covered"
 	m.rules_state["queen_owner"] = 0
 	m._update_hud()
-	_check("f4: my covered queen adds +25 (Points: 55)", String(m._my_score_label.text) == "Points: 55", m._my_score_label.text)
+	_check("f4: my covered queen adds +25 (Points: 55)", String(m._my_score_label.text) == "3/9 coins · 55 pts", m._my_score_label.text)
 	m.rules_state["queen_owner"] = 1
 	m._update_hud()
-	_check("f4: opponent covering the queen moves the +25 to them", String(m._my_score_label.text) == "Points: 30" and String(m._opp_score_label.text) == "Points: 45", "mine=%s opp=%s" % [m._my_score_label.text, m._opp_score_label.text])
+	_check("f4: opponent covering the queen moves the +25 to them", String(m._my_score_label.text) == "3/9 coins · 30 pts" and String(m._opp_score_label.text) == "2/9 coins · 45 pts", "mine=%s opp=%s" % [m._my_score_label.text, m._opp_score_label.text])
 	# Pure helper, no UI: same numbers straight from MatchPoints.
 	var st := CarromRules.fresh_state(0, 2)
 	st["pocketed"] = [3, 2]
@@ -228,7 +229,7 @@ func _run() -> void:
 	m2.queue_free()
 	await _frames(3)
 	# ---- F4 mirror: the OTHER phone — its owner (Arjun) is on the
-	# RIGHT and buddhika2 on the LEFT, with the scores swapped.
+	# LEFT and buddhika2 on the RIGHT, with the scores swapped.
 	Save.player_name = "Arjun Mehta"
 	Save.coins = 950
 	Save.save()
@@ -242,10 +243,10 @@ func _run() -> void:
 	await _frames(2)
 	var opp3: Label = m3._opp_panel.get_node("OppBox/OppTop/OppName")
 	var my3: Label = m3._my_top_name_label
-	_check("f4 mirror: other phone shows buddhika2 on the LEFT", String(opp3.text) == "buddhika2" and opp3.get_global_rect().get_center().x < 360.0, "opp=%s rect=%s" % [opp3.text, str(opp3.get_global_rect())])
-	_check("f4 mirror: other phone shows its owner Arjun on the RIGHT", String(my3.text) == "Arjun Mehta" and my3.get_global_rect().get_center().x > 360.0, "mine=%s rect=%s" % [my3.text, str(my3.get_global_rect())])
-	_check("f4 mirror: other phone's owner score is Points: 20", String(m3._my_score_label.text) == "Points: 20", m3._my_score_label.text)
-	_check("f4 mirror: other phone sees buddhika2 at Points: 30", String(m3._opp_score_label.text) == "Points: 30", m3._opp_score_label.text)
+	_check("f4 mirror: other phone shows buddhika2 on the RIGHT", String(opp3.text) == "buddhika2" and opp3.get_global_rect().get_center().x > 360.0, "opp=%s rect=%s" % [opp3.text, str(opp3.get_global_rect())])
+	_check("f4 mirror: other phone shows its owner Arjun on the LEFT", String(my3.text) == "Arjun Mehta" and my3.get_global_rect().get_center().x < 360.0, "mine=%s rect=%s" % [my3.text, str(my3.get_global_rect())])
+	_check("f4 mirror: other phone's owner score is Points: 20", String(m3._my_score_label.text) == "2/9 coins · 20 pts", m3._my_score_label.text)
+	_check("f4 mirror: other phone sees buddhika2 at Points: 30", String(m3._opp_score_label.text) == "3/9 coins · 30 pts", m3._opp_score_label.text)
 	_check("f4: online PointsLine contract kept (starts Points: 0, visible)", m3._points_label != null and m3._points_label.visible and String(m3._points_label.text) == "Points: 0", "" if m3._points_label == null else m3._points_label.text)
 	m3.queue_free()
 	await _frames(3)
@@ -257,14 +258,14 @@ func _run() -> void:
 	m4.rules_state["pocketed"] = [2, 1]
 	m4._update_hud()
 	await _frames(2)
-	var s0: Label = m4._opp_panel.get_node_or_null("OppBox/OppTop/OppScore")
-	var s1: Label = m4._opp_panel.get_node_or_null("OppBox/OppRow1/OppScore1")
-	var s2: Label = m4._opp_panel.get_node_or_null("OppBox/OppRow2/OppScore2")
-	# Local seat 1: others are seats 0, 2, 3 in order — team 0 (20),
-	# team 0 (20), team 1 (10).
-	_check("f4 4p: top row score is the team score (Points: 20)", s0 != null and String(s0.text) == "Points: 20", "" if s0 == null else s0.text)
-	_check("f4 4p: row 1 score is the team score (Points: 20)", s1 != null and String(s1.text) == "Points: 20", "" if s1 == null else s1.text)
-	_check("f4 4p: row 2 score is the team score (Points: 10)", s2 != null and String(s2.text) == "Points: 10", "" if s2 == null else s2.text)
+	# Dec 19 grid slots [me, partner, opp, opp]: local seat 1, so
+	# seats 1, 3, 2, 0 — team 1 (10), team 1 (10), team 0 (20), team 0 (20).
+	var cell_scores: Array = []
+	for cell in m4._cells4:
+		cell_scores.append((cell["score"] as Label).text)
+	_check("f4 4p: my cell score is the team score (Points: 10)", cell_scores.size() == 4 and String(cell_scores[0]) == "Points: 10", str(cell_scores))
+	_check("f4 4p: partner cell score is the team score (Points: 10)", cell_scores.size() == 4 and String(cell_scores[1]) == "Points: 10", str(cell_scores))
+	_check("f4 4p: opponent cells show Points: 20", cell_scores.size() == 4 and String(cell_scores[2]) == "Points: 20" and String(cell_scores[3]) == "Points: 20", str(cell_scores))
 	m4.queue_free()
 	await _frames(3)
 	_finish()

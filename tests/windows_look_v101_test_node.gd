@@ -228,8 +228,8 @@ func _run() -> void:
 		_ribbon_title(pop["dim"]) != null and _ribbon_title(pop["dim"]).text == "ONLINE — CHOOSE YOUR STAKE")
 	_check("windows look stake picker: window panel is deep-red/gold",
 		_panel_bg(pop["dim"]).is_equal_approx(UiKit.WINDOW_BG))
-	_check("windows look stake picker: big amount display shows ◉ 0",
-		(pop["stake_amount_display"] as Label).text == "◉ 0")
+	_check("windows look stake picker: amount display starts empty (Dec 19)",
+		(pop["stake_amount_display"] as Label).text == "◉ —")
 	var edit := pop["stake_edit"] as LineEdit
 	edit.text = "500"
 	edit.text_changed.emit("500")
@@ -238,8 +238,10 @@ func _run() -> void:
 	_check("windows look stake picker: pot preview shows winner takes ◉ 1000",
 		(pop["pot_preview"] as Label).text.contains("◉ 1000"),
 		(pop["pot_preview"] as Label).text)
-	_check("windows look stake picker: green FIND OPPONENT confirm present",
-		(pop["confirm"] as Button).text == "FIND OPPONENT" and pop["confirm"] is ThreeDButton)
+	_check("windows look stake picker: premium emerald FIND OPPONENT plate present (Dec 19)",
+		(pop["confirm"] as Button).text == "FIND OPPONENT"
+		and (pop["confirm"] as Button).get_theme_stylebox("normal") is StyleBoxTexture
+		and ((pop["confirm"] as Button).get_theme_stylebox("normal") as StyleBoxTexture).texture == RoyalUi.PRICE_GREEN_TEX)
 	var win: PanelContainer = null
 	for c in pop["dim"].get_children():
 		if c is PanelContainer:
@@ -315,14 +317,13 @@ func _run() -> void:
 	_check("windows look lucky wheel: wheel + SPIN — FREE button present",
 		lucky.wheel != null and lucky.spin_button != null
 		and lucky.spin_button.text == "SPIN — FREE")
-	# Gems build (v10.4): the wheel is mixed — index 3 is ◆ 10 gems,
-	# not the old 250 coins. The old 50/100/150/250/400 table is gone.
-	lucky.land_on(3)
+	# Dec 12 economy: index 1 is the ◆ 2 gem wedge.
+	lucky.land_on(1)
 	await _frames(3)
-	_check("windows look lucky result: landing on 3 shows +◆ 10 gems!",
-		lucky.result_label.text == "+◆ 10 gems!", lucky.result_label.text)
-	_check("windows look lucky result: 10 gems granted once, no coins",
-		lucky.granted_gems == 10 and lucky.granted_coins == 0)
+	_check("windows look lucky result: landing on 1 shows +◆ 2 gems!",
+		lucky.result_label.text == "+◆ 2 gems!", lucky.result_label.text)
+	_check("windows look lucky result: 2 gems granted once, no coins",
+		lucky.granted_gems == 2 and lucky.granted_coins == 0)
 	lucky.queue_free()
 	await _frames(2)
 
@@ -376,20 +377,18 @@ func _run() -> void:
 	ms.queue_free()
 	await _frames(2)
 
-	# 8 — PROFILE (k_684: avatar + name + ID, rank + gold bar, stats).
+	# 8 — PROFILE (Dec 15/16 his page: maroon PROFILE banner, ornate
+	# frame, info tabs — the old ribbon/_name_label screen is gone;
+	# accessing it SCRIPT-ERRORed and hung the whole runner, fix 4).
 	var profile := ProfileScreen.new()
 	_stage.add_child(profile)
 	await _frames(5)
-	_check("windows look profile: ribbon header says PROFILE",
-		_ribbon_title(profile) != null and _ribbon_title(profile).text == "PROFILE")
-	_check("windows look profile: player name + ID shown",
-		profile._name_label != null and profile._id_label != null
-		and profile._name_label.text != "" and profile._id_label.text != "")
-	# Gems build (v10.4): the XP bar fill is #168CFF blue on a
-	# #1B2742 track — not the old gold fill.
-	_check("windows look profile: rank + blue XP progress bar present",
-		profile._rank_value_label != null and profile._xp_bar != null
-		and (profile._xp_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color.is_equal_approx(Color(0.086, 0.549, 1.0)))
+	_check("windows look profile: banner says PROFILE",
+		_find_label(profile, "PROFILE") != null)
+	_check("windows look profile: player name shown",
+		_find_label(profile, Save.player_name) != null)
+	_check("windows look profile: info tabs present",
+		profile._tab_buttons.size() >= 2)
 	profile.queue_free()
 	await _frames(2)
 
@@ -455,9 +454,9 @@ func _run() -> void:
 	await _frames(5)
 	var st_title := _find_label(stages, "WORLD TOUR")
 	_check("windows look stage select: gold WORLD TOUR title",
-		st_title != null and st_title.get_theme_color("font_color").is_equal_approx(UiKit.GOLD_LIGHT))
+		st_title != null and st_title.get_theme_color("font_color").is_equal_approx(RoyalUi.GOLD_LIGHT))
 	_check("windows look stage select: stage cards show a gold Entry fee",
-		_find_label_containing(stages, "Entry ◉") != null)
+		_find_label_containing(stages, "ENTRY ◉") != null)
 	_check("windows look stage select: 4 stage cards present",
 		stages._stage_buttons.size() == 4)
 	stages.queue_free()
@@ -498,14 +497,12 @@ func _run() -> void:
 	ms3._any_real_shot = true
 	ms3._show_result()
 	await _frames(5)
-	_check("windows look winner: gold ★ WINNER ★ present",
-		_find_label(ms3, "★ WINNER ★") != null)
-	_check("windows look winner: Winner tag over the winner avatar",
-		_find_label(ms3, "Winner") != null)
-	_check("windows look winner: result popup sits on the video panel + ribbon",
-		_ribbon_title(ms3) != null and _ribbon_title(ms3).text == "MATCH RESULT")
-	_check("windows look winner: an earn/collect button is offered",
-		ms3._solo_earn_button != null or ms3._collect_button != null)
+	# Dec 16 (user): old purple MATCH RESULT deleted — a Bot win
+	# routes straight to the built Win page, info carried over.
+	_check("windows look winner: no purple MATCH RESULT window",
+		_find_label_containing(ms3, "MATCH RESULT") == null)
+	_check("windows look winner: result info carried to Win page",
+		ms3.last_result_info.contains("XP"), ms3.last_result_info)
 	ms3.queue_free()
 	await _frames(2)
 

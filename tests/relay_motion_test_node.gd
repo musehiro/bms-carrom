@@ -304,7 +304,8 @@ func _test_shot_speed_fidelity() -> void:
 	Save.equipped_striker = "diamond"
 	var a := await _make_board(null, 0)
 	a._shoot(dir, power, true)
-	var vel_a: Vector2 = (a.pieces[a.pieces.size() - 1] as Dictionary)["vel"]
+	# Dec 17 physics: impulse queued for the physics tick.
+	var vel_a: Vector2 = a._pending_impulse
 	_check("motion m1: shooter velocity uses the shooter's striker", absf(vel_a.y - (-spd_shooter)) < 1.0, str(vel_a))
 	Save.equipped_striker = "classic"
 	var b := await _make_board(null, 1)
@@ -316,7 +317,7 @@ func _test_shot_speed_fidelity() -> void:
 		if b.phase == "shooting":
 			break
 		b._process(1.0 / 60.0)
-	var vel_b: Vector2 = (b.pieces[b.pieces.size() - 1] as Dictionary)["vel"]
+	var vel_b: Vector2 = b._pending_impulse # Dec 17: queued for physics tick
 	# v8.5: the shot arrives in the shooter's frame (bottom, dir up)
 	# and replays MIRRORED here (top, dir down) at the shooter's
 	# speed — same speed, opposite side.
@@ -427,7 +428,7 @@ func _test_queued_remote_shot() -> void:
 	ms._shot_pocketed = [{"kind": "white"}]
 	ms._shot_striker_pocketed = false
 	ms._resolve_shot()
-	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
+	var vel: Vector2 = ms._pending_impulse # Dec 17: queued for physics tick
 	_check("motion m3: queued remote shot plays after the board settles", ms.phase == "shooting", "phase=%s" % ms.phase)
 	# v8.5: the queued shot replays MIRRORED (top, dir down).
 	_check("motion m3: queued shot uses its own speed", absf(vel.y - 750.0) < 1.0 and absf(vel.x) < 1.0, "vel=%s" % str(vel))
@@ -472,7 +473,7 @@ func _test_remote_shot_glides_striker() -> void:
 		if ms.phase == "shooting":
 			started = true
 			break
-	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
+	var vel: Vector2 = ms._pending_impulse # Dec 17: queued for physics tick
 	_check("motion m5: glide moves in small steps (<=30px/frame)", max_step <= 30.0, "max_step=%s" % str(max_step))
 	_check("motion m5: shot starts after the glide, from the shot's own mirrored spot", started and _striker_pos(ms).distance_to(Vector2(520.0, 381.15)) <= 1.0, "started=%s pos=%s" % [str(started), str(_striker_pos(ms))])
 	_check("motion m5: glided shot uses its own speed", absf(vel.y - 750.0) < 1.0, "vel=%s" % str(vel))
@@ -517,7 +518,7 @@ func _test_state_restarts_striker_glide() -> void:
 		if ms.phase == "shooting":
 			started = true
 			break
-	var vel: Vector2 = (ms.pieces[ms.pieces.size() - 1] as Dictionary)["vel"]
+	var vel: Vector2 = ms._pending_impulse # Dec 17: queued for physics tick
 	_check("motion m7: shot survives a mid-glide state and still starts", started, "phase=%s" % ms.phase)
 	_check("motion m7: restarted shot starts from the shot's own mirrored spot", _striker_pos(ms).distance_to(Vector2(520.0, 381.15)) <= 1.0, "pos=%s" % str(_striker_pos(ms)))
 	_check("motion m7: restarted shot uses its own speed", absf(vel.y - 750.0) < 1.0, "vel=%s" % str(vel))
@@ -569,7 +570,7 @@ func _test_relay_end_to_end_motion() -> void:
 	Save.equipped_striker = "diamond"
 	_pump_match(match_id) # shot arrives on B; its board replays it
 	await _frames(1)
-	var vel_b: Vector2 = (ms_b.pieces[ms_b.pieces.size() - 1] as Dictionary)["vel"]
+	var vel_b: Vector2 = ms_b._pending_impulse # Dec 17: queued for physics tick
 	# v8.5: the replay runs mirrored (top, dir down) at the shooter's
 	# speed (900).
 	_check("motion m4: relayed replay runs at the shooter's speed (900)", absf(vel_b.y - 900.0) < 1.0, "vel=%s" % str(vel_b))

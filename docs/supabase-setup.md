@@ -1,4 +1,4 @@
-# BMS Carrom — Supabase setup (v7, accounts + friends + invites)
+# BMS Carrom — Supabase setup (accounts + friends + invites)
 
 The game code (v7) talks to Supabase for accounts, friend search and
 invites. The Supabase project itself must be created in the browser —
@@ -71,64 +71,48 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    display-name collision pre-check in the file's header FIRST — if
    two rows share a name ignoring case, rename the NEWER row (append
    ` 2`) before creating the index, or the migration fails.
-3. **Authentication → URL Configuration → Redirect URLs**: add
-   `http://127.0.0.1:8765/callback` (the game's Google sign-in
-   loopback address — the game listens on the phone itself for the
-   reply, nothing leaves the device) AND
-   `com.musehiro.carrom://auth-callback` (the custom-scheme deep
-   link the browser returns to after Google sign-in — Android routes
-   it back into the game; see `android/build/AndroidManifest.xml`).
-   NOTE (v11, 2026-11-24): the CUSTOM SCHEME is now the game's
-   primary return on Android — the game uses it as `redirect_to`
-   there (see `Supabase.auth_redirect_url()`), the deep link is
-   declared as an `activity-alias` in
-   `android/build/AndroidManifest.xml` (NOT as a filter on the
-   GodotApp activity — the manifest merger drops activity children
-   from the main manifest, see the comment in that file), and
-   `GodotApp.java` writes the returned URI to
-   `user://auth_callback.txt`. The
-   LOOPBACK is desktop/editor only (the game listens on the phone
-   itself there). Both must stay listed — the OTP magic link uses
-   the same per-platform redirect as Google sign-in. (v10 had this
-   backwards — loopback primary, custom scheme secondary — because
-   the built APK then lacked the native code; the v11 fix restores
-   the deep link + `onNewIntent`, and the v11 commit had wiped
-   the filter from the manifest when the build template was
-   re-installed.)
-4. (Optional, for one-tap Google sign-in) **Authentication →
-   Providers → Google**: enable it with a Google OAuth client — create
-   the client in Google Cloud Console (console.cloud.google.com →
-   APIs & Services → Credentials → Create Credentials → OAuth client
-   ID → **Web application** — NOT Android: an Android client has no
-   client secret and Supabase cannot use it; no card needed there
-   either). In the Web client, add this Authorized redirect URI:
-   `https://<your-project-ref>.supabase.co/auth/v1/callback`
-   (for this project:
-   `https://qigrifiqtarjgklfxmfg.supabase.co/auth/v1/callback`).
-   Then paste the client ID + client secret into Supabase. Without
-   this step the game's "Continue with Google" button falls back to
-   the Gmail + code flow, which works fully on its own.
-   NOTE (2026-11-22): the Google consent screen starts in Testing
-   mode — only Gmail addresses added as test users can sign in with
-   Google until the consent screen is published to Production, which
-   needs a homepage URL + a privacy-policy URL. That is a later step;
-   the Gmail + code flow works for every player meanwhile.
-   NOTE (v7, 2026-12-01 — native in-app sign-in): the game now signs
-   in with Google WITHOUT opening the browser — the Android
-   Credential Manager account chooser opens in the app and its ID
-   token is exchanged with Supabase. That needs ONE more value in
-   the game: the **same Web client ID** from this step (the one
-   pasted into Supabase above — it ends in
-   `.apps.googleusercontent.com`). Put it in `backend_config.json`
-   → `google_client_id` (see §4). It is the server client id the
-   chooser mints the token for, AND the audience Supabase checks the
-   token against — so it must be exactly this Web client, not the
-   Android client. While `google_client_id` is empty the button
-   falls back to the browser flow, so the game keeps working either
-   way; the native chooser only lights up once the id is filled in.
-   The plugin itself (`addons/GodotGoogleSignIn/`) must also be enabled in
-   `project.godot` and its `.aar` files built first — see
-   `addons/GodotGoogleSignIn/README.md`.
+3. **No Redirect URLs are needed.** (Dec 17, 2026 fresh native
+   login: the old browser-redirect login — loopback listener,
+   `com.musehiro.carrom://auth-callback` deep link, PKCE code
+   exchange, OTP magic link — is DELETED. Nothing in the game
+   returns through a browser, so no redirect allow-list entries
+   are used. Old entries in the dashboard are harmless leftovers.)
+4. **Google (native in-app chooser)** — **Authentication →
+   Providers → Google**: enable it with the project's Web OAuth
+   client (Google Cloud project `956452625463`; Web client ID
+   `956452625463-j1sjlbkr7me6gpevv6c9bmonjbuuj01b.apps.googleusercontent.com`
+   — the same ID in `backend_config.json` → `google_client_id`).
+   Paste that client ID + its secret into Supabase. The game opens
+   the Android Credential Manager account chooser in-app
+   (`GetSignInWithGoogleOption`, plugin `addons/BmsNativeLogin/`)
+   and exchanges the ID token with Supabase
+   (`grant_type=id_token`, provider `google`, raw nonce; the
+   chooser receives the SHA-256 hash of that nonce). For the
+   chooser to work, Google Cloud must ALSO have an **Android**
+   OAuth client for package `com.musehiro.carrom` with the signing
+   SHA-1 `BB:C2:B0:42:FE:F5:7E:66:96:57:CC:76:42:9F:4D:4F:DF:79:79:08`
+   (one Android client per package+SHA-1 pair — add another if the
+   signing key ever changes, e.g. Play App Signing). The OAuth
+   consent screen must be published to Production, or only listed
+   test users can sign in.
+5. **Facebook (native app login)** — **Authentication →
+   Providers → Facebook**: enable it with Meta app
+   `1515571397309765` (App ID + App Secret from Meta for
+   Developers). The game uses the Facebook SDK native-app login
+   only (`LoginBehavior.NATIVE_ONLY` — never a browser/Custom
+   Tab; no Facebook app on the phone = an honest error pointing
+   to Google/Guest) and exchanges the access token with Supabase
+   (`grant_type=id_token`, provider `facebook`, `id_token` =
+   access token). `backend_config.json` needs `facebook_app_id`
+   (`1515571397309765`) AND `facebook_client_token` (Meta for
+   Developers → the app → Settings → Advanced → Security →
+   Client token; not a secret, it ships in the app). In the Meta
+   app's Android platform settings: package `com.musehiro.carrom`,
+   class name `com.godot.game.GodotApp`, key hash
+   `u8KwQv71fmaWV8x2Qp9NT995eQg=`. The Meta app must be Live (or
+   the player must hold an app role) for public players.
+   While `facebook_client_token` is empty the Facebook button
+   refuses with "not configured yet" — Google/Guest stay open.
 
 ## 4. Copy the keys into the game
 
@@ -138,18 +122,13 @@ the agent cannot do this step (it needs a Supabase dashboard login).
    row-level security protects the data, and the game never ships the
    `service_role` key. **Never copy the service_role key anywhere.**
 2. Open `backend_config.json` in the repo and fill in
-   `supabase_url` + `supabase_anon_key`. See
-   `backend_config.example.json` for the shape. (`google_client_id`
-   is the Web OAuth client ID from step 3.4 above — the SAME Web
-   client pasted into Supabase's Google provider. The browser flow
-   never needed it (the OAuth client lives server-side in Supabase),
-   but the v7 native in-app chooser mints its ID token for exactly
-   this client, so the native sign-in only lights up once it is
-   filled in. While it is empty the button falls back to the browser
-   flow.)
-3. Push that one-file change — the next build (v7.1) activates cloud
-   accounts, friend search and invites. Nothing else in the code
-   changes: the game already contains the full client.
+   `supabase_url` + `supabase_anon_key` + `google_client_id`
+   (Web client ID, §3.4) + `facebook_app_id` /
+   `facebook_client_token` (§3.5). See
+   `backend_config.example.json` for the shape.
+3. Push that change — the next build activates cloud accounts,
+   friend search and invites. Nothing else in the code changes:
+   the game already contains the full client.
 
 ## 5. Check it works
 

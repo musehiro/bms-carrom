@@ -17,7 +17,7 @@ extends Node
 ##       4P pot line) and the balance drops by exactly that stake;
 ##   (c) cancelling the picker starts no match and leaves the menu;
 ##   (d) a stake above the balance is refused plainly (picker stays
-##       open, no search), while stake 0 (friendly) and stake ==
+##       open, no search), while empty/zero are refused (Dec 19 amount required) and stake ==
 ##       balance are accepted; MIN_STAKE 50 is NOT a picker floor
 ##       (stake 49 confirms fine);
 ##   (e) the picker fits the 720x1280 viewport — window rect and
@@ -214,18 +214,25 @@ func _stake_line() -> String:
 		return pot.text
 	return ""
 
-## Open the play menu and wait a few frames for it to build.
+## Open home and wait a few frames for it to build. (Dec 19: the
+## Play page was removed Dec 15 — _open_mode_choice lands on home
+## and _main._mode no longer exists; this suite was stale from
+## Part B on. The home mode buttons call the handlers below.)
 func _open_menu() -> void:
 	_main._open_mode_choice()
 	await _frames(5)
 
-## Press a play-menu button by its node name. The buttons live in
-## the menu's VBoxContainer, NOT as direct children of the screen —
-## so this searches recursively (get_node_or_null misses them).
+## Press a home mode button by its old play-menu name — drives the
+## exact handler the home 2 PLAYERS / 4 PLAYERS / SAME LEVEL
+## buttons call today.
 func _press_menu_button(btn_name: String) -> void:
-	var b: Button = _main._mode.find_child(btn_name, true, false) as Button
-	if b != null:
-		b.pressed.emit()
+	match btn_name:
+		"TwoPlayersButton":
+			_main._on_play_two_players()
+		"FourPlayersButton":
+			_main._on_play_four_players()
+		"SameTwoPlayersButton":
+			_main._on_play_same_two_players()
 	await _frames(5)
 
 ## Type a stake into the open picker and press FIND OPPONENT.
@@ -363,8 +370,8 @@ func _run() -> void:
 			outside = bad
 			break
 	_check("picker A2: every picker control is inside the viewport", all_inside, outside)
-	_check("picker A3: default stake is 0 (no silent amount)",
-		(pop["stake_edit"] as LineEdit).text == "0")
+	_check("picker A3: stake field starts EMPTY (amount required, Dec 19)",
+		(pop["stake_edit"] as LineEdit).text == "")
 	_check("picker A4: balance line shows 950",
 		_find_label_containing(pop["dim"], "Your coins: ◉ 950") != null)
 	_check("picker A5: confirm says FIND OPPONENT by default",
@@ -374,7 +381,7 @@ func _run() -> void:
 	(pop["confirm"] as Button).pressed.emit()
 	await _frames(3)
 	_check("picker A6: stake above balance is refused",
-		(pop["error_label"] as Label).text == "Stake must be 0 to 950 coins (your balance).",
+		(pop["error_label"] as Label).text == "Stake must be 1 to 950 coins (your balance).",
 		(pop["error_label"] as Label).text)
 	_check("picker A7: refused stake does NOT confirm", _confirmed_a == -1)
 	_check("picker A8: refused stake leaves the picker open",
@@ -395,7 +402,11 @@ func _run() -> void:
 	# MIN_STAKE is NOT a floor: 1 and 49 confirm fine.
 	(pop["stake_edit"] as LineEdit).text = "49"
 	(pop["confirm"] as Button).pressed.emit()
-	await _frames(3)
+	# Close animation frees the popup a beat later — wait for it.
+	var waited_a12 := 0
+	while is_instance_valid(pop["dim"]) and (pop["dim"] as Control).get_parent() != null and waited_a12 < 60:
+		await get_tree().process_frame
+		waited_a12 += 1
 	_check("picker A11: stake 49 confirms (no 50 floor)", _confirmed_a == 49, str(_confirmed_a))
 	_check("picker A12: confirmed picker frees itself",
 		not is_instance_valid(pop["dim"]) or pop["dim"].get_parent() == null)
@@ -469,7 +480,7 @@ func _run() -> void:
 
 	# ---- Part B: 2P entry (a) + cancel (c) + chosen stake (b) ----
 	await _open_menu()
-	_check("picker B1: play menu opens", _main._mode != null)
+	_check("picker B1: home opens", _main._home != null)
 	await _press_menu_button("TwoPlayersButton")
 	_check("picker B2: 2P entry shows the picker BEFORE any search",
 		_picker_open() and not _main._searching_active and _main._vs == null)
@@ -478,8 +489,8 @@ func _run() -> void:
 	await _picker_cancel()
 	_check("picker B4: cancelling the 2P picker starts no search",
 		not _picker_open() and not _main._searching_active and _main._vs == null)
-	_check("picker B5: cancelling returns to the play menu",
-		_main._mode != null and _main._match == null)
+	_check("picker B5: cancelling returns to home",
+		_main._home != null and _main._match == null)
 	# Chosen stake (b): 250 locks and shows.
 	await _press_menu_button("TwoPlayersButton")
 	await _picker_confirm("250")
@@ -543,14 +554,23 @@ func _run() -> void:
 		Save.coins == 900, str(Save.coins))
 	await _back_to_menu()
 
-	# ---- Part D: SAME 2P entry (a) + friendly 0 stake (d) ----
+	# ---- Part D: SAME 2P entry (a) + amount required (Dec 19) ----
 	await _press_menu_button("SameTwoPlayersButton")
 	_check("picker D1: SAME-2P entry shows the picker BEFORE any search",
 		_picker_open() and not _main._searching_active and _main._vs == null)
 	await _picker_confirm("0")
+	await get_tree().create_timer(0.3).timeout
+	_check("picker D2: zero stake cannot enter (picker stays, no search)",
+		_picker_open() and not _main._searching_active and _main._vs == null
+		and _picker_error() != null and _picker_error().text.contains("more than 0"))
+	await _picker_confirm("")
+	_check("picker D2b: empty stake cannot enter either",
+		_picker_open() and not _main._searching_active and _main._vs == null
+		and _picker_error() != null and _picker_error().text.contains("Enter an amount"))
+	await _picker_confirm("100")
 	await get_tree().create_timer(1.0).timeout
-	_check("picker D2: friendly 0 stake starts the search",
-		_main._search_stake == 0 and _main._vs_active)
+	_check("picker D2c: a valid amount enters with exactly that stake",
+		_main._search_stake == 100 and _main._vs_active)
 	_check("picker D3: SAME-2P search is strict same-level",
 		_main._search_strict == true, str(_main._search_strict))
 	await _back_to_menu()
@@ -678,7 +698,7 @@ func _run() -> void:
 	_check("picker G1: 2P picker opens", _picker_open())
 	await _picker_confirm("9999")
 	_check("picker G2: over-balance stake is refused plainly",
-		_picker_error() != null and _picker_error().text == "Stake must be 0 to 1000 coins (your balance).",
+		_picker_error() != null and _picker_error().text == "Stake must be 1 to 1000 coins (your balance).",
 		_picker_error().text if _picker_error() != null else "no error")
 	_check("picker G3: refused stake starts no search",
 		_picker_open() and not _main._searching_active and _main._vs == null)

@@ -3,7 +3,7 @@ extends Control
 
 ## Lucky Shot (v10-lucky). One FREE spin of our own prize wheel every
 ## day — real coins AND gems, no ad, no real money. Our own reward
-## table (50 coins / 5 gems / 150 coins / 10 gems / 400 coins), our own
+## table (2000 coins / 2 gems / 5000 / 8000 / 12000 coins, Dec 12), our own
 ## code-drawn wheel (coloured wedges + prize values, no copied art),
 ## one free shot per 24 hours with a real cooldown and a visible
 ## countdown.
@@ -28,9 +28,8 @@ signal closed
 signal ad_requested
 
 # Our own reward table: one prize per wedge, {"coins": n, "gems": m}.
-# Never the reference's numbers. Gems are the scarce free earn — 5 or
-# 10 a day from the wheel, matching the v10.4 gems economy.
-# Dec 12 (boss): free gems 15-20/month. Gem wedge (3 gems) lands
+# Never the reference's numbers. Gems are the scarce free earn.
+# Dec 12 (boss): free gems 15-20/month. Gem wedge (2 gems) lands
 # ~1 spin in 5, daily spin => ~18 gems/month. Coins small, sure.
 const REWARDS := [
 	{"coins": 2000, "gems": 0},
@@ -49,7 +48,7 @@ class WheelView:
 	const WEDGE_COLORS := [
 		Color(1.0, 0.788, 0.290), # gold #FFC94A
 		Color(0.086, 0.549, 1.0), # blue #168CFF
-		Color(0.522, 0.173, 1.0), # purple #852CFF
+		Color(0.62, 0.10, 0.16), # royal red (Dec 16: no purple)
 		Color(0.0, 0.722, 0.471), # green #00B978
 		Color(0.902, 0.153, 0.345), # red #E62758
 	]
@@ -66,7 +65,7 @@ class WheelView:
 		if what == NOTIFICATION_TRANSFORM_CHANGED:
 			queue_redraw()
 	func _draw() -> void:
-		var font := ThemeDB.fallback_font
+		var font := preload("res://art/royal/Cinzel-Bold.ttf")
 		var c := size * 0.5
 		var r := minf(size.x, size.y) * 0.5 - 4.0
 		for i in range(LuckyShot.REWARDS.size()):
@@ -93,6 +92,7 @@ class WheelView:
 			draw_set_transform(tp, LuckyShot.label_rotation_for_mid_angle(am + rotation) - rotation, Vector2.ONE)
 			var txt := LuckyShot.prize_text(LuckyShot.REWARDS[i])
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24).x
+			draw_string_outline(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, 5, Color(0.14, 0.04, 0.01, 0.92))
 			draw_string(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, Color.WHITE)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		# Hub: dark disc, gold ring, gold coin.
@@ -181,7 +181,9 @@ func setup() -> void:
 	UiKit.full_rect(center)
 	add_child(center)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 0)
+	# Dec 17 popup-width audit: never wider than the canvas.
+	panel.custom_minimum_size = Vector2(
+		minf(640.0, get_viewport_rect().size.x - 36.0), 0)
 	panel.add_theme_stylebox_override("panel", UiKit.window_panel_style())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
@@ -389,4 +391,4 @@ func _celebrate() -> void:
 		add_child(p)
 		p.emitting = true
 	var sfx = get_node_or_null("/root/Sfx")
-	if sfx: sfx.play("win")
+	if sfx: sfx.win() # Dec 17 fix 4: sfx.play never existed (SCRIPT ERROR on every landing)

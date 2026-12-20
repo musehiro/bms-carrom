@@ -14,8 +14,8 @@ config/name="BMS Carrom"
 config/description="Play real carrom online or offline. Real physics, fair matches, fewer ads."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-boot_splash/bg_color=Color(0.063, 0.051, 0.039, 1)
-boot_splash/image="res://art/logo_carrom_loading.png"
+boot_splash/bg_color=Color(0.063, 0.039, 0.016, 1)
+boot_splash/image="res://art/splash_bg.png"
 config/icon="res://icon.png"
 boot_splash/minimum_display_time=0.0
 
@@ -42,7 +42,7 @@ window/handheld/orientation=1
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_decode/plugin.cfg", "res://addons/GodotPlayGameServices/plugin.cfg", "res://addons/GodotGoogleSignIn/plugin.cfg")
+enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/bin_decode/plugin.cfg", "res://addons/GodotPlayGameServices/plugin.cfg", "res://addons/BmsNativeLogin/plugin.cfg")
 
 [gui]
 
@@ -52,6 +52,10 @@ theme/custom_font="res://art/royal/Cinzel-Bold.ttf"
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true
+
+[physics]
+
+common/physics_ticks_per_second=120
 
 [rendering]
 
