@@ -102,7 +102,7 @@ func request_optional_ad() -> void:
 	_ad_busy = true
 	_ad_started = false
 	_refresh_ad_button()
-	_set_ad_label("Loading ad…")
+	_set_ad_label("Loading ads…")
 	_play("tap")
 	emit_signal("ad_requested", "extra" if won else "small")
 	# Dec 17 (user: tap did nothing, stuck, X dead too): if no ad
@@ -110,7 +110,7 @@ func request_optional_ad() -> void:
 	# settle as failed — button live again, X works, no credit.
 	# A started ad stands the watchdog down; its earn/dismiss
 	# callbacks settle it.
-	get_tree().create_timer(12.0).timeout.connect(func() -> void:
+	get_tree().create_timer(20.0).timeout.connect(func() -> void:
 		if is_instance_valid(self) and _ad_busy and not _ad_started and not _ad_claimed:
 			on_optional_ad_failed("Ad didn't load — no reward. Tap to try again, or close with ✕"))
 
@@ -179,15 +179,15 @@ func request_exit() -> void:
 			b.disabled = true
 	if _x_button != null and is_instance_valid(_x_button):
 		_x_button.disabled = true
-	_set_ad_label("Loading ad…")
+	_set_ad_label("Loading ads…")
 	_play("tap")
 	emit_signal("ad_requested", "exit")
 	# Ad fail must not trap forever: if no ad STARTS in 12 s, exit
 	# anyway; a started long ad gets a 90 s absolute backstop.
-	get_tree().create_timer(12.0).timeout.connect(func() -> void:
+	get_tree().create_timer(20.0).timeout.connect(func() -> void:
 		if is_instance_valid(self) and _exit_busy and not _exit_ad_started and not _finished_sent:
 			exit_after_interstitial(true))
-	get_tree().create_timer(90.0).timeout.connect(func() -> void:
+	get_tree().create_timer(180.0).timeout.connect(func() -> void:
 		if is_instance_valid(self) and _exit_busy and not _finished_sent:
 			exit_after_interstitial(true))
 

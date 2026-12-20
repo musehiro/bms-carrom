@@ -136,7 +136,65 @@ static func buy_chest(sv, gem_cost: int) -> Dictionary:
 	sv.save_now()
 	return {"ok": true, "msg": "Chest opened — coins added!"}
 
-## ROYAL REWARDS free coins: once per calendar day.
+## Dec 21 (user): Royal Rewards are ad-gated (the shop plays a
+## real rewarded test ad first; these grant ONLY on its earn).
+## Each once per calendar day. Pucks/trail: x5 one-match uses of
+## a premium item the player does not own — never permanent.
+const ROYAL_TRIAL_USES := 5
+const ROYAL_PUCK_CANDIDATES := ["puckset03", "puckset06", "puckset09", "puckset15", "puckset20"]
+const ROYAL_TRAIL_CANDIDATES := ["gold", "ember", "frost", "leaf", "violet"]
+
+static func royal_available(sv, kind: String) -> bool:
+	var claimed := ""
+	match kind:
+		"coins": claimed = String(sv.shop_free_claim)
+		"pucks": claimed = String(sv.shop_pucks_claim)
+		"trail": claimed = String(sv.shop_trail_claim)
+	return claimed != String(sv.today_str())
+
+static func claim_royal_pucks(sv) -> Dictionary:
+	if not royal_available(sv, "pucks"):
+		return {"ok": false, "msg": "Already claimed today — come back tomorrow!"}
+	var pick := ""
+	for id in ROYAL_PUCK_CANDIDATES:
+		if not sv.owned_pucks.has(id):
+			pick = id
+			break
+	sv.shop_pucks_claim = String(sv.today_str())
+	if pick == "":
+		sv.add_coins(5000)
+		sv.save_now()
+		return {"ok": true, "msg": "You own every set — +5,000 coins instead!"}
+	if sv.trial_puck_left <= 0:
+		sv.trial_puck_before = String(sv.equipped_puck)
+	sv.trial_puck_id = pick
+	sv.trial_puck_left = ROYAL_TRIAL_USES
+	sv.equipped_puck = pick
+	sv.save_now()
+	return {"ok": true, "msg": "Premium pucks equipped for 5 matches!"}
+
+static func claim_royal_trail(sv) -> Dictionary:
+	if not royal_available(sv, "trail"):
+		return {"ok": false, "msg": "Already claimed today — come back tomorrow!"}
+	var pick := ""
+	for id in ROYAL_TRAIL_CANDIDATES:
+		if not sv.owned_trails.has(id):
+			pick = id
+			break
+	sv.shop_trail_claim = String(sv.today_str())
+	if pick == "":
+		sv.add_coins(5000)
+		sv.save_now()
+		return {"ok": true, "msg": "You own every trail — +5,000 coins instead!"}
+	if sv.trial_trail_left <= 0:
+		sv.trial_trail_before = String(sv.equipped_trail)
+	sv.trial_trail_id = pick
+	sv.trial_trail_left = ROYAL_TRIAL_USES
+	sv.equipped_trail = pick
+	sv.save_now()
+	return {"ok": true, "msg": "Premium trail equipped for 5 matches!"}
+
+## ROYAL REWARDS free coins: once per calendar day (ad-gated).
 static func claim_free_coins(sv) -> Dictionary:
 	if String(sv.shop_free_claim) == String(sv.today_str()):
 		return {"ok": false, "msg": "Already claimed today — come back tomorrow!"}

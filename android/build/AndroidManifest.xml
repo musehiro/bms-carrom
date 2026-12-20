@@ -53,6 +53,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Dec 21 v14.12: Google AdMob TEST app ID (real test ads
+             until a real Carrom AdMob app exists). Belt-and-braces
+             beside the Poing export plugin's own injection, so the
+             SDK always finds its app ID and real test ads fill
+             instead of failing to a fake page. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713"
+            tools:replace="android:value" />
+
         <!-- Dec 17, 2026 fresh native login: NO auth-callback
              activity-alias. Google sign-in is the in-app Credential
              Manager chooser and Facebook is the native Facebook app

@@ -104,14 +104,15 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	# Disc Pool has no queen, so there is no forfeit and no guard:
 	# potting the last puck simply wins. The guard below is Classic-only.
 	var is_discpool := String(rules_state.get("game_mode", "classic")) == "discpool"
+	var is_freestyle := String(rules_state.get("game_mode", "classic")) == "freestyle"
 	var queen_state := String(rules_state.get("queen", "board"))
-	var queen_pending_me := not is_discpool and queen_state == "pending" and int(rules_state.get("queen_owner", -1)) == ai_seat
+	var queen_pending_me := not is_discpool and not is_freestyle and queen_state == "pending" and int(rules_state.get("queen_owner", -1)) == ai_seat
 	# Dec 17 (user): a bot under the queen-cover requirement also
 	# forfeits by clearing after the OPPONENT covered her, so for
 	# it "covered" only counts when it covered her itself.
-	var cover_required := int(rules_state.get("queen_cover_required_team", -1)) == my_team
+	var cover_required := not is_freestyle and int(rules_state.get("queen_cover_required_team", -1)) == my_team
 	var queen_covered_by_me := queen_state == "covered" and int(rules_state.get("queen_owner", -1)) >= 0 and CarromRules.team_of(rules_state, int(rules_state["queen_owner"])) == my_team
-	var last_coin_guard := not is_discpool and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and not queen_pending_me and (queen_state != "covered" or (cover_required and not queen_covered_by_me))
+	var last_coin_guard := not is_discpool and not is_freestyle and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and not queen_pending_me and (queen_state != "covered" or (cover_required and not queen_covered_by_me))
 	# Queen pending for the AI: she MUST be covered on this shot or she
 	# goes back to the centre — covering her outranks everything.
 
@@ -124,7 +125,9 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	for p in pieces:
 		if not p["active"]:
 			continue
-		if p["kind"] == own_color:
+		if is_freestyle and p["kind"] != "striker":
+			targets.append(p) # any piece counts (Dec 21)
+		elif p["kind"] == own_color:
 			if not last_coin_guard:
 				targets.append(p)
 		elif p["kind"] == "queen" and (last_coin_guard or cover_required or (float(cfg["queen_chase"]) > 0.0 and not defending)):
@@ -158,7 +161,7 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	# forfeits the board, so when they sit at 8 the bot avoids shots
 	# whose target or coin path runs near that last coin.
 	var opp_last := Vector2.INF
-	if not is_discpool and opp_pocketed == CarromRules.pieces_per_side(rules_state) - 1:
+	if not is_discpool and not is_freestyle and opp_pocketed == CarromRules.pieces_per_side(rules_state) - 1:
 		for p in pieces:
 			if p["active"] and p["kind"] != own_color and p["kind"] != "queen" and p["kind"] != "striker":
 				opp_last = p["pos"]

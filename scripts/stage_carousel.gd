@@ -30,7 +30,7 @@ extends Control
 ## z 100 (UiKit.popup_window), above every card/arrow/button here.
 ## Freeze-safe: only centre +/-1 scene textures are held (lazy,
 ## CACHE_MODE_IGNORE), frame/icons are small and shared.
-signal stage_chosen(stage_id, entry_fee, reward)
+signal stage_chosen(stage_id, entry_fee, reward, players)
 signal closed
 
 # [id, name, entry] — entry ladder kept exact from the old cards.
@@ -54,6 +54,12 @@ const ROW_Y := [0.573, 0.669, 0.762]
 var mode_name := "Carrom"
 var pieces := 9
 var players := 2 # 2 or 4 — set by Main before add_child
+# Dec 21 (user): Freestyle entry is a horizontal scroll of cards
+# alternating 2P low, 4P low, 2P higher, 4P higher... repeating
+# up the existing stake tiers. Each card carries its own player
+# count; other modes keep the stage list + fixed players.
+var freestyle := false
+var _data: Array = [] # [id, name, entry, players, scene_id]
 var index := 0
 var _cards: Array = [] # outer Control per card (position/scale)
 var _inners: Array = [] # inner Control per card (press squash)
@@ -80,7 +86,7 @@ func _ready() -> void:
 	size = get_viewport_rect().size
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	RoyalUi.page_bg(self)
-	RoyalUi.title(self, "STAGES", 30, 46)
+	RoyalUi.title(self, "FREESTYLE" if freestyle else "STAGES", 30, 46)
 	# Breathing gold glow behind the centre card + twinkles over
 	# its scene window (capped, code-drawn; rects follow the
 	# centre card in _layout, inset so the halo hugs the card).
@@ -92,7 +98,15 @@ func _ready() -> void:
 	_coin_tex = load(ART + "coins.png")
 	_ticket_tex = load(ART + "ticket.png")
 	_font = load("res://art/royal/Cinzel-Bold.ttf")
-	for i in range(STAGES.size()):
+	if freestyle:
+		for st in STAGES:
+			for pl in [2, 4]:
+				_data.append(["freestyle_%dp_%d" % [pl, int(st[2])],
+					"Freestyle %d Players" % pl, int(st[2]), pl, String(st[0])])
+	else:
+		for st in STAGES:
+			_data.append([st[0], st[1], int(st[2]), players, String(st[0])])
+	for i in range(_data.size()):
 		_build_card(i)
 	for side in [-1, 1]:
 		var ab := Button.new()
@@ -149,10 +163,11 @@ func _build_card(i: int) -> void:
 	frame.stretch_mode = TextureRect.STRETCH_SCALE
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(frame)
-	var st = STAGES[i]
+	var st = _data[i]
 	var entry := int(st[2])
-	var pot := Stakes.stage_pot(entry, players)
-	var per_winner := Stakes.stage_per_winner(entry, players)
+	var card_players := int(st[3])
+	var pot := Stakes.stage_pot(entry, card_players)
+	var per_winner := Stakes.stage_per_winner(entry, card_players)
 	_name_labels.append(_card_label(inner, String(st[1]).to_upper(),
 		Color(1, 0.95, 0.8), 8))
 	var icons: Array = []
@@ -165,7 +180,7 @@ func _build_card(i: int) -> void:
 		inner.add_child(t)
 		icons.append(t)
 	_row_icons.append(icons)
-	var win_text := "WINNER GETS  ◉ " + fmt(per_winner) if players == 2 \
+	var win_text := "WINNER GETS  ◉ " + fmt(per_winner) if card_players == 2 \
 		else "EACH WINNER  ◉ " + fmt(per_winner)
 	_row_labels.append([
 		_card_label(inner, "ENTRY  ◉ " + fmt(entry), Color.WHITE, 6),
@@ -221,7 +236,7 @@ func _card_press(i: int, depth: float) -> void:
 
 func _on_arrow(side: int) -> void:
 	var before := index
-	index = clampi(index + side, 0, STAGES.size() - 1)
+	index = clampi(index + side, 0, _data.size() - 1)
 	if index != before:
 		_slide_sound()
 	_layout(true)
@@ -236,7 +251,7 @@ func _slide_sound() -> void:
 ## the old 30px dead zone swallowed ENTER taps (6431).
 func _on_card_released(card_i: int) -> void:
 	var dx := get_global_mouse_position().x - _press_pos.x
-	if dx < -60.0 and index < STAGES.size() - 1:
+	if dx < -60.0 and index < _data.size() - 1:
 		index += 1
 		_slide_sound()
 		_layout(true)
@@ -260,9 +275,9 @@ func _choose(i: int) -> void:
 	if now - _last_choose_msec < 700:
 		return
 	_last_choose_msec = now
-	var st = STAGES[i]
+	var st = _data[i]
 	emit_signal("stage_chosen", st[0], st[2],
-		Stakes.stage_per_winner(int(st[2]), players))
+		Stakes.stage_per_winner(int(st[2]), int(st[3])), int(st[3]))
 
 var _arrow_accum := 0.0
 
@@ -278,7 +293,7 @@ func _process(delta: float) -> void:
 	for c in get_children():
 		if c.has_meta("arrow"):
 			var side: int = c.get_meta("arrow")
-			c.modulate.a = 0.35 if (side < 0 and index == 0) or (side > 0 and index == STAGES.size() - 1) else 0.75 + 0.25 * sin(t * 3.0)
+			c.modulate.a = 0.35 if (side < 0 and index == 0) or (side > 0 and index == _data.size() - 1) else 0.75 + 0.25 * sin(t * 3.0)
 
 static func fmt(n: int) -> String:
 	var s := str(n)
@@ -334,10 +349,10 @@ func _layout_card_contents(i: int, cw: float, ch: float) -> void:
 			_fit_font(l.text, int(34 * u), cw * 0.55))
 	# Gold plate: mode + ENTER (or the honest block), text
 	# centred inside the plate's own bounds.
-	var entry := int(STAGES[i][2])
+	var entry := int(_data[i][2])
 	var enough := Stakes.stage_can_enter(entry, Save.coins)
 	var plate: Label = _plate_labels[i]
-	plate.text = ("%d PLAYERS • ENTER" % players) if enough \
+	plate.text = ("%d PLAYERS • ENTER" % int(_data[i][3])) if enough \
 		else "NOT ENOUGH COINS"
 	plate.add_theme_color_override("font_color",
 		Color(0.30, 0.15, 0.0) if enough else Color(0.55, 0.05, 0.0))
@@ -363,7 +378,7 @@ func _layout(animate: bool) -> void:
 		if is_instance_valid(tw):
 			tw.kill()
 	_slide_tweens.clear()
-	for i in range(STAGES.size()):
+	for i in range(_data.size()):
 		var off := i - index
 		var k := 1.0 if off == 0 else 0.82
 		var centre := Vector2(s.x * 0.5 + off * s.x * 0.74, cy)
@@ -393,7 +408,7 @@ func _layout(animate: bool) -> void:
 		if abs(off) <= 1:
 			if scene.texture == null:
 				scene.texture = ResourceLoader.load(
-					ART + STAGES[i][0] + ".jpg", "",
+					ART + String(_data[i][4]) + ".jpg", "",
 					ResourceLoader.CACHE_MODE_IGNORE)
 		elif scene.texture != null and not animate:
 			scene.texture = null
@@ -403,7 +418,7 @@ func _layout(animate: bool) -> void:
 		var settle := create_tween()
 		settle.tween_interval(0.30)
 		settle.tween_callback(func() -> void:
-			for i in range(STAGES.size()):
+			for i in range(_data.size()):
 				if abs(i - index) > 1:
 					_cards[i].visible = false
 					_scenes[i].texture = null)
@@ -427,7 +442,7 @@ func _layout(animate: bool) -> void:
 	_balance.position = Vector2(0, top - 58 * u)
 	_balance.size = Vector2(s.x, 48 * u)
 	_dots.text = ""
-	for i in range(STAGES.size()):
+	for i in range(_data.size()):
 		_dots.text += "●" if i == index else "○"
 	for c in get_children():
 		if c.has_meta("arrow"):

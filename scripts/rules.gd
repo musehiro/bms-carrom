@@ -16,6 +16,12 @@ extends RefCounted
 
 const MODE_CLASSIC := "classic"
 const MODE_DISCPOOL := "discpool"
+## Dec 21 (user): Freestyle — ANY piece (either colour, queen
+## included) pocketed by either player/team counts for the
+## shooter; first team to FREESTYLE_TARGET pieces wins. No queen
+## cover, no own-colour rule, no top piece-type indicators.
+const MODE_FREESTYLE := "freestyle"
+const FREESTYLE_TARGET := 10
 ## Disc Pool piece counts (own pucks each side): 4 in 1v1, 9 in 2v2.
 const DISCPOOL_PIECES_1V1 := 4
 const DISCPOOL_PIECES_2V2 := 9
@@ -27,7 +33,7 @@ static func fresh_state(breaker: int = 0, players: int = 2, game_mode: String = 
 		"turn": breaker,
 		"breaker": breaker,
 		"players": players,
-		"game_mode": MODE_DISCPOOL if game_mode == MODE_DISCPOOL else MODE_CLASSIC,
+		"game_mode": game_mode if game_mode in [MODE_DISCPOOL, MODE_FREESTYLE] else MODE_CLASSIC,
 		"pocketed": [0, 0],
 		"queen": "board",
 		"queen_owner": -1,
@@ -46,13 +52,19 @@ static func fresh_state(breaker: int = 0, players: int = 2, game_mode: String = 
 ## Coins each side must pot to win: Disc Pool 4 (1v1) / 9 (2v2),
 ## Classic always 9.
 static func pieces_per_side(state: Dictionary) -> int:
+	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_FREESTYLE:
+		return FREESTYLE_TARGET
 	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
 		return DISCPOOL_PIECES_2V2 if int(state.get("players", 2)) == 4 else DISCPOOL_PIECES_1V1
 	return CLASSIC_PIECES_PER_SIDE
 
-## Disc Pool has no queen at all — the red piece never exists.
+## Disc Pool has no queen; Freestyle's queen is a plain piece
+## (no cover rule) — both skip every queen-cover block.
 static func has_queen(state: Dictionary) -> bool:
-	return String(state.get("game_mode", MODE_CLASSIC)) != MODE_DISCPOOL
+	return String(state.get("game_mode", MODE_CLASSIC)) == MODE_CLASSIC
+
+static func is_freestyle(state: Dictionary) -> bool:
+	return String(state.get("game_mode", MODE_CLASSIC)) == MODE_FREESTYLE
 
 ## Team of a player: singles → the player; doubles → seats 0,2 are team 0
 ## (white, the breaker's team) and seats 1,3 are team 1 (black).
@@ -123,13 +135,18 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 	var own_pocketed := 0
 	var opp_pocketed := 0
 	var queen_pocketed := false
-	for k in pocketed_kinds:
-		if k == own:
-			own_pocketed += 1
-		elif k == opp:
-			opp_pocketed += 1
-		elif k == "queen":
-			queen_pocketed = true
+	if is_freestyle(state):
+		# Any piece counts for the shooter, queen included.
+		own_pocketed = pocketed_kinds.size()
+		queen_pocketed = pocketed_kinds.has("queen")
+	else:
+		for k in pocketed_kinds:
+			if k == own:
+				own_pocketed += 1
+			elif k == opp:
+				opp_pocketed += 1
+			elif k == "queen":
+				queen_pocketed = true
 
 	state["shots_taken"] = int(state["shots_taken"]) + 1
 
@@ -295,6 +312,13 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 		state["lose_reason"] = "pocketed_opponent_last"
 		events.append({"type": "board_lost", "player": shooter, "reason": "pocketed_opponent_last"})
 		return {"events": events}
+	# Freestyle: first team to the target pieces wins outright.
+	if is_freestyle(state) and int(pocketed[team]) >= target:
+		state["over"] = true
+		state["winner"] = shooter
+		state["lose_reason"] = ""
+		events.append({"type": "board_won", "player": shooter, "queen": false})
+		return {"events": events}
 	# Pot ALL your own pucks to win. Disc Pool: that is the whole
 	# rule — no queen exists, so clearing your coins wins outright.
 	# Classic: pocketing your last coin while the queen is still on
@@ -371,7 +395,7 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 ## board (one-board app matches pass 0). Disc Pool: coins pocketed.
 static func board_score(state: Dictionary, winner: int, winner_score_before: int = 0) -> int:
 	var wteam := team_of(state, winner)
-	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
+	if String(state.get("game_mode", MODE_CLASSIC)) in [MODE_DISCPOOL, MODE_FREESTYLE]:
 		return int(state["pocketed"][wteam])
 	var queen_pts := 3 if winner_score_before < 22 else 0
 	var reason := String(state.get("lose_reason", ""))

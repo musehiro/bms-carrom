@@ -12,6 +12,8 @@ var start_tab := "gems"
 var _coin_label: Label
 var _gem_label: Label
 var _toast: Label
+var _royal_buttons := {} # kind -> Button (Dec 21 countdown states)
+var _royal_busy := ""
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -73,11 +75,21 @@ func _ready() -> void:
 		["GOLDEN STRIKER\nLegendary", "1.5M COINS", func() -> void: _show_toast("Find it in EQUIPMENT — Strikers!"), "res://art/strikers20c/striker01.png"],
 	])
 	_section(box, "ROYAL REWARDS")
+	# Dec 21 (user): every Royal Reward plays a long real Google
+	# test rewarded ad first, grants only on completion, once a
+	# day each, then shows the countdown to tomorrow, disabled.
 	_row3(box, [
-		["COINS x500", "FREE", func() -> void: _claim_free(), "res://art/shop_mine/coins_small.png"],
-		["PUCKS x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!"), "res://art/pucks20c/set03.png"],
-		["TRAIL x5", "WATCH AD", func() -> void: _show_toast("Watch an ad from the home screen!"), "res://art/strikers20c/striker03.png"],
+		["COINS x500", "FREE", func() -> void: _claim_royal("coins"), "res://art/shop_mine/coins_small.png", "coins"],
+		["PUCKS x5", "WATCH AD", func() -> void: _claim_royal("pucks"), "res://art/pucks20c/set03.png", "pucks"],
+		["TRAIL x5", "WATCH AD", func() -> void: _claim_royal("trail"), "res://art/strikers20c/striker03.png", "trail"],
 	])
+	_refresh_royal()
+	var royal_timer := Timer.new()
+	royal_timer.wait_time = 1.0
+	royal_timer.timeout.connect(_refresh_royal)
+	add_child(royal_timer)
+	royal_timer.start()
+	Ads.preload_ads()
 	_section(box, "PREMIUM CHESTS")
 	_row3(box, [
 		["PRO CHEST", "100 GEMS", func() -> void: _buy_chest(100)],
@@ -269,6 +281,8 @@ func _row3(box: VBoxContainer, cards: Array, art: String = "") -> void:
 		var fn: Callable = c[2]
 		btn.pressed.connect(fn)
 		holder.add_child(btn)
+		if c.size() > 4:
+			_royal_buttons[String(c[4])] = btn
 		idx += 1
 
 func _pack_grid(box: VBoxContainer, kind: String, packs: Array, is_gem: bool) -> void:
@@ -348,10 +362,59 @@ func _buy_starter() -> void:
 			String(ShopData.STARTER_PACK["label"]),
 			String(ShopData.STARTER_PACK["price"])))
 
-func _claim_free() -> void:
+## Dec 21 Royal Rewards: tap -> real rewarded test ad -> grant
+## on earn only. Fail/early close = nothing, claimable again.
+func _claim_royal(kind: String) -> void:
 	var sv = get_node_or_null("/root/Save")
-	if sv != null:
-		_settle(ShopData.claim_free_coins(sv))
+	if sv == null or _royal_busy != "":
+		return
+	if not ShopData.royal_available(sv, kind):
+		_show_toast("Already claimed today — come back tomorrow!")
+		_refresh_royal()
+		return
+	_royal_busy = kind
+	_refresh_royal()
+	_show_toast("Loading ad…")
+	var reason := "shop_" + kind
+	var earned := func(r: String, _sim: bool) -> void:
+		if r != reason:
+			return
+		_royal_busy = ""
+		match kind:
+			"coins": _settle(ShopData.claim_free_coins(sv))
+			"pucks": _settle(ShopData.claim_royal_pucks(sv))
+			"trail": _settle(ShopData.claim_royal_trail(sv))
+		_refresh_royal()
+	var failed := func(r: String) -> void:
+		if r != reason:
+			return
+		_royal_busy = ""
+		_show_toast("Ad didn't finish — no reward. Tap to try again.")
+		_refresh_royal()
+	Ads.rewarded_earned.connect(earned, CONNECT_ONE_SHOT)
+	Ads.rewarded_failed.connect(failed, CONNECT_ONE_SHOT)
+	Ads.show_rewarded(reason)
+
+## Button states: FREE/WATCH AD when claimable; after claiming,
+## disabled with the live countdown to tomorrow's claim.
+func _refresh_royal() -> void:
+	var sv = get_node_or_null("/root/Save")
+	if sv == null:
+		return
+	for kind in _royal_buttons.keys():
+		var btn: Button = _royal_buttons[kind]
+		if not is_instance_valid(btn):
+			continue
+		if _royal_busy == kind:
+			btn.disabled = true
+			btn.text = "LOADING…"
+		elif ShopData.royal_available(sv, kind):
+			btn.disabled = false
+			btn.text = "FREE" if kind == "coins" else "WATCH AD"
+		else:
+			btn.disabled = true
+			var left: int = sv.seconds_to_midnight()
+			btn.text = "%02d:%02d:%02d" % [left / 3600, (left % 3600) / 60, left % 60]
 
 func _buy_adfree() -> void:
 	var sv = get_node_or_null("/root/Save")

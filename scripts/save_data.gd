@@ -128,6 +128,18 @@ var ad_free_until: int = 0 # unix time NO ADS runs out (Dec 18: bought
 ## interstitials; rewarded ads stay — the player taps for a reward)
 var ad_free_last_buy: int = 0 # unix time of last NO ADS buy (2-day rule)
 var shop_free_claim: String = "" # YYYY-MM-DD of last ROYAL REWARDS claim
+# Dec 21 (user): Royal Rewards PUCKS x5 / TRAIL x5 — ad-gated,
+# once per day each, NOT permanent: x5 = five one-match uses of a
+# premium set/trail, one charge spent per completed match, then
+# the player's own equipped item comes back.
+var shop_pucks_claim: String = ""
+var shop_trail_claim: String = ""
+var trial_puck_id: String = ""
+var trial_puck_left: int = 0
+var trial_puck_before: String = ""
+var trial_trail_id: String = ""
+var trial_trail_left: int = 0
+var trial_trail_before: String = ""
 var aim_assist_ads_progress: int = 0 # 0..1 ads watched toward next hour
 var interstitial_counter: int = 0 # matches since last interstitial
 # v9 rewards: victory-chest slots. Array of {tier, state, unlock_at} —
@@ -324,6 +336,19 @@ func load_save() -> void:
 	ad_free_until = int(_cfg.get_value("ads", "ad_free_until", 0))
 	ad_free_last_buy = int(_cfg.get_value("ads", "ad_free_last_buy", 0))
 	shop_free_claim = String(_cfg.get_value("shop", "free_claim", ""))
+	shop_pucks_claim = String(_cfg.get_value("shop", "pucks_claim", ""))
+	shop_trail_claim = String(_cfg.get_value("shop", "trail_claim", ""))
+	trial_puck_id = String(_cfg.get_value("shop", "trial_puck_id", ""))
+	trial_puck_left = int(_cfg.get_value("shop", "trial_puck_left", 0))
+	trial_puck_before = String(_cfg.get_value("shop", "trial_puck_before", ""))
+	trial_trail_id = String(_cfg.get_value("shop", "trial_trail_id", ""))
+	trial_trail_left = int(_cfg.get_value("shop", "trial_trail_left", 0))
+	trial_trail_before = String(_cfg.get_value("shop", "trial_trail_before", ""))
+	# Trial equip survives restart (normalize above only knows owned).
+	if trial_puck_left > 0 and trial_puck_id != "":
+		equipped_puck = trial_puck_id
+	if trial_trail_left > 0 and trial_trail_id != "":
+		equipped_trail = trial_trail_id
 	aim_assist_ads_progress = int(_cfg.get_value("ads", "aim_assist_ads_progress", 0))
 	interstitial_counter = int(_cfg.get_value("ads", "interstitial_counter", 0))
 	ads_policy_version = int(_cfg.get_value("ads", "policy_version", 0))
@@ -383,11 +408,12 @@ func save() -> void:
 	# Normalise in memory too, so shop/equipment/profile/match all
 	# read the same migrated ids that land in the file.
 	owned_pucks = EquipmentData.normalize_owned_pucks(owned_pucks)
-	equipped_puck = EquipmentData.normalize_equipped_puck(equipped_puck, owned_pucks)
+	if not (trial_puck_left > 0 and equipped_puck == trial_puck_id):
+		equipped_puck = EquipmentData.normalize_equipped_puck(equipped_puck, owned_pucks)
 	_cfg.set_value("equipment", "owned_pucks", owned_pucks)
 	_cfg.set_value("equipment", "equipped_puck", equipped_puck)
 	_cfg.set_value("equipment", "owned_trails", _normalize_equipment_ids(owned_trails, EquipmentData.TRAILS, "none"))
-	_cfg.set_value("equipment", "equipped_trail", equipped_trail)
+	_cfg.set_value("equipment", "equipped_trail", equipped_trail if (trial_trail_left > 0 and equipped_trail == trial_trail_id) else _normalize_equipped_id(equipped_trail, owned_trails, "none"))
 	_cfg.set_value("equipment", "owned_pockets", _normalize_equipment_ids(owned_pockets, EquipmentData.POCKETS, "classic"))
 	_cfg.set_value("equipment", "equipped_pocket", equipped_pocket)
 	power_charges = ShopData.normalize_power_charges(power_charges, owned_powers)
@@ -416,6 +442,14 @@ func save() -> void:
 	_cfg.set_value("ads", "ad_free_until", ad_free_until)
 	_cfg.set_value("ads", "ad_free_last_buy", ad_free_last_buy)
 	_cfg.set_value("shop", "free_claim", shop_free_claim)
+	_cfg.set_value("shop", "pucks_claim", shop_pucks_claim)
+	_cfg.set_value("shop", "trail_claim", shop_trail_claim)
+	_cfg.set_value("shop", "trial_puck_id", trial_puck_id)
+	_cfg.set_value("shop", "trial_puck_left", trial_puck_left)
+	_cfg.set_value("shop", "trial_puck_before", trial_puck_before)
+	_cfg.set_value("shop", "trial_trail_id", trial_trail_id)
+	_cfg.set_value("shop", "trial_trail_left", trial_trail_left)
+	_cfg.set_value("shop", "trial_trail_before", trial_trail_before)
 	_cfg.set_value("ads", "aim_assist_ads_progress", aim_assist_ads_progress)
 	_cfg.set_value("ads", "interstitial_counter", interstitial_counter)
 	_cfg.set_value("ads", "policy_version", ads_policy_version)
@@ -708,6 +742,35 @@ func grant_aim_assist(hours: float = 1.0) -> void:
 	var base := maxi(now, aim_assist_until)
 	aim_assist_until = mini(base + int(hours * 3600.0), now + AdsConfig.AIM_ASSIST_MAX_BANKED_SEC)
 	save()
+
+## Dec 21 Royal Rewards: seconds until local midnight (the next
+## daily claim), for the shop countdown.
+func seconds_to_midnight() -> int:
+	var d := Time.get_datetime_dict_from_system()
+	return maxi(0, 86400 - (int(d["hour"]) * 3600 + int(d["minute"]) * 60 + int(d["second"])))
+
+## Spend one trial charge after a completed match; at zero the
+## player's own equipped puck/trail returns (never permanent).
+func consume_trial_charges() -> void:
+	var changed := false
+	if trial_puck_left > 0 and equipped_puck == trial_puck_id:
+		trial_puck_left -= 1
+		changed = true
+		if trial_puck_left == 0:
+			if trial_puck_before != "" and owned_pucks.has(trial_puck_before):
+				equipped_puck = trial_puck_before
+			trial_puck_id = ""
+			trial_puck_before = ""
+	if trial_trail_left > 0 and equipped_trail == trial_trail_id:
+		trial_trail_left -= 1
+		changed = true
+		if trial_trail_left == 0:
+			if trial_trail_before != "" and owned_trails.has(trial_trail_before):
+				equipped_trail = trial_trail_before
+			trial_trail_id = ""
+			trial_trail_before = ""
+	if changed:
+		save_now()
 
 func today_str() -> String:
 	var d := Time.get_date_dict_from_system()

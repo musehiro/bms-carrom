@@ -356,7 +356,17 @@ jobs:
           sha256sum build/BMSCarrom-release.apk
           python3 - <<'PYEOF'
           import zipfile
-          names = zipfile.ZipFile("build/BMSCarrom-release.apk").namelist()
+          zf = zipfile.ZipFile("build/BMSCarrom-release.apk")
+          names = zf.namelist()
+          # Dec 21 v14.12: prove the AdMob test app ID + plugin
+          # classes are really in the APK (real Google test ads,
+          # never a fake countdown page).
+          manifest = zf.read("AndroidManifest.xml")
+          assert b"3940256099942544" in manifest, "AdMob APPLICATION_ID missing from manifest"
+          print("present: AdMob test APPLICATION_ID in manifest")
+          dex = b"".join(zf.read(n) for n in names if n.endswith(".dex"))
+          assert b"PoingGodotAdMob" in dex, "AdMob plugin classes missing from dex"
+          print("present: PoingGodotAdMob plugin classes")
           for need in [
               "lib/armeabi-v7a/libgodot_android.so",
               "lib/arm64-v8a/libgodot_android.so",

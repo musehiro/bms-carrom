@@ -73,7 +73,11 @@ func _ready() -> void:
 				w = VIDEO_W * h / VIDEO_H
 			_player.position = Vector2((vp.x - w) * 0.5, (vp.y - h) * 0.5)
 			_player.size = Vector2(w, h)
-		_player.play()
+		# Dec 21: let the poster paint first, then start decode
+		# next frame — no stuck/hitch frame before the video.
+		await get_tree().process_frame
+		if is_instance_valid(_player) and not _finished:
+			_player.play()
 		# Watchdog: the clip is 3.2 s; never hold launch past
 		# 4.0 s even if decode stalls on a phone.
 		get_tree().create_timer(4.0).timeout.connect(finish)

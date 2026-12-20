@@ -67,7 +67,7 @@ func _ready() -> void:
 		_wood_prewarm.append(["pocket_striker", 0.5, variant])
 		_wood_prewarm.append(["launch", 0.7, variant])
 
-var _prewarm_delay := 0.4 # Dec 20: synthesis waits past splash/home first frames, then 2/frame
+var _prewarm_delay := 5.0 # Dec 21: synthesis waits past splash + home settle, then 1/frame
 
 func _process(delta: float) -> void:
 	if _prewarm_delay > 0.0:
@@ -76,7 +76,7 @@ func _process(delta: float) -> void:
 	if _wood_prewarm.is_empty():
 		set_process(false)
 		return
-	for i in range(2):
+	for i in range(1):
 		if _wood_prewarm.is_empty():
 			break
 		var job: Array = _wood_prewarm.pop_front()

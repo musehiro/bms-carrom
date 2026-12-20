@@ -163,7 +163,7 @@ const DISCPOOL_TIP := "Tip: Pot all your pucks to win the match"
 ## v10 Disc Pool: set the game mode and refresh the labels. Safe to
 ## call before or after add_child; the labels refresh when built.
 func set_game_mode(p_game_mode: String) -> void:
-	game_mode = "discpool" if p_game_mode == "discpool" else "classic"
+	game_mode = p_game_mode if p_game_mode in ["discpool", "freestyle"] else "classic"
 	_refresh_mode_labels()
 
 ## v10 Disc Pool: mode label + tip line for the current game mode.
@@ -172,12 +172,16 @@ func set_game_mode(p_game_mode: String) -> void:
 ## and teaches its rule instead of the queen tip.
 func _refresh_mode_labels() -> void:
 	if _mode_label != null:
-		if game_mode == "discpool":
+		if game_mode == "freestyle":
+			_mode_label.text = "FREESTYLE — 2 VS 2" if player_count == 4 else "FREESTYLE — 1 VS 1"
+		elif game_mode == "discpool":
 			_mode_label.text = "DISC POOL — 2 VS 2" if player_count == 4 else "DISC POOL — 1 VS 1"
 		else:
 			_mode_label.text = "2 VS 2 — DOUBLES" if player_count == 4 else "1 VS 1"
 	if _tip_label != null and game_mode == "discpool":
 		_tip_label.text = DISCPOOL_TIP
+	if _tip_label != null and game_mode == "freestyle":
+		_tip_label.text = "Tip: Pocket ANY piece — first to 10 wins"
 
 ## Dec 15 (user): the top banner is HIS ornate red/gold banner
 ## element with the table/stage name inside it — the top plate of
@@ -919,7 +923,7 @@ func setup_search(p_my_name: String, p_my_level: int, p_player_count: int, p_tab
 	my_level = maxi(1, p_my_level)
 	my_world_rank = p_my_world_rank
 	player_count = 4 if p_player_count == 4 else 2
-	game_mode = "discpool" if p_game_mode == "discpool" else "classic"
+	game_mode = p_game_mode if p_game_mode in ["discpool", "freestyle"] else "classic"
 	my_seat = 0
 	table_name = TABLE_NAMES[clampf(p_table, 0, 2)]
 	# Seats: my team = my seat + the opposite seat (4p); theirs = rest.
@@ -1028,7 +1032,8 @@ func show_found(payload: Dictionary) -> void:
 	# label + tip follow it. (Main also sets it from the search
 	# itself; the payload wins when present.)
 	if payload.has("game_mode"):
-		game_mode = "discpool" if String(payload.get("game_mode", "classic")) == "discpool" else "classic"
+		var pgm := String(payload.get("game_mode", "classic"))
+		game_mode = pgm if pgm in ["discpool", "freestyle"] else "classic"
 		_refresh_mode_labels()
 	if payload.has("your_seat"):
 		my_seat = int(payload.get("your_seat", 0))

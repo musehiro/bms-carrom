@@ -152,7 +152,7 @@ var mode := "solo" # solo | online | tour (v8 World Tour: staked bot match)
 ## (queen, 9 coins a side) or "discpool" (no queen, pot all your pucks:
 ## 4 a side in 1v1, 9 a side in 2v2). Set by setup()/setup_4p() from
 ## Main; defaults to classic so every old call site is unchanged.
-var game_mode := "classic" # "classic" | "discpool"
+var game_mode := "classic" # "classic" | "discpool" | "freestyle"
 
 # v10-tourpass: the World Tour stage this match plays on ("" = no
 # stage — the old direct tour flow, solo, online). Set by Main via
@@ -748,6 +748,9 @@ func _pick_breaker() -> int:
 func _is_discpool() -> bool:
 	return game_mode == CarromRules.MODE_DISCPOOL
 
+func _is_freestyle() -> bool:
+	return game_mode == CarromRules.MODE_FREESTYLE
+
 ## (Re)build the board pieces for the current game mode + player count,
 ## and re-point the board view + striker at them. Classic: queen centre
 ## + 18 coins. Disc Pool: no queen, 4/9 coins a side. Called by
@@ -770,7 +773,7 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 	opponent_board = String(p_identity.get("board", ""))
 	opponent_puck = String(p_identity.get("puck", ""))
 	opponent_striker = String(p_identity.get("striker", ""))
-	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
+	game_mode = p_game_mode if p_game_mode in [CarromRules.MODE_DISCPOOL, CarromRules.MODE_FREESTYLE] else CarromRules.MODE_CLASSIC
 	difficulty = p_difficulty
 	table = p_table
 	opponent_name = p_opp_name
@@ -925,7 +928,7 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 	# bots (name only) played locally, so the match runs as "tour"
 	# (local AI, mirrored stakes, no peer) while showing as online.
 	mode = "tour" if p_local_bots else "online"
-	game_mode = CarromRules.MODE_DISCPOOL if p_game_mode == CarromRules.MODE_DISCPOOL else CarromRules.MODE_CLASSIC
+	game_mode = p_game_mode if p_game_mode in [CarromRules.MODE_DISCPOOL, CarromRules.MODE_FREESTYLE] else CarromRules.MODE_CLASSIC
 	player_count = 4
 	players4 = p_players
 	stakes4 = []
@@ -969,6 +972,8 @@ func setup_4p(p_players: Array, p_your_seat: int, p_breaker_seat: int, p_net: Ne
 ## on the bot's team for every bot match (direct BOT / World Tour /
 ## matchmaking bot); real online boards keep pure ICF rules.
 func _apply_bot_queen_rule() -> void:
+	if _is_freestyle():
+		return # no queen cover in Freestyle
 	if (player_count == 2 and (mode != "online" or opponent_is_matchmaking_bot)) \
 			or (player_count == 4 and opponent_is_matchmaking_bot):
 		rules_state["queen_cover_required_team"] = CarromRules.team_of(rules_state, (local_seat + 1) % player_count)
@@ -1062,7 +1067,10 @@ func _show_breaker_message(breaker: int) -> void:
 	var bname := opponent_name
 	if player_count == 4:
 		bname = String(players4[breaker].get("name", "Player")) if breaker < players4.size() else "Player"
-	_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count, _colour_word("white"), _colour_word("black")), 2.5)
+	if _is_freestyle():
+		_show_message("Freestyle — pocket ANY piece, first to 10 wins!", 2.5)
+	else:
+		_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count, _colour_word("white"), _colour_word("black")), 2.5)
 
 ## Gold-check round 3 (F2): full-width "Your Turn" intro banner at match
 ## start (measured arc: fade-in 0.3 s, hold 1.3 s, fade-out 0.5 s). Their
@@ -1073,7 +1081,7 @@ func _show_turn_banner(breaker: int) -> void:
 		return
 	# v10 Disc Pool: no queen to cover — the banner teaches the real
 	# rule for this match instead.
-	var sub := "Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen"
+	var sub := "Pocket ANY piece — first to 10" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen")
 	if breaker == local_seat:
 		_turn_banner.show_banner("Your Turn", sub)
 	else:
@@ -1085,7 +1093,7 @@ func _show_turn_banner(breaker: int) -> void:
 ## reminder under the board.
 func _refresh_mode_texts() -> void:
 	if _mode_hint_label != null:
-		_mode_hint_label.text = "Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen to win"
+		_mode_hint_label.text = "Pocket ANY piece — first to 10 wins" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen to win")
 
 ## Gold-check round 3 (F2): mode hint -> live points swap, 5 s after match
 ## start (their tooltip -> own score, hard swap). Called by _update_hud
@@ -3469,7 +3477,7 @@ func _stage_name() -> String:
 ## Dec 18: a staged World Tour match names its stage here too —
 ## opponent name only, never BOT, real or disguised alike.
 func _mode_label_text() -> String:
-	var gm := "Disc Pool" if _is_discpool() else "Classic"
+	var gm := "Freestyle" if _is_freestyle() else ("Disc Pool" if _is_discpool() else "Classic")
 	if tour_stage_id != "":
 		var stage: Dictionary = TourStages.stage_by_id(tour_stage_id)
 		if not stage.is_empty():
@@ -5561,9 +5569,9 @@ func _update_hud() -> void:
 		# — NOT from local-only counts — so both phones show both
 		# scores live as pieces are pocketed.
 		if _opp_score_label != null:
-			_opp_score_label.text = "%d/9 coins · %d pts" % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
+			_opp_score_label.text = ("%d/10 pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
 		if _my_score_label != null:
-			_my_score_label.text = "%d/9 coins · %d pts" % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
+			_my_score_label.text = ("%d/10 pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins
@@ -5572,6 +5580,22 @@ func _update_hud() -> void:
 	if _my_color_label != null:
 		_my_color_label.text = "YOU ARE ● %s" % _colour_word(my_color)
 		_my_color_label.add_theme_color_override("font_color", _word_colour(my_color))
+	# Dec 21 (user): Freestyle has NO top piece-type indicators
+	# (any piece counts) — chips + colour words hidden there
+	# only; normal modes keep them exactly as before.
+	var show_chips := not _is_freestyle()
+	for chip in [_opp_colour_chip, _my_colour_chip]:
+		if chip != null:
+			chip.visible = show_chips
+	for chip4 in _colour_chips_4p:
+		if chip4 != null and is_instance_valid(chip4):
+			chip4.visible = show_chips
+	if _opp_colour_word != null:
+		_opp_colour_word.visible = show_chips
+	if _my_colour_word != null:
+		_my_colour_word.visible = show_chips
+	if _my_color_label != null and _is_freestyle():
+		_my_color_label.visible = false
 	# Dec 15 (user): piece-colour chips under each player (2p here;
 	# 4p chips are set per-row above, partner included).
 	if player_count == 2:
@@ -5606,12 +5630,17 @@ func _update_hud() -> void:
 	var turn_seat: int = rules_state["turn"]
 	if player_count == 4:
 		var turn_name := String(players4[turn_seat].get("name", "Player")) if turn_seat < players4.size() else "Player"
-		if turn_seat == local_seat:
+		if _is_freestyle():
+			_turn_label.text = "YOUR TURN" if turn_seat == local_seat else "%s'S TURN" % turn_name.to_upper()
+		elif turn_seat == local_seat:
 			_turn_label.text = "YOUR TURN — %s" % _colour_word(my_color)
 		else:
 			_turn_label.text = "%s'S TURN — %s" % [turn_name.to_upper(), _colour_word(CarromRules.own_color(rules_state, turn_seat))]
 	else:
-		_turn_label.text = "YOUR TURN — %s" % _colour_word(my_color) if turn_seat == local_seat else "OPPONENT'S TURN — %s" % _colour_word(opp_color)
+		if _is_freestyle():
+			_turn_label.text = "YOUR TURN" if turn_seat == local_seat else "OPPONENT'S TURN"
+		else:
+			_turn_label.text = "YOUR TURN — %s" % _colour_word(my_color) if turn_seat == local_seat else "OPPONENT'S TURN — %s" % _colour_word(opp_color)
 	_turn_label.add_theme_color_override("font_color", UiKit.GOLD_LIGHT if turn_seat == local_seat else UiKit.MUTED)
 	# Glowing orange halo around the striker on your turn (classic carrom look).
 	if board_view != null:

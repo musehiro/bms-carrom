@@ -183,15 +183,74 @@ var _launch_started_msec := 0
 var _launch_watchdog_fired := false
 const LAUNCH_WATCHDOG_MS := 20000
 
+var _core_init_done := false
+var _ads_preload_scheduled := false
+
+## Dec 21 (user, v14.11 phone): tapping the app felt stuck/hitchy
+## BEFORE the splash video. Everything non-visible now waits
+## until the splash is on screen / home is visible: the first
+## thing _ready does is put the splash poster+video up; core
+## wiring, threaded art preload, sfx prewarm and ads preload all
+## run after. Only what is shown runs first.
 func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a.begins_with("--shot="):
+			_shot_mode = a.trim_prefix("--shot=")
+		elif a.begins_with("--shot-out="):
+			_shot_out = a.trim_prefix("--shot-out=")
+	if _shot_mode != "":
+		_init_core()
+		_run_shot_mode()
+		return
+	_launch_started_msec = Time.get_ticks_msec()
+	# Threaded art loads start a couple of frames after the
+	# splash is up (loader threads, never the main thread).
+	_start_launch_preload.call_deferred()
+	await _show_intro()
+	_init_core()
+	_log_launch("intro done")
+	# v10.1: the watchdog may have forced home while the intro was
+	# playing (a stuck intro) — the launch tail must not clear it.
+	if _launch_watchdog_fired:
+		return
+	# v9 entry: the loading screen runs on EVERY launch (fresh
+	# install included) — crown logo, live mini board, real 0–100
+	# gold bar — with sign-in as a step, then home. On a FRESH
+	# install (no saved session, no established identity) the
+	# login-choice screen comes first — Google or Guest — and the
+	# launch continues from the player's choice. The bar moves at
+	# real step boundaries, from 0 to a full 100 (held briefly)
+	# before home — never a half bar.
+	# Boss Dec 16: splash video -> DIRECTLY home. No loading
+	# logo screen. Sign-in restore / anonymous guest runs in
+	# the background while home is already up; a fresh install
+	# still gets the entry choice as an overlay ON home, and
+	# an expired session gets the re-sign-in overlay on home.
+	_show_home()
+	if Save.session_refresh_token == "" and EntryScreen.needs_entry_screen():
+		_log_launch("fresh: home first, then entry overlay")
+		_show_entry()
+		return
+	_launch_background()
+
+func _start_launch_preload() -> void:
+	if _preload == null:
+		_preload = ThreadedPreload.new()
+		_preload.request(LAUNCH_PRELOAD)
+
+## Core wiring (styling, signal connects) — runs AFTER the
+## splash video, before home is built. Once only.
+func _init_core() -> void:
+	if _core_init_done:
+		return
+	_core_init_done = true
+	_start_launch_preload()
 	# Dec 17 page/button lag: attach the bundled symbol fallback
 	# to Cinzel before ANY screen shapes a ◉/●/▶ label (see
 	# royal_ui.gd — OS fallback shaping froze page opens).
 	RoyalUi.ensure_symbol_fallback()
-	# Dec 17: start threaded art loads FIRST so they run during
-	# the splash video; _process polls (never blocks).
-	_preload = ThreadedPreload.new()
-	_preload.request(LAUNCH_PRELOAD)
 	# Dec 16 (user): royal Cinzel 3D gold-bevel text on EVERY page -
 	# every Label/Button/LineEdit that enters the tree gets the
 	# carved outline + shadow treatment, no plain text anywhere.
@@ -200,12 +259,6 @@ func _ready() -> void:
 	# not already have its own (freeze-safe, see polish_fx.gd).
 	PolishFx.install(self)
 	RoyalUi.apply_cinzel(self)
-	# Root Control must NOT swallow input: it covers the whole screen and
-	# its default mouse_filter (STOP) used to eat every touch before the
-	# match screen's _unhandled_input ever saw it (v1: drag did nothing).
-	# IGNORE lets unhandled events fall through; Buttons/popups still get
-	# their own input as children.
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Sfx.set_enabled(Save.sound_on)
 	Ads.rewarded_earned.connect(_on_rewarded_earned)
 	Ads.rewarded_failed.connect(_on_rewarded_failed)
@@ -238,59 +291,6 @@ func _ready() -> void:
 	Accounts.google_link_finished.connect(_on_google_link_finished)
 	# v10.4: the Facebook link completes the same way.
 	Accounts.facebook_link_finished.connect(_on_facebook_link_finished)
-	var args := OS.get_cmdline_user_args()
-	for a in args:
-		if a.begins_with("--shot="):
-			_shot_mode = a.trim_prefix("--shot=")
-		elif a.begins_with("--shot-out="):
-			_shot_out = a.trim_prefix("--shot-out=")
-	if _shot_mode != "":
-		_run_shot_mode()
-		return
-	# Stamp the launch start for the watchdog below, and log the
-	# native-login verdict once — on a phone log (logcat) this one
-	# line says whether the in-app Google chooser can open.
-	# v10.3: startup diagnostic log — one line per launch milestone,
-	# appended + flushed to user://startup-log.txt, so a future exit
-	# leaves its last step behind. Logging must never break launch:
-	# any failure here is swallowed silently.
-	_log_launch("launch start")
-	_launch_started_msec = Time.get_ticks_msec()
-	print("[LOGIN] startup: native Google available=%s (%s) Facebook available=%s (%s)" % [
-		str(Accounts.native_google_available()),
-		Accounts.native_google_unavailable_reason() if not Accounts.native_google_available() else "ok",
-		str(Accounts.native_facebook_available()),
-		Accounts.native_facebook_unavailable_reason() if not Accounts.native_facebook_available() else "ok"])
-	# v10 launch: the animated intro FIRST (2.5 s, skippable) — our
-	# logo coming alive — then the loading screen, then the entry
-	# screen when a fresh install needs one. Never the other way
-	# round: from the very first frame the player sees OUR logo +
-	# loading only, never a third-party splash.
-	await _show_intro()
-	_log_launch("intro done")
-	# v10.1: the watchdog may have forced home while the intro was
-	# playing (a stuck intro) — the launch tail must not clear it.
-	if _launch_watchdog_fired:
-		return
-	# v9 entry: the loading screen runs on EVERY launch (fresh
-	# install included) — crown logo, live mini board, real 0–100
-	# gold bar — with sign-in as a step, then home. On a FRESH
-	# install (no saved session, no established identity) the
-	# login-choice screen comes first — Google or Guest — and the
-	# launch continues from the player's choice. The bar moves at
-	# real step boundaries, from 0 to a full 100 (held briefly)
-	# before home — never a half bar.
-	# Boss Dec 16: splash video -> DIRECTLY home. No loading
-	# logo screen. Sign-in restore / anonymous guest runs in
-	# the background while home is already up; a fresh install
-	# still gets the entry choice as an overlay ON home, and
-	# an expired session gets the re-sign-in overlay on home.
-	_show_home()
-	if Save.session_refresh_token == "" and EntryScreen.needs_entry_screen():
-		_log_launch("fresh: home first, then entry overlay")
-		_show_entry()
-		return
-	_launch_background()
 
 ## v10.3: append one launch milestone line to
 ## user://startup-log.txt and flush it at once, so the log survives
@@ -1236,9 +1236,11 @@ func _on_match_exit_to_home() -> void:
 			Ads.rewarded_started.connect(func(_r = "") -> void:
 				if is_instance_valid(flow):
 					flow.on_optional_ad_started(), CONNECT_ONE_SHOT)
-			Ads.show_rewarded("winlose_" + kind)
+			# Dec 21 (user): WATCH AD = TWO long real test ads
+			# back-to-back; reward credits once after both.
+			Ads.show_rewarded("winlose_" + kind, 2)
 			return
-		Ads.show_rewarded("winlose_" + kind)
+		Ads.show_rewarded("winlose_" + kind, 2)
 		var done := func(_r = "", _s = false) -> void:
 			if is_instance_valid(flow):
 				if kind == "chest" or kind == "support":
@@ -1248,12 +1250,16 @@ func _on_match_exit_to_home() -> void:
 		Ads.rewarded_earned.connect(done, CONNECT_ONE_SHOT)
 		Ads.rewarded_failed.connect(done, CONNECT_ONE_SHOT))
 	flow.finished.connect(func(_w, _c) -> void:
+		Save.consume_trial_charges() # Dec 21 Royal pucks/trail x5
 		if Save.golden_trial_left > 0:
 			Save.golden_trial_left -= 1
 			if Save.golden_trial_left == 0 and not ("golden" in Save.owned_strikers):
 				Save.equipped_striker = Save.striker_before_trial
 			Save.save()
 		_show_home())
+	# Dec 21: preload real test ads while the result window is
+	# up, so WATCH AD / exit ads start at once (second slot too).
+	Ads.preload_ads()
 	flow.show_banner()
 
 func _show_coin_rewards(pot: int) -> void:
@@ -1424,6 +1430,13 @@ func _show_home() -> void:
 	_home.invite_send_chosen.connect(_on_invite_send_chosen)
 	_home.group_invite_send_chosen.connect(_on_group_invite_send_chosen)
 	_home.refresh()
+	# Dec 21: ads SDK init + preload only AFTER home is visible
+	# and settled (4 s idle), never on the startup path.
+	if not _ads_preload_scheduled:
+		_ads_preload_scheduled = true
+		get_tree().create_timer(4.0).timeout.connect(func() -> void:
+			if _home != null and is_instance_valid(_home):
+				Ads.preload_ads())
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:
@@ -2005,28 +2018,21 @@ func _show_stage_carousel(mode: String, players: int = 2) -> void:
 	car.mode_name = "Disc Pool" if mode == "discpool" else ("Freestyle" if mode == "freestyle" else "Carrom")
 	car.pieces = 6 if mode == "discpool" else 9
 	car.players = players # Dec 16 stage cards: 2P and 4P both slide here
+	car.freestyle = mode == "freestyle" # Dec 21 alternating 2P/4P cards
 	add_child(car)
 	car.closed.connect(_show_home)
-	car.stage_chosen.connect(func(_id, entry_fee, _reward) -> void:
+	car.stage_chosen.connect(func(_id, entry_fee, _reward, card_players) -> void:
 		if Save.coins < entry_fee:
 			_show_not_enough_coins(entry_fee)
 			return
-		if mode == "freestyle":
-			_clear()
-			_release_preload_for_match() # Dec 20: free page art before the match build peaks
-			_match = MatchScreen.new()
-			var diff := randi_range(0, 2)
-			var names := ["BOT", "BOT", "BOT"] # Dec 16 (user): BOT only
-			_match.setup("solo", diff, 0, names[diff], diff + 1, null, -1, 0, 0, true, false, "classic") # bot = free practice, no coins (Dec 12)
-			add_child(_match)
-			_match.exit_to_home.connect(_on_match_exit_to_home)
-		else:
-			# Tap on a card enters at once. Balance was checked
-			# above (insufficient -> popup, nothing deducted);
-			# the entry locks only when the board opens, so
-			# cancelling the search costs nothing.
-			_ensure_online_identity_and_name(players, func() -> void:
-				_start_matchmaking(entry_fee, "", players, false, false, mode)))
+		# Dec 21 (user): Freestyle is a real staked match like
+		# every other mode — the card's player count (2P/4P) and
+		# entry go into matchmaking: 10 s real same-stake search,
+		# then disguised bots fill empty seats, turn rightward,
+		# 4P pot splits between the winning pair.
+		var pl: int = int(card_players) if mode == "freestyle" else players
+		_ensure_online_identity_and_name(pl, func() -> void:
+			_start_matchmaking(entry_fee, "", pl, false, false, mode)))
 
 func _on_tour_chosen() -> void:
 	_show_tour_stage_select()
@@ -2642,7 +2648,7 @@ func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2
 	# and the match read it from here. The QUEUE mode below stays
 	# "2p"/"4p": the live DB CHECKs it to those two values, so a
 	# distinct queue mode would be rejected server-side.
-	_search_game_mode = "discpool" if game_mode == "discpool" else "classic"
+	_search_game_mode = game_mode if game_mode in ["discpool", "freestyle"] else "classic"
 	# v10 Disc Pool mode guard: the join-confirm exchange refuses a
 	# peer whose game mode differs from this search — Net needs to
 	# know what I searched for. Every other flow leaves Net's
@@ -2892,7 +2898,7 @@ func _refuse_mismatched_random_match(data: Dictionary, from_vs: bool, reason: St
 func _on_mode_mismatch(peer_mode: String, match_id: String) -> void:
 	if not (_vs_active or (_searching_active and _search_mode == "internet")):
 		return
-	var mine := "Disc Pool" if _search_game_mode == "discpool" else "Classic"
+	var mine := "Freestyle" if _search_game_mode == "freestyle" else ("Disc Pool" if _search_game_mode == "discpool" else "Classic")
 	var theirs := "Disc Pool" if peer_mode == "discpool" else "Classic"
 	print("[MATCH] MODE_MISMATCH_REFUSED match=%s mine=%s theirs=%s" % [match_id, mine, theirs])
 	if _vs_active:
@@ -3180,8 +3186,8 @@ func _start_match_from_vs(data: Dictionary) -> void:
 	# v10 Disc Pool: stamp the search's game mode onto the matched
 	# payload before the board is built, so _build_match_screen (and
 	# the lobby, for non-VS paths) reads it from one place.
-	if _search_game_mode == "discpool":
-		data["game_mode"] = "discpool"
+	if _search_game_mode in ["discpool", "freestyle"]:
+		data["game_mode"] = _search_game_mode
 	_close_vs()
 	_clear()
 	_build_match_screen(data, pot)
@@ -3357,7 +3363,8 @@ func _maybe_start_from_lobby() -> void:
 ## for VS searches); anything without it is Classic (invites,
 ## discovery, LAN, and every pre-v10 payload).
 func _match_game_mode(data: Dictionary) -> String:
-	return "discpool" if String(data.get("game_mode", "classic")) == "discpool" else "classic"
+	var gm := String(data.get("game_mode", "classic"))
+	return gm if gm in ["discpool", "freestyle"] else "classic"
 
 ## Build the MatchScreen from a `matched` payload — the exact body
 ## the old _on_matched ran. In particular the F2 layer 1 + F3
@@ -3886,6 +3893,8 @@ func _on_rewarded_earned(reason: String, simulated: bool) -> void:
 	# bonus/refund amount the page showed — never the ad ladder.
 	if reason == "winlose_close":
 		return # Dec 16: X-close ad pays nothing, just closes after the ad
+	if reason.begins_with("shop_"):
+		return # Dec 21: Royal Rewards grant in the shop itself, no ladder
 	if reason == "winlose_extra" or reason == "winlose_small":
 		if is_instance_valid(_winlose_flow):
 			var paid2: int = _winlose_flow.on_optional_ad_earned()
@@ -4006,6 +4015,8 @@ func _on_rewarded_failed(reason: String) -> void:
 	# no-reward message and the chest stays claimable — no toast.
 	if reason == Chests.REWARDED_REASON:
 		return
+	if reason.begins_with("shop_"):
+		return # shop shows its own honest no-reward message
 	if reason == "broke_coins":
 		# v11 coin loop: the recovery ad failed — no return to queue;
 		# the player stays broke and can retry from the broke panel.
@@ -4128,6 +4139,16 @@ func _run_shot_mode() -> void:
 		"stages":
 			_show_stage_carousel("classic")
 			_capture_after(1.2)
+		"freestyle_cards":
+			_show_stage_carousel("freestyle")
+			_capture_after(1.2)
+		"freestyle_match":
+			_start_solo(1, "freestyle")
+			_capture_after(1.6)
+		"boot":
+			var intro = LaunchIntroVideoScript.new()
+			add_child(intro)
+			_capture_after(0.8)
 		"match":
 			_start_solo(1)
 			_demo_shot_and_capture()
