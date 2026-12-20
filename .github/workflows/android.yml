@@ -296,7 +296,12 @@ jobs:
           # The export itself does not reinstall (build.gradle now
           # exists), so the restore survives into the Gradle build.
           git checkout -- android/build/AndroidManifest.xml android/build/src/com/godot/game/GodotApp.java android/build/res/values/themes.xml android/build/res/drawable/splash_icon_transparent.xml
-          if grep -q "auth-callback" android/build/AndroidManifest.xml; then echo "ERROR: auth-callback deep link is back in AndroidManifest.xml"; exit 1; fi
+          # Match the actual deep-link host attribute, not the word in
+          # comments (the manifest carries a "NO auth-callback
+          # activity-alias" comment, which a bare grep false-positives
+          # on — run #100 failed on exactly that).
+          if grep -q 'android:host="auth-callback"' android/build/AndroidManifest.xml; then echo "ERROR: auth-callback deep link is back in AndroidManifest.xml"; exit 1; fi
+          if grep -q "AuthCallback" android/build/AndroidManifest.xml; then echo "ERROR: AuthCallback alias is back in AndroidManifest.xml"; exit 1; fi
           if grep -q "onNewIntent" android/build/src/com/godot/game/GodotApp.java; then echo "ERROR: deep-link onNewIntent is back in GodotApp.java"; exit 1; fi
           grep -q "#100D0A" android/build/res/values/themes.xml || { echo "ERROR: dark splash background missing from themes.xml"; exit 1; }
           grep -q "splash_icon_transparent" android/build/res/values/themes.xml || { echo "ERROR: transparent splash icon missing from themes.xml"; exit 1; }
