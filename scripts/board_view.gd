@@ -57,7 +57,7 @@ var trail_id := "none"
 var pocket_id := "classic"
 var _trail: Array = [] # {pos, life, max, color} — fading striker trail
 ## v10.8 fire effects (boss, 2026-12-08): a striker bought with coins
-## burns — fire aura + fire trail + impact flash. The free Golden Sun
+## burns — fire aura + fire trail + impact flash. The free white starter
 ## (price 0) stays plain. The expensive ones also get the trajectory
 ## preview in the aim guide. Prices are post-x100 (see save_data).
 const FIRE_TRAJECTORY_MIN_PRICE := 1500000 # Golden Striker and above (Dec 12 prices)
@@ -81,7 +81,7 @@ var _tail_ready := false
 
 ## v10.8 premium striker tiers. Fire = any striker bought with coins
 ## (price > 0). Trajectory = the expensive ones (Golden Striker and
-## above, price >= 500000). The free Golden Sun gets neither.
+## above, price >= 500000). The free white starter gets neither.
 ## Equipped puck set number (puckset01..20); 1 for classic/unknown.
 func _puck_set_number() -> int:
 	if puck_id.begins_with("puckset"):
@@ -104,7 +104,7 @@ func striker_has_fire() -> bool:
 	return striker_number() == 3 or striker_id == "crimson"
 
 static func disc_colour(n: int) -> Color:
-	var named := [Color(1.0, 0.78, 0.25), Color(0.95, 0.92, 0.85),
+	var named := [Color(0.95, 0.92, 0.85), Color(1.0, 0.78, 0.25),
 		Color(1.0, 0.42, 0.08), Color(0.92, 0.22, 0.30),
 		Color(0.45, 0.55, 1.0), Color(1.0, 0.85, 0.35),
 		Color(0.65, 0.90, 1.0), Color(1.0, 0.35, 0.45),
@@ -143,7 +143,7 @@ static func aim_profile(id: String) -> Dictionary:
 		idx = int({"classic": 0, "ivory": 1, "crimson": 2,
 			"golden": 5, "shadow": 4, "bms_gold": 16,
 			"diamond": 19}.get(id, 0))
-	var styles := ["normal", "pearl", "flame", "ruby", "moon",
+	var styles := ["normal", "sun", "flame", "ruby", "moon",
 		"crown", "frost", "crystal", "emerald", "sapphire",
 		"amethyst", "rose", "silver", "dragon", "peacock",
 		"compass", "lion", "lotus", "amber", "fleur"]
@@ -203,7 +203,7 @@ static func disc_effect_state(aiming: bool, speed: float) -> String:
 	return "idle"
 
 ## A bought disc type (price > 0) wears its own richer tail;
-## the free Golden Sun keeps a short plain gold tail.
+## the free white starter keeps a short plain tail.
 func disc_is_bought() -> bool:
 	return _striker_price() > 0
 
@@ -220,7 +220,7 @@ static func tail_profile(id: String) -> Dictionary:
 		idx = int({"classic": 0, "ivory": 1, "crimson": 2,
 			"golden": 5, "shadow": 4, "bms_gold": 16,
 			"diamond": 19}.get(id, 0))
-	var styles := ["sun", "pearl", "flame", "ruby", "moon",
+	var styles := ["pearl", "sun", "flame", "ruby", "moon",
 		"crown", "frost", "crystal", "emerald", "sapphire",
 		"amethyst", "rose", "silver", "dragon", "peacock",
 		"compass", "lion", "lotus", "amber", "fleur"]

@@ -1900,7 +1900,7 @@ func _show_intro() -> void:
 		video_intro.queue_free()
 		return
 	add_child(video_intro)
-	var video_deadline := Time.get_ticks_msec() + 5000
+	var video_deadline := Time.get_ticks_msec() + 4000
 	while is_instance_valid(video_intro) and not video_intro.is_finished() and Time.get_ticks_msec() < video_deadline:
 		await get_tree().process_frame
 	if is_instance_valid(video_intro):

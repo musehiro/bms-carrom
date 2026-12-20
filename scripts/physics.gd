@@ -124,6 +124,26 @@ const MIN_SPEED := 10.0
 # risk penalty and the player's pull both see honestly.
 const MAX_SPEED := 1210.0 # at Force 100; scaled by striker Force stat
 const HARD_MAX_SPEED := 2100.0
+# Dec 21 (user): SPIN stat in gameplay. The striker piece carries
+# "spin" (ShopData.spin_factor: white starter 0.80, bought discs
+# 1.03..1.57, 1.00 neutral). Spin works where real spin shows:
+# cushion rebound (normal bounce + tangential kick along the
+# cushion) and coin contact (striker keeps more sideways speed,
+# throws the coin a little sideways). Pure function of piece
+# state + the carried spin value, so online replay is identical
+# on both phones; spin 1.00 reproduces the old solver exactly.
+const SPIN_WALL_NORMAL := 0.35 # rebound restitution scale per spin point over/under 1.0
+const SPIN_WALL_TANGENT := 0.20 # tangential kick along the cushion
+const SPIN_COIN_TANGENT := 0.30 # striker sideways speed kept after coin contact
+const SPIN_COIN_THROW := 0.06 # sideways throw given to a struck coin
+
+## Cushion restitution for a piece with this spin factor.
+static func wall_restitution(spin: float) -> float:
+	return clampf(REST_WALL * (1.0 + (spin - 1.0) * SPIN_WALL_NORMAL), 0.60, 0.97)
+
+## Tangential multiplier on a cushion hit / coin contact.
+static func spin_tangent_factor(spin: float, per_point: float) -> float:
+	return clampf(1.0 + (spin - 1.0) * per_point, 0.85, 1.25)
 const TICKS_PER_SECOND := 120
 const FIXED_DT := 1.0 / 120.0
 const SOLVER_ITERATIONS := 10
@@ -187,7 +207,7 @@ static func make_piece(kind: String, pos: Vector2) -> Dictionary:
 	if kind == "striker":
 		r = STRIKER_R
 		mass = STRIKER_MASS
-	return {"kind": kind, "pos": pos, "prev_pos": pos, "vel": Vector2.ZERO, "active": true, "r": r, "mass": mass}
+	return {"kind": kind, "pos": pos, "prev_pos": pos, "vel": Vector2.ZERO, "active": true, "r": r, "mass": mass, "spin": 1.0}
 
 ## Standard ICF setup (design doc 1.3): queen centre, alternating rings,
 ## whites forming a "Y" toward the breaker (bottom).
@@ -396,22 +416,31 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 		var r: float = p["r"]
 		var v: Vector2 = p["vel"]
 		var hit_wall := 0.0
+		# Dec 21 SPIN: only the striker carries spin; coins bounce
+		# exactly as before (spin 1.0 = old solver).
+		var spin_f := float(p.get("spin", 1.0)) if String(p["kind"]) == "striker" else 1.0
+		var rest_w := wall_restitution(spin_f)
+		var tang_w := spin_tangent_factor(spin_f, SPIN_WALL_TANGENT)
 		if pos.x - r < left:
 			pos.x = left + r
 			hit_wall = absf(v.x)
-			v.x = -v.x * REST_WALL
+			v.x = -v.x * rest_w
+			v.y *= tang_w
 		elif pos.x + r > right:
 			pos.x = right - r
 			hit_wall = absf(v.x)
-			v.x = -v.x * REST_WALL
+			v.x = -v.x * rest_w
+			v.y *= tang_w
 		if pos.y - r < top:
 			pos.y = top + r
 			hit_wall = maxf(hit_wall, absf(v.y))
-			v.y = -v.y * REST_WALL
+			v.y = -v.y * rest_w
+			v.x *= tang_w
 		elif pos.y + r > bottom:
 			pos.y = bottom - r
 			hit_wall = maxf(hit_wall, absf(v.y))
-			v.y = -v.y * REST_WALL
+			v.y = -v.y * rest_w
+			v.x *= tang_w
 		if hit_wall > 40.0:
 			events.append({"type": "wall", "force": hit_wall,
 				"kind": String(p["kind"])})
@@ -436,8 +465,10 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 	var smass := PackedFloat32Array()
 	var sactive := PackedByteArray()
 	var sstriker := PackedByteArray()
+	var sspin := PackedFloat32Array()
 	spos.resize(np); svel.resize(np); sr.resize(np)
 	smass.resize(np); sactive.resize(np); sstriker.resize(np)
+	sspin.resize(np)
 	for i in range(np):
 		var pd: Dictionary = pieces[i]
 		spos[i] = pd["pos"]
@@ -446,6 +477,7 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 		smass[i] = pd["mass"]
 		sactive[i] = 1 if pd["active"] else 0
 		sstriker[i] = 1 if String(pd["kind"]) == "striker" else 0
+		sspin[i] = float(pd.get("spin", 1.0)) if sstriker[i] == 1 else 1.0
 	for iteration in range(SOLVER_ITERATIONS):
 		var any_overlap := false
 		for i in range(np):
@@ -479,6 +511,20 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 					var impulse := -(1.0 + REST_COIN) * vn / (1.0 / ma + 1.0 / mb)
 					svel[i] = svel[i] - n * (impulse / ma)
 					svel[j] = svel[j] + n * (impulse / mb)
+					# Dec 21 SPIN on coin contact: the striker keeps
+					# more (bought disc) or less (white starter) of
+					# its sideways speed, and throws the coin a
+					# little sideways in the striker's travel
+					# direction. Spin 1.0 changes nothing.
+					if sstriker[i] == 1 or sstriker[j] == 1:
+						var si := i if sstriker[i] == 1 else j
+						var ci := j if si == i else i
+						var sp := sspin[si]
+						if sp != 1.0:
+							var tang := Vector2(-n.y, n.x)
+							var sv_t := svel[si].dot(tang)
+							svel[si] = svel[si] + tang * sv_t * (spin_tangent_factor(sp, SPIN_COIN_TANGENT) - 1.0)
+							svel[ci] = svel[ci] + tang * sv_t * (sp - 1.0) * SPIN_COIN_THROW
 		# Dec 16 night (Law 65 overboard audit): positional correction
 		# above can push a piece into/through a wall. A coin can never
 		# leave the playing surface in the app (no overboard placing

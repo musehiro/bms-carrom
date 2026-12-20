@@ -1734,7 +1734,7 @@ func _lined_up_pocket(dir: Vector2) -> int:
 
 # ---------------------------------------------------------------- shooting
 
-func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = -1.0) -> void:
+func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = -1.0, spin_override: float = -1.0) -> void:
 	if phase != "place":
 		return
 	# v9-match: the first-match tutorial teaches aiming but never
@@ -1774,8 +1774,18 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 	# snapshot had to teleport the board to catch up). A missing "spd"
 	# (old sender) falls back to the local striker.
 	var spd := speed_override
+	# Dec 21 (user): the SHOOTER's own disc decides Force + SPIN —
+	# mine on my turn, the bot's level disc on its turn (never my
+	# disc). A remote replay carries both ("spd" + "spin") in the
+	# shot message; an old sender without "spin" falls back to
+	# that seat's claimed disc.
+	var shooter_disc := striker_for_seat(int(rules_state.get("turn", local_seat)))
 	if spd <= 0.0:
-		spd = power * ShopData.max_speed(Save.equipped_striker)
+		spd = power * ShopData.max_speed(shooter_disc)
+	var spin_f := spin_override
+	if spin_f <= 0.0:
+		spin_f = ShopData.spin_factor(shooter_disc)
+	_striker["spin"] = spin_f
 	# Dec 17 powers fire here. Only a LOCALLY-decided stroke adjusts
 	# its speed (local player or bot): a remote replay already carries
 	# the shooter's true "spd", so applying Force/Freeze again would
@@ -1826,7 +1836,7 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		# dedupes replays and never silently drops a shot (see
 		# _on_remote_shot).
 		_shot_seq += 1
-		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "seq": _shot_seq, "pwr": _shot_power})
+		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "spin": spin_f, "seq": _shot_seq, "pwr": _shot_power})
 
 func _physics_process(delta: float) -> void:
 	if phase != "shooting":
@@ -2389,7 +2399,7 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 		_show_message("Rival used FORCE", 2.0)
 	elif peer_pwr == "precision":
 		_show_message("Rival used PRECISION", 2.0)
-	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)))
+	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)), float(data.get("spin", -1.0)))
 	# _shoot resets _magnet_shot for a local arm; restore the peer's.
 	if peer_pwr == "magnet":
 		_magnet_shot = true

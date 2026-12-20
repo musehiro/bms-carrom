@@ -5,8 +5,13 @@ extends Control
 ## CARROM, then the disc rolls into the pocket) — the earlier
 ## gameplay-disc splash was wrong and is removed. No logo or
 ## loading screen before or after: this video, then DIRECTLY
-## home. 4.0 s, 720x1280, ~1.2 MB Theora (from his 3.76 MB
-## original, same picture, light). Tap skips. A poster frame
+## home. Dec 21 (user: black screen before the video, faster
+## entry): the boot-splash image is now this same crown poster
+## (was a plain near-black frame — that WAS the black screen),
+## so the first frame the phone shows is the crown, seamless
+## into the video; and the clip runs 1.25x (4.0 s -> 3.2 s,
+## same picture incl. the pocket payoff, ~1.3 MB Theora).
+## Tap skips. A poster frame
 ## of the same video sits behind it, so even a stalled decode
 ## shows the crown (never a black or logo screen) until
 ## main's cap sends us home.
@@ -69,9 +74,9 @@ func _ready() -> void:
 			_player.position = Vector2((vp.x - w) * 0.5, (vp.y - h) * 0.5)
 			_player.size = Vector2(w, h)
 		_player.play()
-		# Watchdog: the clip is 4.0 s; never hold launch past
-		# 5.0 s even if decode stalls on a phone.
-		get_tree().create_timer(5.0).timeout.connect(finish)
+		# Watchdog: the clip is 3.2 s; never hold launch past
+		# 4.0 s even if decode stalls on a phone.
+		get_tree().create_timer(4.0).timeout.connect(finish)
 
 func _gui_input(event: InputEvent) -> void:
 	if _finished:

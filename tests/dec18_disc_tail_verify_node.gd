@@ -173,7 +173,7 @@ func _run() -> void:
 		await get_tree().create_timer(0.35).timeout
 		await _shot("tail-idle-%s.png" % sid)
 	_check("live: each disc wears its own tail profile",
-		BoardView.tail_profile(bv.striker_id)["style"] == "sun-tail")
+		BoardView.tail_profile(bv.striker_id)["style"] == "pearl-tail") # Dec 21: striker01 is the white starter now
 	# Moving: fast disc, tail behind + lengthened.
 	bv.striker_id = "striker17"
 	bv.pieces[0]["pos"] = centre + Vector2(-120, 120)

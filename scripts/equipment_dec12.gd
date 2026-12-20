@@ -347,7 +347,7 @@ func _striker_modal(it: Dictionary) -> void:
 	dim.z_index = 80
 	add_child(dim)
 	var pw := size.x * 0.88
-	var ph := 880.0
+	var ph := 920.0
 	var panel := RoyalUi.card(dim, Rect2((size.x - pw) * 0.5, (size.y - ph) * 0.5, pw, ph),
 		Color(0.20, 0.04, 0.08, 0.98))
 	panel.pivot_offset = panel.size * 0.5
@@ -427,6 +427,12 @@ func _striker_modal(it: Dictionary) -> void:
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		dim.add_child(val)
 		sy += 60.0
+	# Dec 21: SPIN is real gameplay now — say what it does.
+	var spin_note := RoyalUi.label("SPIN = cushion rebound + sideways coin throw", 21, RoyalUi.CREAM)
+	spin_note.position = Vector2(px, sy + 2)
+	spin_note.size = Vector2(pw, 30)
+	spin_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dim.add_child(spin_note)
 	var owned := _owned(str(it["id"]))
 	var equipped := _equipped_id() == str(it["id"])
 	var price := int(it.get("price", 0))
@@ -582,7 +588,7 @@ func _do_buy(it: Dictionary) -> void:
 ## first discs (gold sun, pearl, crimson flame...), then a spread
 ## of royal hues so every disc animates differently.
 static func _disc_colour(num: int, p_tab: int) -> Color:
-	var named := [Color(1.0, 0.78, 0.25), Color(0.95, 0.92, 0.85),
+	var named := [Color(0.95, 0.92, 0.85), Color(1.0, 0.78, 0.25),
 		Color(1.0, 0.38, 0.08), Color(0.92, 0.22, 0.30),
 		Color(0.45, 0.55, 1.0), Color(1.0, 0.85, 0.35),
 		Color(0.65, 0.90, 1.0), Color(1.0, 0.35, 0.45),

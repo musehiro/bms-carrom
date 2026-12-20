@@ -294,7 +294,7 @@ func load_save() -> void:
 	equipped_power = ShopData.normalize_equipped_power(String(_cfg.get_value("equipment", "equipped_power", "")), power_charges)
 	# Dec 15 v124 migration: the old code-drawn "classic" board /
 	# striker are retired — the free new clean board (board01) and
-	# Golden Sun striker (striker01) are owned + equipped instead,
+	# white starter striker (striker01) are owned + equipped instead,
 	# so gameplay never shows the old plain wooden board again.
 	if not owned_boards.has("board01"):
 		owned_boards.append("board01")

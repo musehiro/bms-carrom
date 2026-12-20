@@ -30,20 +30,20 @@ const BOARDS := [
 ]
 
 const STRIKERS := [
-	{"id": "classic", "name": "Golden Sun", "desc": "Gold with a sun emblem.", "price": 0, "level": 1, "rarity": "Classic",
-		"force": 100, "aim": 100, "time": 25, "color": Color(0.95, 0.78, 0.28), "ring": Color(0.85, 0.55, 0.15)},
+	{"id": "classic", "name": "Classic White", "desc": "Plain white starter disc.", "price": 0, "level": 1, "rarity": "Classic",
+		"force": 95, "aim": 90, "time": 25, "spin": 80, "color": Color(0.98, 0.97, 0.94), "ring": Color(0.75, 0.75, 0.78)},
 	{"id": "ivory", "name": "Ivory Pearl", "desc": "Shiny pearl. Aim line a little longer.", "price": 80000, "gem_price": 2, "level": 1, "rarity": "Classic",
-		"force": 102, "aim": 105, "time": 25, "color": Color(0.98, 0.96, 0.92), "ring": Color(0.75, 0.75, 0.78)},
+		"force": 102, "aim": 105, "time": 25, "spin": 103, "color": Color(0.98, 0.96, 0.92), "ring": Color(0.75, 0.75, 0.78)},
 	{"id": "crimson", "name": "Crimson King", "desc": "Red fire trail. Hits harder.", "price": 600000, "gem_price": 12, "level": 3, "rarity": "Rare",
-		"force": 108, "aim": 110, "time": 25, "color": Color(0.62, 0.10, 0.14), "ring": Color(0.95, 0.85, 0.55)},
+		"force": 108, "aim": 110, "time": 25, "spin": 112, "color": Color(0.62, 0.10, 0.14), "ring": Color(0.95, 0.85, 0.55)},
 	{"id": "golden", "name": "Golden Striker", "desc": "Gold shine + smoke trail. Long aim line + coin path shown.", "price": 1500000, "gem_price": 30, "level": 5, "rarity": "Rare",
-		"force": 105, "aim": 130, "time": 27, "color": Color(0.85, 0.68, 0.25), "ring": Color(0.98, 0.90, 0.55)},
+		"force": 105, "aim": 130, "time": 27, "spin": 118, "color": Color(0.85, 0.68, 0.25), "ring": Color(0.98, 0.90, 0.55)},
 	{"id": "shadow", "name": "Shadow Black", "desc": "Black lightning speed. Longer aim + coin path.", "price": 3000000, "gem_price": 60, "level": 8, "rarity": "Rare",
-		"force": 110, "aim": 140, "time": 25, "color": Color(0.12, 0.12, 0.14), "ring": Color(0.85, 0.68, 0.25)},
+		"force": 110, "aim": 140, "time": 25, "spin": 124, "color": Color(0.12, 0.12, 0.14), "ring": Color(0.85, 0.68, 0.25)},
 	{"id": "bms_gold", "name": "BMS Gold", "desc": "BMS gold fire. Very long aim + coin path + rebound.", "price": 8000000, "gem_price": 160, "level": 12, "rarity": "Elite",
-		"force": 112, "aim": 160, "time": 29, "color": Color(0.95, 0.78, 0.30), "ring": Color(0.55, 0.42, 0.10)},
+		"force": 112, "aim": 160, "time": 29, "spin": 142, "color": Color(0.95, 0.78, 0.30), "ring": Color(0.55, 0.42, 0.10)},
 	{"id": "diamond", "name": "Diamond Elite", "desc": "Diamond shine, fastest. Longest aim + full coin path.", "price": 20000000, "gem_price": 400, "level": 15, "rarity": "Elite",
-		"force": 115, "aim": 190, "time": 30, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
+		"force": 115, "aim": 190, "time": 30, "spin": 157, "color": Color(0.85, 0.93, 0.98), "ring": Color(0.65, 0.85, 1.0)},
 ]
 
 ## v10.4 GEMS: coin packs bought with gems (instant grant, no
@@ -214,12 +214,20 @@ static func max_speed(striker_id: String) -> float:
 static func shot_time(striker_id: String) -> float:
 	return float(striker_by_id(striker_id)["time"])
 
+## Dec 21 (user): SPIN is a real gameplay stat, not a modal-only
+## number. 100 = neutral; the white starter is 80 (soft rebounds),
+## bought discs climb to 157 (lively cushion rebound + stronger
+## sideways throw off coins). Physics reads this factor; the shot
+## message carries it so both phones replay the same stroke.
+static func spin_factor(striker_id: String) -> float:
+	return float(striker_by_id(striker_id).get("spin", 100)) / 100.0
+
 ## Dec 14 night: the 20 royal strikers / 20 clean boards / 20 puck
 ## sets / 6 powers approved Dec 14. Art: art/strikers20c,
 ## art/boards20c (boards_clean2 ONLY), art/pucks20c (circular
 ## cluster previews), art/royal/powers. Stats grow gently with
 ## price; FORCE/AIM/TIME/SPIN shown in the striker modal.
-const STRIKER_NAMES := ["Golden Sun", "Ivory Pearl", "Crimson Flame", "Ruby Gold",
+const STRIKER_NAMES := ["Classic White", "Golden Sun", "Crimson Flame", "Ruby Gold",
 	"Midnight Moon", "Royal Crown", "Diamond Frost", "Ruby Crystal",
 	"Emerald Crystal", "Sapphire Crystal", "Amethyst Crystal", "Rose Gold",
 	"Silver Moon", "Golden Dragon", "Peacock Royal", "Compass Star",
@@ -303,6 +311,15 @@ static func striker20(i: int) -> Dictionary:
 	var prices := [0, 80000, 250000, 500000, 800000, 1200000, 1800000, 2500000,
 		3500000, 4500000, 5500000, 7000000, 8500000, 10000000, 12000000,
 		14000000, 16000000, 18000000, 19000000, 20000000]
+	# Dec 21 (user): the starter is a normal WHITE disc, plain and
+	# weaker in every stat; Golden Sun (striker02, its gold art
+	# swapped into slot 2) and every stronger disc are bought with
+	# coins earned playing. Existing saves keep striker01 owned +
+	# equipped — it simply becomes the white starter.
+	if i == 0:
+		return {"id": "striker01", "name": STRIKER_NAMES[0],
+			"price": 0, "art": "res://art/strikers20c/striker01.png",
+			"force": 95, "aim": 90, "time": 25, "spin": 80}
 	return {"id": "striker%02d" % (i + 1), "name": STRIKER_NAMES[i],
 		"price": prices[i], "art": "res://art/strikers20c/striker%02d.png" % (i + 1),
 		"force": 100 + i, "aim": 100 + i * 4, "time": 25 + i / 4, "spin": 100 + i * 3}
