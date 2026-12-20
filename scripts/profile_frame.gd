@@ -46,37 +46,37 @@ extends RefCounted
 # [tier level, texture, hole centre x, hole centre y, hole width]
 # (fractions of the square frame, measured from the split art)
 const TIERS := [
-	[1, preload("res://art/frames_dec16/lv1.png"), 0.500, 0.475, 0.723],
-	[2, preload("res://art/frames_dec16/lv2.png"), 0.498, 0.473, 0.719],
-	[3, preload("res://art/frames_dec16/lv3.png"), 0.500, 0.479, 0.711],
-	[4, preload("res://art/frames_dec16/lv4.png"), 0.501, 0.485, 0.670],
-	[5, preload("res://art/frames_dec16/lv5_alt.png"), 0.502, 0.495, 0.649],
-	[6, preload("res://art/frames_dec16/lv6.png"), 0.501, 0.485, 0.670],
-	[7, preload("res://art/frames_dec16/lv7.png"), 0.500, 0.488, 0.676],
-	[8, preload("res://art/frames_dec16/lv8.png"), 0.500, 0.483, 0.668],
-	[9, preload("res://art/frames_dec16/lv9.png"), 0.500, 0.482, 0.668],
-	[10, preload("res://art/frames_dec16/lv10.png"), 0.493, 0.486, 0.660],
-	[15, preload("res://art/frames_dec16/lv15.png"), 0.498, 0.485, 0.661],
-	[20, preload("res://art/frames_dec16/lv20.png"), 0.498, 0.483, 0.648],
-	[25, preload("res://art/frames_dec16/lv25.png"), 0.498, 0.487, 0.643],
-	[30, preload("res://art/frames_dec16/lv30.png"), 0.500, 0.493, 0.659],
-	[35, preload("res://art/frames_dec16/lv35.png"), 0.497, 0.489, 0.622],
-	[40, preload("res://art/frames_dec16/lv40.png"), 0.498, 0.493, 0.622],
-	[45, preload("res://art/frames_dec16/lv45.png"), 0.495, 0.489, 0.593],
-	[50, preload("res://art/frames_dec16/lv50.png"), 0.492, 0.494, 0.566],
-	[60, preload("res://art/frames_dec16/lv60.png"), 0.495, 0.498, 0.631],
-	[70, preload("res://art/frames_dec16/lv70.png"), 0.498, 0.502, 0.630],
-	[80, preload("res://art/frames_dec16/lv80.png"), 0.497, 0.507, 0.632],
-	[90, preload("res://art/frames_dec16/lv90.png"), 0.498, 0.513, 0.608],
-	[100, preload("res://art/frames_dec16/lv100.png"), 0.506, 0.525, 0.565],
+	[1, "res://art/frames_dec16/lv1.png", 0.500, 0.475, 0.723],
+	[2, "res://art/frames_dec16/lv2.png", 0.498, 0.473, 0.719],
+	[3, "res://art/frames_dec16/lv3.png", 0.500, 0.479, 0.711],
+	[4, "res://art/frames_dec16/lv4.png", 0.501, 0.485, 0.670],
+	[5, "res://art/frames_dec16/lv5_alt.png", 0.502, 0.495, 0.649],
+	[6, "res://art/frames_dec16/lv6.png", 0.501, 0.485, 0.670],
+	[7, "res://art/frames_dec16/lv7.png", 0.500, 0.488, 0.676],
+	[8, "res://art/frames_dec16/lv8.png", 0.500, 0.483, 0.668],
+	[9, "res://art/frames_dec16/lv9.png", 0.500, 0.482, 0.668],
+	[10, "res://art/frames_dec16/lv10.png", 0.493, 0.486, 0.660],
+	[15, "res://art/frames_dec16/lv15.png", 0.498, 0.485, 0.661],
+	[20, "res://art/frames_dec16/lv20.png", 0.498, 0.483, 0.648],
+	[25, "res://art/frames_dec16/lv25.png", 0.498, 0.487, 0.643],
+	[30, "res://art/frames_dec16/lv30.png", 0.500, 0.493, 0.659],
+	[35, "res://art/frames_dec16/lv35.png", 0.497, 0.489, 0.622],
+	[40, "res://art/frames_dec16/lv40.png", 0.498, 0.493, 0.622],
+	[45, "res://art/frames_dec16/lv45.png", 0.495, 0.489, 0.593],
+	[50, "res://art/frames_dec16/lv50.png", 0.492, 0.494, 0.566],
+	[60, "res://art/frames_dec16/lv60.png", 0.495, 0.498, 0.631],
+	[70, "res://art/frames_dec16/lv70.png", 0.498, 0.502, 0.630],
+	[80, "res://art/frames_dec16/lv80.png", 0.497, 0.507, 0.632],
+	[90, "res://art/frames_dec16/lv90.png", 0.498, 0.513, 0.608],
+	[100, "res://art/frames_dec16/lv100.png", 0.506, 0.525, 0.565],
 ]
 
-const WORLD1_TEX := preload("res://art/frames_dec16/world1.png")
-const PLAIN_GOLD_TEX := preload("res://art/frames_dec16/gold_plain.png")
+const WORLD1_TEX := "res://art/frames_dec16/world1.png"
+const PLAIN_GOLD_TEX := "res://art/frames_dec16/gold_plain.png"
 # World #2/#3: his supplied unlabelled gold frame recoloured
 # silver/platinum (old royal frame stood out — replaced).
-const WORLD2_TEX := preload("res://art/frames_dec16/world2.png")
-const WORLD3_TEX := preload("res://art/frames_dec16/world3.png")
+const WORLD2_TEX := "res://art/frames_dec16/world2.png"
+const WORLD3_TEX := "res://art/frames_dec16/world3.png"
 
 # [name, tint, glow colour, sparkles] for world ranks 1..3.
 const RANK_FRAMES := [
@@ -119,19 +119,32 @@ static func tint_for(level: int, world_rank: int = 0) -> Color:
 static func tint_for_level(_level: int) -> Color:
 	return Color.WHITE
 
+## Dec 20 (user: only what is shown runs): frame textures are
+## loaded on demand and cached (max a few resident), not 27 const
+## preloads decoded the first time home touches ProfileFrame and
+## pinned all session including in match.
+static var _tex_cache := {}
+
+static func _tex(path: String) -> Texture2D:
+	if not _tex_cache.has(path):
+		if _tex_cache.size() >= 6:
+			_tex_cache.clear()
+		_tex_cache[path] = load(path) as Texture2D
+	return _tex_cache[path]
+
 ## The exact frame texture for this person.
 static func texture_for(level: int, world_rank: int = 0) -> Texture2D:
 	if world_rank == 1:
-		return WORLD1_TEX
+		return _tex(WORLD1_TEX)
 	if world_rank == 2:
-		return WORLD2_TEX
+		return _tex(WORLD2_TEX)
 	if world_rank == 3:
-		return WORLD3_TEX
-	return TIERS[tier_for_level(level)][1]
+		return _tex(WORLD3_TEX)
+	return _tex(String(TIERS[tier_for_level(level)][1]))
 
 ## VS searching placeholder: supplied unlabelled gold frame.
 static func placeholder_texture() -> Texture2D:
-	return PLAIN_GOLD_TEX
+	return _tex(PLAIN_GOLD_TEX)
 
 ## Sparkle grows with tier: LV.1 = 2 ... LV.100 = 16, world
 ## top-3 shine most (18/20/22).
@@ -298,6 +311,12 @@ class Overlay:
 			_sync_frame()
 
 	func _process(delta: float) -> void:
+		# Dec 20: no redraw work when hidden or scrolled off-screen
+		# (friends/leaderboard lists carry many framed avatars).
+		if not is_visible_in_tree():
+			return
+		if not get_global_rect().intersects(get_viewport_rect()):
+			return
 		_t += delta
 		_accum += delta
 		if _accum >= 0.05: # ~20 fps, freeze-safe

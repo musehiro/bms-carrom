@@ -94,6 +94,7 @@ var _search_mode := "" # "internet" | "host" | "join" | "invite" — which searc
 ## active search (or a timer that stopped advancing) is ALWAYS an
 ## orphan from a stacked popup — it must never sit frozen on screen.
 var _search_watchdog_accum := 0.0
+var _home_pause_accum := 0.0
 var _search_watchdog_last_elapsed := -1.0
 var _search_watchdog_still := 0.0
 var _lobby: OnlineLobby = null # v11: the post-match lobby (waiting/ready) — null when no lobby is open
@@ -374,6 +375,50 @@ func _continue_launch() -> void:
 	await get_tree().create_timer(0.15).timeout
 	_show_home()
 
+## Dec 20 (user: only what is shown runs): free the pinned
+## page-art preload cache BEFORE the match is constructed, so the
+## board/HUD build does not peak on top of shop/pass/tour/profile
+## textures. Called at every MatchScreen creation site; the
+## _process check above stays as a fallback. Only the match's own
+## backdrop/board/striker stay warm; home re-requests the rest on
+## its next show, as it already did.
+func _release_preload_for_match() -> void:
+	if _preload_released_for_match:
+		return
+	_preload_released_for_match = true
+	if _preload == null:
+		return
+	var keep: Array = ["res://art/royal/gameplay_bg.jpg"]
+	if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
+		keep.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
+	if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
+		keep.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
+	_preload.release_except(keep)
+
+## Dec 20: pause home's whole subtree (its _process, looping
+## tweens, sparkle particles) while a visible full-screen overlay
+## covers it; resume the moment the overlay is gone. The veil and
+## toast never count. The searching popup is a child OF home, so
+## it never triggers this (pausing home would pause the popup).
+func _update_home_pause() -> void:
+	if _home == null or not is_instance_valid(_home):
+		return
+	var covered := false
+	var vp := get_viewport_rect().size
+	var home_idx := _home.get_index()
+	for i in range(home_idx + 1, get_child_count()):
+		var c := get_child(i)
+		if c == _veil or c == _toast_label:
+			continue
+		if c is Control and (c as Control).visible:
+			var r := (c as Control).get_global_rect()
+			if r.size.x * r.size.y >= vp.x * vp.y * 0.4:
+				covered = true
+				break
+	var want := Node.PROCESS_MODE_DISABLED if covered else Node.PROCESS_MODE_INHERIT
+	if _home.process_mode != want:
+		_home.process_mode = want
+
 func _process(delta: float) -> void:
 	if _preload != null and not _preload.is_done():
 		_preload.poll()
@@ -383,16 +428,17 @@ func _process(delta: float) -> void:
 	# Only the match's own backdrop/board/striker stay warm; home
 	# re-requests the rest on its next show, as it already did.
 	if _match != null and not _preload_released_for_match:
-		_preload_released_for_match = true
-		if _preload != null:
-			var keep: Array = ["res://art/royal/gameplay_bg.jpg"]
-			if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
-				keep.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
-			if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
-				keep.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
-			_preload.release_except(keep)
+		_release_preload_for_match()
 	elif _match == null:
 		_preload_released_for_match = false
+	# Dec 20 (user: only what is shown runs): home's bob/glow/
+	# sparkles/particles stop while a full-screen overlay (entry,
+	# link sheet, chests, lucky shot, coin rewards...) sits on top
+	# of it, and resume when the overlay closes. Checked 4x/s.
+	_home_pause_accum += delta
+	if _home_pause_accum >= 0.25:
+		_home_pause_accum = 0.0
+		_update_home_pause()
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
 	# showing entry screen is a VALID screen (the player is
@@ -1381,7 +1427,12 @@ func _show_home() -> void:
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:
-		_preload.request(PAGE_PRELOAD)
+		# Dec 20: page-art warming waits 1 s so loader threads do
+		# not compete with home's first frames / a fast match tap.
+		var home_ref := _home
+		get_tree().create_timer(1.0).timeout.connect(func() -> void:
+			if _preload != null and _home == home_ref and is_instance_valid(home_ref):
+				_preload.request(PAGE_PRELOAD))
 		# Dec 19: also warm THIS player's equipped board + striker
 		# art (the exact textures MatchScreen loads on entry), so
 		# entering a match never decodes them on the main thread.
@@ -1901,6 +1952,7 @@ func _start_solo(difficulty: int, game_mode: String = "classic", keep_difficulty
 	_clear()
 	# F2 layer 1: configure BEFORE add_child — _ready() reads
 	# player_count/mode/_breaker_override, so setup() must run first.
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	# Dec 15 v126: Bot mode plainly shows BOT. Difficulty 3+ is
 	# the Hard choice's real strength — still labelled BOT (Hard).
@@ -1961,6 +2013,7 @@ func _show_stage_carousel(mode: String, players: int = 2) -> void:
 			return
 		if mode == "freestyle":
 			_clear()
+			_release_preload_for_match() # Dec 20: free page art before the match build peaks
 			_match = MatchScreen.new()
 			var diff := randi_range(0, 2)
 			var names := ["BOT", "BOT", "BOT"] # Dec 16 (user): BOT only
@@ -2120,6 +2173,7 @@ func _start_tour_random(stake: int, stage_id: String = "") -> void:
 func _start_tour_board(bot: Dictionary, stake: int, stage_id: String = "") -> void:
 	_clear()
 	# F2 layer 1: configure BEFORE add_child (see _start_solo).
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	var opp_stake := WorldTour.mirror_stake(stake)
 	var level := int(bot.get("level", 1))
@@ -3065,6 +3119,7 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 			"level": int(identities[0]["level"])}, stake, tour_stage)
 		return
 	_clear()
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	if players == 4:
 		var roster4: Array = [{"id": "me", "name": Save.player_name,
@@ -3314,6 +3369,7 @@ func _match_game_mode(data: Dictionary) -> String:
 func _build_match_screen(data: Dictionary, pot: int) -> void:
 	# §11 presence: a match is starting — I am "in_match" now.
 	Friends.set_presence_status("in_match")
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	if String(data.get("mode", "2p")) == "4p" and data.has("players"):
 		# 4p doubles: the server sends the full seat-ordered roster,
@@ -3450,6 +3506,7 @@ func _on_play_bot_from_search() -> void:
 	Net.disconnect_client()
 	_clear()
 	# F2 layer 1: configure BEFORE add_child (see _start_solo).
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	# v10 Disc Pool: a bot fallback from a Disc Pool search plays
 	# Disc Pool; from a Classic search it plays Classic.

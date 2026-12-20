@@ -1349,11 +1349,17 @@ func _hide_match_hud() -> void:
 		board_view.aim_visible = false
 		board_view.your_turn = false
 		board_view.queue_redraw()
+		# Dec 20 (user: only what is shown runs): the board and
+		# HUD overlays stop processing/redrawing behind the
+		# result page. A fresh match builds a fresh board.
+		board_view.set_process(false)
+		board_view.set_physics_process(false)
 	# Whole HUD root last: bubbles, tutorial, 4p strip, anything
 	# added under it later — all off the result page.
 	if _hud_root != null:
 		_hud_root.visible = false
 		_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hud_root.process_mode = Node.PROCESS_MODE_DISABLED
 
 ## Dec 17 consumable: only an equipped power WITH a charge left
 ## comes in; entering a match spends nothing (unused = kept).

@@ -61,7 +61,7 @@ func _run() -> void:
 	Save.save()
 	_earned = false
 	_failed_sig = false
-	Ads._last_rewarded_msec = 0
+	Ads._last_rewarded_msec = -10000 # Dec 20: 0 trips the 1.5s double-tap guard when the engine boots fast (flaky)
 	Ads.show_rewarded("coins")
 	var guest_got := await _wait_for_condition(func() -> bool: return _earned or _failed_sig, 5.0)
 	_check("ads: guest rewarded earns (Dec 18)", guest_got and _earned and not _failed_sig)
@@ -72,7 +72,7 @@ func _run() -> void:
 	Save.save()
 	_earned = false
 	_failed_sig = false
-	Ads._last_rewarded_msec = 0
+	Ads._last_rewarded_msec = -10000 # Dec 20: 0 trips the 1.5s double-tap guard when the engine boots fast (flaky)
 	Ads.show_rewarded("coins")
 	var got := await _wait_for_condition(func() -> bool: return _earned or _failed_sig, 5.0)
 	_check("ads: rewarded earns with account", got and _earned and not _failed_sig)

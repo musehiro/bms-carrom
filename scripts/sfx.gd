@@ -67,12 +67,20 @@ func _ready() -> void:
 		_wood_prewarm.append(["pocket_striker", 0.5, variant])
 		_wood_prewarm.append(["launch", 0.7, variant])
 
-func _process(_delta: float) -> void:
+var _prewarm_delay := 0.4 # Dec 20: synthesis waits past splash/home first frames, then 2/frame
+
+func _process(delta: float) -> void:
+	if _prewarm_delay > 0.0:
+		_prewarm_delay -= delta
+		return
 	if _wood_prewarm.is_empty():
 		set_process(false)
 		return
-	var job: Array = _wood_prewarm.pop_front()
-	_wood_stream(String(job[0]), float(job[1]), int(job[2]))
+	for i in range(2):
+		if _wood_prewarm.is_empty():
+			break
+		var job: Array = _wood_prewarm.pop_front()
+		_wood_stream(String(job[0]), float(job[1]), int(job[2]))
 
 func _on_node_added(node: Node) -> void:
 	if node is BaseButton:

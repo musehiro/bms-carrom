@@ -1,3 +1,8 @@
 .godot/
 build/
-*.import
+# .import files MUST be committed: they carry the tuned texture
+# settings (ETC2 VRAM / lossy quality / size limits). When they were
+# gitignored, CI regenerated DEFAULT lossless imports and the APK
+# grew +22MB (v14.9). Only the generated Android build template's
+# imports stay ignored.
+android/**/*.import
