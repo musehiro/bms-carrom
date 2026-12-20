@@ -362,7 +362,10 @@ jobs:
           # classes are really in the APK (real Google test ads,
           # never a fake countdown page).
           manifest = zf.read("AndroidManifest.xml")
-          assert b"3940256099942544" in manifest, "AdMob APPLICATION_ID missing from manifest"
+          app_id = "ca-app-pub-3940256099942544~3347511713"
+          assert (app_id.encode() in manifest
+                  or app_id.encode("utf-16-le") in manifest), \
+              "AdMob APPLICATION_ID missing from manifest"
           print("present: AdMob test APPLICATION_ID in manifest")
           dex = b"".join(zf.read(n) for n in names if n.endswith(".dex"))
           assert b"PoingGodotAdMob" in dex, "AdMob plugin classes missing from dex"
