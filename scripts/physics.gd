@@ -155,15 +155,14 @@ const CCD_MAX_SUBSTEPS := 8
 # solver/all_stopped/hanging checks call this per piece per
 # substep (hundreds of allocations a second during a break).
 # Callers only read the centres, never mutate the array.
-# Dec 21 (user photo 6783): the yellow aim ring sat offset/cut
-# against the board art's hole and a piece over the art hole did
-# not fall. The 20 board images each paint their holes at a
-# slightly different place/size, so no centre can match every
-# painting. BoardView now draws the visual hole (d46, POCKET_R)
-# and the aim ring exactly on THESE centres, covering the painted
-# hole, and capture/rim use the same centres: what the player
-# sees is exactly what falls in, all 4 pockets identical.
-# Centres sit 30 px inside each surface corner.
+# Dec 21 (user photo 6783, refined that night): centres sit
+# 30 px inside each surface corner, aligned with the visible
+# board hole, and capture/rim use these same centres — a piece
+# over the hole falls in, all 4 pockets identical. NO ring or
+# cup is drawn over the painted pocket (v14.15 drew one; the
+# user rejected it and the yellow aim ring with it — the 20
+# paintings differ slightly, so no drawn ring can sit exactly
+# balanced on every painted hole; board_view draws neither).
 const POCKET_CENTERS := [
 	Vector2(84, 314), Vector2(636, 314),
 	Vector2(84, 866), Vector2(636, 866),

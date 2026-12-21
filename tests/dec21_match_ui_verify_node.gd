@@ -169,7 +169,8 @@ func _ready() -> void:
 		and m._turn_timer.seconds_shown == 15,
 		"left=%f secs=%d" % [m.turn_time_left,
 			m._turn_timer.seconds_shown])
-	# Frozen + dimmed on the solo bot's turn.
+	# Dec 21 night (user): bot turn counts down undimmed too —
+	# both players see the timing in every match.
 	m.phase = "place"
 	m.rules_state["turn"] = 1 - m.local_seat
 	m._refresh_turn_timer()
@@ -180,9 +181,9 @@ func _ready() -> void:
 	m._ai_plan = CarromAI.human_plan(m._ai_shot, 1, 360.0)
 	m._ai_t = 0.0
 	m._process(0.5)
-	_check("2p timer frozen+dimmed on solo bot turn",
-		dim_bot and m.turn_time_left == 15.0,
-		"left=%f" % m.turn_time_left)
+	_check("2p timer counts down undimmed on solo bot turn",
+		not dim_bot and absf(m.turn_time_left - 14.5) < 0.001,
+		"left=%f dim=%s" % [m.turn_time_left, dim_bot])
 	m.rules_state["turn"] = m.local_seat
 	m.turn_time_left = 18.4
 	m._update_hud()

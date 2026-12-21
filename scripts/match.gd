@@ -99,8 +99,9 @@ class PieceChip:
 ## was removed Dec 16 — this is its replacement: dark wood /
 ## gold pill, crown inside a gold ring-arc (arc = time left /
 ## turn length), Cinzel seconds (ceil). Gold, orange at <=10 s,
-## red pulsing at <=5 s; dimmed while a shot is rolling and on
-## the solo bot's turn (the clock is frozen in both). Drawn in
+## red pulsing at <=5 s; dimmed only while a shot is rolling
+## (Dec 21 night: the bot's turn counts down undimmed too —
+## both players see the timing in every match). Drawn in
 ## code like Dots/PieceChip; mouse_filter IGNORE so it never
 ## eats a board drag. set_state only redraws on a real change
 ## (second, arc bucket, band, dim, pulse bucket).
@@ -3087,15 +3088,18 @@ func _tick_shooting_failsafe(delta: float) -> void:
 
 ## Dec 21: feed the royal turn timer from the one clock
 ## (turn_time_left/max — authority-synced online, striker Time
-## solo). Dimmed while a shot rolls and on the solo bot's turn,
-## exactly when the clock itself is frozen. The widget redraws
-## only on a real change, so calling this every frame is cheap.
+## solo). Dec 21 night (user): the countdown shows to BOTH
+## players in EVERY match — mine visible to the opponent and
+## the opponent's visible to me, counting down and ending on
+## every turn, synced 2P/4P, online/bot/freestyle. So the
+## bot's turn ticks and shows undimmed exactly like mine;
+## dimmed only while a shot rolls (clock frozen for both).
+## The widget redraws only on a real change, so calling this
+## every frame is cheap.
 func _refresh_turn_timer() -> void:
 	if _turn_timer == null or rules_state.is_empty():
 		return
-	var dim := phase == "shooting" or phase == "settling" \
-		or (_is_local_ai_mode() \
-			and int(rules_state.get("turn", local_seat)) != local_seat)
+	var dim := phase == "shooting" or phase == "settling"
 	_turn_timer.set_state(turn_time_left, turn_time_max, dim)
 
 ## Dec 21: timer pill sits top-left, centred on the YOUR TURN
@@ -3158,7 +3162,10 @@ func _process(delta: float) -> void:
 	# _set_power_bar (Dec 16) — no easing, so the fill he sees is
 	# the pull he has, never a lagging fraction behind his finger.
 	if phase == "place" and not result_shown:
-		# Turn timer (local player only in solo/tour; both seats online).
+		# Turn timer (Dec 21 night, user: BOTH players, EVERY
+		# match — solo/tour bot turn ticks and can time out
+		# exactly like mine; both seats online; 2P/4P/freestyle
+		# share this same clock).
 		# v8.4: online, ONLY the authority runs the deciding timer.
 		# The other phone counts its DISPLAY timer down (never below
 		# 0, never deciding) and freezes it while a remote shot is in
@@ -3168,8 +3175,11 @@ func _process(delta: float) -> void:
 		# bot shooting over the lesson. Every branch below carries
 		# the not _tutorial_active condition for that reason.
 		if _is_local_ai_mode() and not _tutorial_active:
-			if int(rules_state["turn"]) == local_seat:
-				_tick_timer(delta)
+			# Bot/partner seats included: their countdown runs
+			# in front of the player and ends the turn at 0
+			# (_tick_timer resolves the empty stroke; the AI
+			# plan is reset there so no stale shot fires).
+			_tick_timer(delta)
 		elif mode == "online" and not _is_turn_authority() and not _tutorial_active:
 			# v8.4: a STARTED match only ever displays the authority's
 			# timer (never decides). A match that NEVER started (no
@@ -3284,6 +3294,11 @@ func _tick_timer(delta: float) -> void:
 		# Missed shot: resolve an empty stroke. This is a timeout, not a
 		# shot — _resolve_shot(true) leaves the timeout counters and the
 		# break-miss count alone (F4, F11a).
+		# Dec 21 night: a bot whose clock ran out drops its
+		# planned shot — the next bot turn plans fresh.
+		_ai_stage = 0
+		_ai_plan = {}
+		_ai_shot = {}
 		_shot_pocketed.clear()
 		_shot_striker_pocketed = false
 		phase = "settling"

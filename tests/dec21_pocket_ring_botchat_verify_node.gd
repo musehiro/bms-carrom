@@ -55,11 +55,11 @@ func _test_geometry() -> void:
 		if not centers.has(CarromPhysics.BOARD_CENTER - d):
 			sym = false
 	_check("all 4 centres symmetric/equal", sym, str(centers))
-	var spec := BoardView.pocket_visual_spec()
-	_check("visual hole = POCKET_R, ring concentric just outside",
-		float(spec["hole_r"]) == CarromPhysics.POCKET_R
-		and float(spec["ring_r"]) == CarromPhysics.POCKET_R + 4.0
-		and float(spec["cup_r"]) > float(spec["ring_r"]))
+	# Dec 21 night: cup/ring removed, board's own pockets only;
+	# centres stay aligned with the visible hole.
+	_check("centres aligned inset 30, no drawn cup/ring",
+		centers == [Vector2(84, 314), Vector2(636, 314),
+			Vector2(84, 866), Vector2(636, 866)])
 	var coin := CarromPhysics.make_piece("white", Vector2.ZERO)
 	_check("capture 28 / rim 44 unchanged",
 		CarromPhysics.pocket_capture_radius(coin) == 28.0

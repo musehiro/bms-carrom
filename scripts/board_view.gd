@@ -533,35 +533,6 @@ func clear_pockets() -> void:
 	pocketed_stack.clear()
 	queue_redraw()
 
-## Dec 21: the four visual pockets, drawn exactly on the
-## physics centres (see _draw). A dark bronze cup (r38) covers
-## the board painting's own hole wherever that painting put it;
-## inside it the black hole is POCKET_R (d46, the ICF size the
-## user set) with a fine gold rim, so the hole the player sees,
-## the yellow aim ring and the capture centre/radius all agree.
-## Pure geometry shared with the verify test.
-static func pocket_visual_spec() -> Dictionary:
-	return {"cup_r": 38.0, "hole_r": CarromPhysics.POCKET_R,
-		"ring_r": CarromPhysics.POCKET_R + 4.0}
-
-func _draw_aligned_pockets() -> void:
-	var spec := pocket_visual_spec()
-	var rim_c: Color = EquipmentData.pocket_by_id(pocket_id)["rim"]
-	for c in CarromPhysics.pocket_centers():
-		var p: Vector2 = c
-		# Soft shadow, then the bronze cup over the painted hole.
-		draw_circle(p + Vector2(2, 3), float(spec["cup_r"]) + 1.5, Color(0, 0, 0, 0.45), true, -1.0, true)
-		draw_circle(p, float(spec["cup_r"]), Color(0.13, 0.08, 0.04), true, -1.0, true)
-		draw_circle(p, float(spec["cup_r"]) - 4.0, Color(0.19, 0.12, 0.06), true, -1.0, true)
-		draw_arc(p, float(spec["cup_r"]) - 1.0, 0, TAU, 40, Color(rim_c, 0.65), 1.5, true)
-		# The hole itself: deep black, net shading inside.
-		draw_circle(p, float(spec["hole_r"]), Color(0.01, 0.01, 0.01), true, -1.0, true)
-		draw_arc(p, float(spec["hole_r"]) - 5.0, 0, TAU, 32, Color(1, 1, 1, 0.10), 1.5, true)
-		draw_arc(p, float(spec["hole_r"]) - 11.0, 0, TAU, 28, Color(1, 1, 1, 0.07), 1.5, true)
-		# Gold rim exactly on the hole edge + a light catch.
-		draw_arc(p, float(spec["hole_r"]) + 1.0, 0, TAU, 40, Color(0.95, 0.76, 0.30, 0.95), 2.5, true)
-		draw_arc(p, float(spec["hole_r"]) - 1.0, PI * 1.15, PI * 1.75, 16, Color(1, 1, 1, 0.55), 2.5, true)
-
 ## Small stacked pieces inside each pocket hole. Board coin r=16,
 ## pocket r=19 — these draw at r=6.5 (half board size, thin),
 ## each next piece offset up-left so the stack reads as pieces
@@ -583,8 +554,8 @@ func _draw_pocket_stacks() -> void:
 		# Stack: spiral offsets inside the hole, rising slightly.
 		var ang := float(n) * 2.4
 		var rad := minf(1.5 + float(n) * 1.3, 6.5)
-		# Dec 21: the drawn hole is exactly on the physics centre,
-		# so the stack sits in that same hole, no inward shift.
+		# Dec 21 night: stack sits in the board hole on the
+		# physics centre (no cup/ring drawn over it).
 		var pos: Vector2 = centers[pi] + Vector2(cos(ang), sin(ang)) * rad + Vector2(0, -float(n) * 0.7)
 		var r := 8.0 # much smaller than board coin r=13, still readable in the hole
 		draw_circle(pos + Vector2(1, 1.5), r, Color(0, 0, 0, 0.55), true, -1.0, true)
@@ -1033,21 +1004,19 @@ func _draw() -> void:
 	# Draw order: board < vignette < glow/aim < shadows < pieces.
 	if not diagram_mode:
 		_draw_board_vignette(c, half)
-	# Dec 21 (user photo 6783): the board paintings put their
-	# holes at a slightly different place on every board, so the
-	# yellow ring sat offset/cut against the painted hole and a
-	# piece over the painting did not fall. The visual hole is
-	# now drawn here, exactly on the physics centre at POCKET_R
-	# (d46), its cup covering the painted hole; the yellow aim
-	# ring is concentric with it. Hole, ring and capture centre
-	# are one and the same point at all 4 pockets.
-	_draw_aligned_pockets()
-	# Pocket glow (animated pulse — dynamic, never in the cache).
-	if pocket_glow >= 0:
-		var pockets := CarromPhysics.pocket_centers()
-		var pp: Vector2 = pockets[pocket_glow]
-		var t := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 150.0)
-		draw_arc(pp, CarromPhysics.POCKET_R + 4.0, 0, TAU, 40, Color(1.0, 0.85, 0.3, 0.55 + 0.45 * t), 3.0, true)
+	# Dec 21 night (user, angry at the v14.15 screenshot): NO
+	# added ring/cup drawn on top of the pockets — the board
+	# image's own pockets are the only ones that show, exactly
+	# the previous look. The small yellow aim ring is REMOVED
+	# entirely: the 20 board paintings put their holes at a
+	# slightly different place/size, so a ring centred on the
+	# physics centre cannot sit exactly balanced around every
+	# painted hole, and the user said remove it rather than
+	# show it offset/cut. pocket_glow is still set by the
+	# match (aim-assist state) but draws nothing here.
+	# Capture/physics centres stay aligned with the visible
+	# hole (physics.gd POCKET_CENTERS), so a piece over the
+	# hole still falls in at all 4 pockets.
 	# Dec 15 v126 (user, reference videos): the disc leaves a trail
 	# effect around it while playing — flames for the fire disc,
 	# colour motes for every other disc, each in its own colour.
