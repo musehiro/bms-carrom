@@ -20,6 +20,43 @@ extends Node
 signal google_still_waiting
 signal facebook_still_waiting
 
+## Dec 21 Gmail-exit/power fix (v14.13 phone: register -> Gmail
+## button -> bottom sheet appeared -> game exited completely; the
+## phone killed it under load). While a native sheet (Google
+## Credential Manager / Facebook app) is up, this game is BEHIND
+## another app's UI: it must not keep rendering its full-screen
+## layered UI at panel rate, or a low/mid phone under memory
+## pressure kills it before the player picks an account. The
+## governor caps rendering at SHEET_MAX_FPS + low-processor mode
+## for exactly the sheet wait, then restores the normal 60 fps
+## cap (project.godot run/max_fps) the moment the sheet answers —
+## before the Supabase exchange, so the spinner/home are smooth.
+## Main also reports focus loss/gain (ad, sheet, home button)
+## through set_unfocused; any tap clears a stale unfocused flag
+## (Main._input), so a missed focus-in can never strand 15 fps.
+const NORMAL_MAX_FPS := 60
+const SHEET_MAX_FPS := 15
+static var _sheet_active := false
+static var _unfocused := false
+
+static func set_sheet_active(active: bool) -> void:
+	_sheet_active = active
+	_apply_power_mode()
+
+static func set_unfocused(unfocused: bool) -> void:
+	if _unfocused == unfocused:
+		return
+	_unfocused = unfocused
+	_apply_power_mode()
+
+static func is_power_capped() -> bool:
+	return _sheet_active or _unfocused
+
+static func _apply_power_mode() -> void:
+	var capped := is_power_capped()
+	Engine.max_fps = SHEET_MAX_FPS if capped else NORMAL_MAX_FPS
+	OS.low_processor_usage_mode = capped
+
 const PLUGIN_NAME := "BmsNativeLogin"
 
 ## How long a native run waits for the plugin before giving up.
@@ -101,6 +138,7 @@ func is_facebook_busy() -> bool:
 ## Abort a Google run still waiting (CANCEL/RETRY): disconnect,
 ## ask the plugin to dismiss its chooser, wake the wait loop.
 func cancel_google() -> void:
+	set_sheet_active(false)
 	var plugin := _get_plugin()
 	if plugin != null:
 		_disconnect_google(plugin)
@@ -113,6 +151,7 @@ func cancel_google() -> void:
 ## Abort a Facebook run still waiting. The Facebook app sheet
 ## cannot be dismissed by us; the plugin drops its late answer.
 func cancel_facebook() -> void:
+	set_sheet_active(false)
 	var plugin := _get_plugin()
 	if plugin != null:
 		_disconnect_facebook(plugin)
@@ -169,8 +208,10 @@ func google_sign_in(server_client_id: String, hashed_nonce: String) -> Dictionar
 		["googleFailed", _on_google_failed],
 		["googleCancelled", _on_google_cancelled]])
 	print("[BMS_AUTH] google start")
+	set_sheet_active(true)
 	plugin.call("googleSignIn", server_client_id, hashed_nonce)
 	await _wait_google()
+	set_sheet_active(false)
 	_disconnect_google(plugin)
 	_google_busy = false
 	if _google_cancelled:
@@ -197,7 +238,7 @@ func _wait_google() -> void:
 		var tree := Engine.get_main_loop() as SceneTree
 		if tree == null:
 			break
-		await tree.create_timer(0.1).timeout
+		await tree.create_timer(0.25).timeout
 
 ## Dec 18 Google-timeout fix: plugin signals are handed to the
 ## main thread with call_deferred before touching wait state, so
@@ -251,8 +292,10 @@ func facebook_sign_in(app_id: String, client_token: String) -> Dictionary:
 	_connect_plugin(plugin, [["facebookSucceeded", _on_facebook_succeeded],
 		["facebookFailed", _on_facebook_failed],
 		["facebookCancelled", _on_facebook_cancelled]])
+	set_sheet_active(true)
 	plugin.call("facebookSignIn", app_id, client_token)
 	await _wait_facebook()
+	set_sheet_active(false)
 	_disconnect_facebook(plugin)
 	_facebook_busy = false
 	if _facebook_cancelled:
@@ -278,7 +321,7 @@ func _wait_facebook() -> void:
 		var tree := Engine.get_main_loop() as SceneTree
 		if tree == null:
 			break
-		await tree.create_timer(0.1).timeout
+		await tree.create_timer(0.25).timeout
 
 func _on_facebook_succeeded(access_token: String, facebook_user_id: String) -> void:
 	if _facebook_ready:

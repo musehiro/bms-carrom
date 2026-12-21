@@ -17,6 +17,10 @@ const LaunchIntroVideoScript := preload("res://scripts/launch_intro_video.gd")
 ## on the main thread at tap time.
 const ThreadedPreload := preload("res://scripts/threaded_preload.gd")
 const MatchDisplaySet := preload("res://scripts/match_display_set.gd")
+## Dec 21 Gmail-exit/power fix: the native-login power governor
+## (15 fps + low-processor while a Google/Facebook sheet or any
+## other app UI covers the game; 60 fps cap otherwise).
+const NativeLoginScript := preload("res://scripts/native_login.gd")
 const LAUNCH_PRELOAD := [
 	"res://art/royal/palace_bg.jpg",
 	"res://art/login_dec16/logo.png",
@@ -62,6 +66,7 @@ const PAGE_PRELOAD := [
 ]
 var _preload = null
 var _preload_released_for_match := false # Dec 19 night crash-again
+var _preload_released_for_login := false # Dec 21 Gmail-exit fix
 
 var _home: Control = null  # Dec 12 home (home_dec11.gd)
 var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
@@ -451,6 +456,22 @@ func _process(delta: float) -> void:
 	if _home_pause_accum >= 0.25:
 		_home_pause_accum = 0.0
 		_update_home_pause()
+		# Dec 21 Gmail-exit fix: while a native login sheet is up,
+		# drop every pinned preload texture (page art etc.) so the
+		# phone has the RAM for Google's sheet — the v14.13 exit
+		# was the phone killing the game at that moment. When the
+		# login ends and home is showing with no entry overlay,
+		# warm the page art again as before.
+		if Accounts.is_login_pending():
+			if not _preload_released_for_login:
+				_preload_released_for_login = true
+				if _preload != null:
+					_preload.release_except([])
+		elif _preload_released_for_login:
+			_preload_released_for_login = false
+			if _preload != null and _entry == null \
+					and _home != null and is_instance_valid(_home):
+				_preload.request(PAGE_PRELOAD)
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
 	# showing entry screen is a VALID screen (the player is
@@ -614,7 +635,20 @@ func _veil_reveal() -> void:
 			veil.visible = false
 			veil.modulate.a = 1.0)
 
+## Dec 21 power fix: another app's UI covering the game (Google
+## sheet, Facebook app, an ad, the home button) caps rendering
+## through the governor; focus back restores 60 fps. A tap also
+## clears it (below), so a missed focus-in can never strand the
+## game at 15 fps.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		NativeLoginScript.set_unfocused(true)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		NativeLoginScript.set_unfocused(false)
+
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventMouseButton:
+		NativeLoginScript.set_unfocused(false)
 	if Time.get_ticks_msec() < _nav_lock_until_msec:
 		if event is InputEventScreenTouch or event is InputEventMouseButton:
 			get_viewport().set_input_as_handled()
@@ -722,6 +756,13 @@ func _show_entry() -> void:
 		return
 	_entry = EntryScreen.new()
 	add_child(_entry)
+	# Dec 21 Gmail-exit/power fix: home is fully built behind this
+	# opaque overlay — hide + disable it NOW (not at the 4x/s
+	# covered-check), so its sparkles/bobs/tweens stop and it is
+	# not drawn under the login screen while the player registers.
+	if _home != null and is_instance_valid(_home):
+		_home.visible = false
+		_home.process_mode = Node.PROCESS_MODE_DISABLED
 	_log_launch("entry shown")
 	# v10.1: the entry screen is the fresh-install gate — if it
 	# did not mount with its Guest button (a build that cannot show
@@ -731,6 +772,9 @@ func _show_entry() -> void:
 		push_warning("[LAUNCH] entry screen mounted without its Guest button — continuing as guest")
 		_entry.queue_free()
 		_entry = null
+		if _home != null and is_instance_valid(_home):
+			_home.visible = true
+			_home.process_mode = Node.PROCESS_MODE_INHERIT
 		_continue_launch()
 		return
 	_entry.google_signed_in.connect(_on_entry_google_signed_in)
@@ -799,6 +843,9 @@ func _dismiss_entry_overlay() -> void:
 	if _entry != null and is_instance_valid(_entry):
 		_entry.queue_free()
 		_entry = null
+	if _home != null and is_instance_valid(_home):
+		_home.visible = true
+		_home.process_mode = Node.PROCESS_MODE_INHERIT
 
 ## Google sign-in completed (native chooser — the screen
 ## owns that pair; Accounts already claimed/restored the cloud
@@ -808,6 +855,11 @@ func _dismiss_entry_overlay() -> void:
 ## is picked ONCE, claimed through the claim RPC (taken names are
 ## refused with the suggested variant, never written locally).
 func _on_entry_google_signed_in() -> void:
+	# Sheet done: home comes back (entry/name sheet still on top;
+	# _finish_entry_to_home rebuilds home either way).
+	if _home != null and is_instance_valid(_home):
+		_home.visible = true
+		_home.process_mode = Node.PROCESS_MODE_INHERIT
 	Save.entry_choice_made = true
 	Save.save()
 	if Save.player_name == "" or Save.player_name == "Player" or Accounts.link_name_suggestion != "":
@@ -1368,6 +1420,32 @@ func _on_chest_popup_closed() -> void:
 	_chest_popup = null
 	_show_home()
 
+## Dec 21 Gmail-exit/power fix: ads SDK init + ad preloads and
+## page-art warming must NEVER run while the entry (register)
+## overlay is up — on a fresh install home is built first and the
+## entry sits on it, so the old 1 s/4 s timers fired MobileAds
+## init + two ad loads + 19 texture decodes while the player was
+## tapping Gmail, and the phone killed the game when Google's
+## sheet opened on top of all that. Both wait, retrying every
+## 5 s, until the entry overlay is gone (guest/Google done) —
+## ads still never load before registration, exactly as the v9
+## gate always said.
+func _schedule_ads_preload() -> void:
+	get_tree().create_timer(4.0).timeout.connect(func() -> void:
+		if _entry != null:
+			_schedule_ads_preload()
+			return
+		if _home != null and is_instance_valid(_home):
+			Ads.preload_ads())
+
+func _schedule_page_preload(home_ref: Control) -> void:
+	get_tree().create_timer(1.0).timeout.connect(func() -> void:
+		if _entry != null:
+			_schedule_page_preload(home_ref)
+			return
+		if _preload != null and _home == home_ref and is_instance_valid(home_ref):
+			_preload.request(PAGE_PRELOAD))
+
 func _show_home() -> void:
 	# v12.8 ROOT CAUSE of "hangs and suddenly exits when going
 	# into a screen/game and coming back" (user Dec 15 night):
@@ -1444,18 +1522,14 @@ func _show_home() -> void:
 	# and settled (4 s idle), never on the startup path.
 	if not _ads_preload_scheduled:
 		_ads_preload_scheduled = true
-		get_tree().create_timer(4.0).timeout.connect(func() -> void:
-			if _home != null and is_instance_valid(_home):
-				Ads.preload_ads())
+		_schedule_ads_preload()
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:
 		# Dec 20: page-art warming waits 1 s so loader threads do
 		# not compete with home's first frames / a fast match tap.
 		var home_ref := _home
-		get_tree().create_timer(1.0).timeout.connect(func() -> void:
-			if _preload != null and _home == home_ref and is_instance_valid(home_ref):
-				_preload.request(PAGE_PRELOAD))
+		_schedule_page_preload(home_ref)
 		# Dec 19: also warm THIS player's equipped board + striker
 		# art (the exact textures MatchScreen loads on entry), so
 		# entering a match never decodes them on the main thread.

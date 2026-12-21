@@ -181,7 +181,25 @@ public class BmsNativeLogin extends GodotPlugin {
                     "Google sign-in is not configured yet (no Web client ID)."));
             return;
         }
-        activity.runOnUiThread(() -> googleSignInOnUiThread(activity, serverClientId, hashedNonce));
+        try {
+            activity.runOnUiThread(() -> {
+                try {
+                    googleSignInOnUiThread(activity, serverClientId, hashedNonce);
+                } catch (Throwable e) {
+                    // Dec 21 Gmail-exit fix: an Error (OOM, missing
+                    // class) here used to kill the whole game the
+                    // moment the sheet opened. Fail as a signal.
+                    googleInFlight = false;
+                    Log.d(TAG, "BMS_AUTH google result=fail code=throwable exception="
+                            + e.getClass().getSimpleName());
+                    emitSignal("googleFailed",
+                            "Google sign-in could not start. Please try again, or play as a guest.");
+                }
+            });
+        } catch (Throwable e) {
+            emitSignal("googleFailed",
+                    "Google sign-in could not start. Please try again, or play as a guest.");
+        }
     }
 
     /** Dismiss a Google chooser that is still showing (CANCEL/RETRY). */
@@ -254,7 +272,14 @@ public class BmsNativeLogin extends GodotPlugin {
                             }
                             googleInFlight = false;
                             Log.d(TAG, "BMS_AUTH google credential_returned generation=" + generation);
-                            handleGoogleCredential(response.getCredential());
+                            try {
+                                handleGoogleCredential(response.getCredential());
+                            } catch (Throwable e) {
+                                Log.d(TAG, "BMS_AUTH google result=fail code=throwable exception="
+                                        + e.getClass().getSimpleName());
+                                emitSignal("googleFailed",
+                                        "Google sign-in returned an unreadable result. Please try again, or play as a guest.");
+                            }
                         }
 
                         @Override
@@ -294,10 +319,15 @@ public class BmsNativeLogin extends GodotPlugin {
                                 return;
                             }
                             googleInFlight = false;
-                            emitGoogleError(e);
+                            try {
+                                emitGoogleError(e);
+                            } catch (Throwable ignored) {
+                                emitSignal("googleFailed",
+                                        "Google sign-in failed. Please try again, or play as a guest.");
+                            }
                         }
                     });
-        } catch (Exception e) {
+        } catch (Throwable e) {
             googleInFlight = false;
             Log.d(TAG, "getCredentialAsync threw generation=" + generation
                     + " exception=" + e.getClass().getSimpleName() + " message=" + e.getMessage());
@@ -384,7 +414,12 @@ public class BmsNativeLogin extends GodotPlugin {
             emitSignal("facebookFailed", "Facebook sign-in is not configured yet. Please use Google or play as a guest.");
             return;
         }
-        activity.runOnUiThread(() -> facebookSignInOnUiThread(activity, appId, clientToken));
+        try {
+            activity.runOnUiThread(() -> facebookSignInOnUiThread(activity, appId, clientToken));
+        } catch (Throwable e) {
+            emitSignal("facebookFailed",
+                    "Facebook sign-in could not start. Please try again, or use Google.");
+        }
     }
 
     /**
@@ -461,7 +496,7 @@ public class BmsNativeLogin extends GodotPlugin {
                     });
             Log.d(TAG, "facebookSignIn entry generation=" + generation);
             loginManager.logIn(activity, Arrays.asList("public_profile", "email"));
-        } catch (Exception e) {
+        } catch (Throwable e) {
             facebookInFlight = false;
             Log.d(TAG, "facebookSignIn threw exception=" + e.getClass().getSimpleName()
                     + " message=" + e.getMessage());
@@ -491,7 +526,17 @@ public class BmsNativeLogin extends GodotPlugin {
     public void onMainActivityResult(int requestCode, int resultCode, Intent data) {
         super.onMainActivityResult(requestCode, resultCode, data);
         if (facebookCallbackManager != null) {
-            facebookCallbackManager.onActivityResult(requestCode, resultCode, data);
+            try {
+                facebookCallbackManager.onActivityResult(requestCode, resultCode, data);
+            } catch (Throwable e) {
+                Log.d(TAG, "facebook onActivityResult threw exception="
+                        + e.getClass().getSimpleName());
+                if (facebookInFlight) {
+                    facebookInFlight = false;
+                    emitSignal("facebookFailed",
+                            "Facebook sign-in failed. Please try again, or use Google.");
+                }
+            }
         }
     }
 }

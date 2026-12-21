@@ -78,7 +78,8 @@ var _recovery_shown := false
 var _guest_chosen := false
 var _overlay: ColorRect
 var _overlay_label: Label
-var _preload = null
+var _preload = null # Dec 21: always null now (see _ready) — kept for the old refs
+var _spinner_tween: Tween = null
 var _scroll: ScrollContainer
 var _s := 1.0 # element scale for this viewport
 
@@ -267,16 +268,23 @@ func _ready() -> void:
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(foot)
 	_build_loading_overlay()
-	_preload = ThreadedPreload.new()
-	_preload.request(HOME_PRELOAD)
+	# Dec 21 Gmail-exit/power fix: NO home-art preload from here.
+	# Home is already built behind this overlay (Main shows home
+	# first, entry on top), so preloading its art again only pinned
+	# ~9 more textures in RAM while the player registers — memory
+	# pressure at the exact moment the Google sheet opens is what
+	# got the game killed on the phone. HOME_PRELOAD stays as the
+	# record of what home needs; nothing requests it from entry.
+	_preload = null
+	set_process(false) # _process only watches a pending Google run
 	Accounts.google_finished.connect(_on_google_finished)
 	Accounts.google_still_waiting.connect(_on_google_still_waiting)
 	Accounts.facebook_finished.connect(_on_facebook_finished)
 	_apply_google_availability()
 
 func _process(_delta: float) -> void:
-	if _preload != null:
-		_preload.poll() # non-blocking; collects threaded loads
+	# Runs ONLY while a Google sign-in is pending (set_process in
+	# _set_google_pending) — an idle login screen costs no frames.
 	if _google_pending and not _recovery_shown and Accounts.login_pending_elapsed() > RECOVERY_AFTER_SEC:
 		show_recovery_ui()
 
@@ -316,6 +324,10 @@ func _build_loading_overlay() -> void:
 	_overlay.add_child(coin)
 	var tw := coin.create_tween().set_loops()
 	tw.tween_property(coin, "rotation", TAU, 1.1).from(0.0)
+	# Dec 21 power fix: the spinner tween must not loop forever
+	# behind a hidden overlay — _apply_login_lock plays/pauses it.
+	_spinner_tween = tw
+	tw.pause()
 	_overlay_label = RoyalUi.label("Connecting…", maxi(16, int(26.0 * _s)), RoyalUi.GOLD_LIGHT)
 	_overlay_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -333,6 +345,11 @@ func _apply_login_lock() -> void:
 	_guest_button.disabled = locked
 	if _facebook_button != null:
 		_facebook_button.disabled = locked
+	if _spinner_tween != null and _spinner_tween.is_valid():
+		if locked:
+			_spinner_tween.play()
+		else:
+			_spinner_tween.pause()
 	if _overlay != null:
 		_overlay.visible = locked
 		_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -485,6 +502,7 @@ func _apply_google_availability() -> void:
 
 func _set_google_pending(pending: bool, native: bool = false) -> void:
 	_google_pending = pending
+	set_process(pending) # recovery watchdog only while pending
 	_google_native_pending = pending and native
 	_google_button.text = "Connecting to Google…" if pending else "Continue with Google"
 	# While Google is pending ALL login buttons lock (Dec 17):

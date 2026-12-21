@@ -10,6 +10,13 @@ config_version=5
 
 [application]
 
+; Dec 21 Gmail-exit/power fix: cap rendering at 60 fps. Uncapped,
+; a 90/120 Hz phone redrew the full-screen layered UI at panel
+; rate forever (menus included) — heat + battery + memory pressure
+; exactly when the Google sheet opens. Gameplay physics is the
+; fixed 120 Hz solver, untouched.
+run/max_fps=60
+
 config/name="BMS Carrom"
 config/description="Play real carrom online or offline. Real physics, fair matches, fewer ads."
 run/main_scene="res://scenes/main.tscn"
