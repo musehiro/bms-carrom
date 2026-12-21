@@ -47,6 +47,7 @@ var coins: int = STARTING_COINS
 var gems: int = STARTING_GEMS # v10.4: premium currency (see economy note above)
 var xp: int = 0
 var matches_played: int = 0
+var bot_matches_played: int = 0 # Dec 22: completed bot matches; first ~5 onboarding-easy
 var matches_won: int = 0
 var solo_wins: int = 0
 var online_wins: int = 0
@@ -269,6 +270,11 @@ func load_save() -> void:
 	gems = int(_cfg.get_value("player", "gems", STARTING_GEMS))
 	xp = int(_cfg.get_value("player", "xp", 0))
 	matches_played = int(_cfg.get_value("player", "matches_played", 0))
+	# Dec 22 migration: a save from before this counter existed
+	# has already lived its first matches — seed from
+	# matches_played so a veteran never drops back into the
+	# first-5 very-easy onboarding.
+	bot_matches_played = int(_cfg.get_value("player", "bot_matches_played", matches_played))
 	matches_won = int(_cfg.get_value("player", "matches_won", 0))
 	solo_wins = int(_cfg.get_value("player", "solo_wins", 0))
 	online_wins = int(_cfg.get_value("player", "online_wins", 0))
@@ -382,6 +388,7 @@ func save() -> void:
 	_cfg.set_value("player", "gems", gems)
 	_cfg.set_value("player", "xp", xp)
 	_cfg.set_value("player", "matches_played", matches_played)
+	_cfg.set_value("player", "bot_matches_played", bot_matches_played)
 	_cfg.set_value("player", "matches_won", matches_won)
 	_cfg.set_value("player", "solo_wins", solo_wins)
 	_cfg.set_value("player", "online_wins", online_wins)

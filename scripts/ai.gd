@@ -44,15 +44,19 @@ const ERRORS := [
 	{"aim_deg": 3.0, "power": 0.16, "miss_chance": 0.12, "queen_chase": 0.0},
 	{"aim_deg": 1.7, "power": 0.09, "miss_chance": 0.04, "queen_chase": 0.5},
 	{"aim_deg": 1.0, "power": 0.055, "miss_chance": 0.015, "queen_chase": 1.0},
-	{"aim_deg": 0.85, "power": 0.04, "miss_chance": 0.008, "queen_chase": 1.0},
-	{"aim_deg": 0.68, "power": 0.03, "miss_chance": 0.004, "queen_chase": 1.0},
-	{"aim_deg": 0.50, "power": 0.022, "miss_chance": 0.002, "queen_chase": 1.0},
+	# Dec 22 (user): upper tiers tightened — a Lv20+ bot was
+	# losing like a beginner in full-match simulation (queen-
+	# cover duty handicaps it); Expert/Master now play truly
+	# strong, miss chance still never zero.
+	{"aim_deg": 0.70, "power": 0.035, "miss_chance": 0.006, "queen_chase": 1.0},
+	{"aim_deg": 0.52, "power": 0.025, "miss_chance": 0.003, "queen_chase": 1.0},
+	{"aim_deg": 0.38, "power": 0.018, "miss_chance": 0.0015, "queen_chase": 1.0},
 ]
 
 ## Shot-choice temperature per tier: lower = picks the geometrically
 ## best shot more often. Even Master sometimes takes the second shot
 ## a human would fancy; Easy wanders among the decent ones.
-const CHOICE_TEMP := [110.0, 85.0, 60.0, 42.0, 30.0, 22.0]
+const CHOICE_TEMP := [110.0, 85.0, 55.0, 32.0, 18.0, 10.0]
 
 ## Fine level scaling inside a tier (Dec 17): a Lv 24 Advanced bot is
 ## a little straighter than a Lv 15 one, a Lv 60 Master straighter
@@ -60,7 +64,21 @@ const CHOICE_TEMP := [110.0, 85.0, 60.0, 42.0, 30.0, 22.0]
 static func level_error_scale(bot_level: int) -> float:
 	if bot_level < 1:
 		return 1.0
-	return clampf(1.30 - 0.011 * float(bot_level), 0.72, 1.28)
+	# Dec 22 (user): a Lv20 bot with a good disc played poorly.
+	# The old scale was >1.0 until Lv27, inflating a Lv20 bot's
+	# aim error above its tier. Now Lv20 = 0.90, Lv30 = 0.76,
+	# floor 0.62 (never zero: a Master stays beatable).
+	return clampf(1.18 - 0.014 * float(bot_level), 0.62, 1.16)
+
+## Dec 22 (user): the bot's DISC must show in its play, like a
+## real player's paid disc (Force already applies in _shoot via
+## striker_for_seat; Aim now tightens shot error too). Tier
+## 1 = free starter (a little loose), 10 = good paid disc,
+## 20 = top disc. Unknown tier (-1) = neutral.
+static func disc_error_scale(disc_tier: int) -> float:
+	if disc_tier < 1:
+		return 1.0
+	return clampf(1.14 - 0.017 * float(clampi(disc_tier, 1, 20)), 0.80, 1.12)
 
 static func _gauss(sigma: float) -> float:
 	# Box-Muller gaussian.
@@ -75,9 +93,18 @@ static func _gauss(sigma: float) -> float:
 ## seat (default 1, the top seat in solo/tour matches). bot_level
 ## (>= 1 for matchmaking/tour bots with a real level) fine-scales
 ## the error inside the tier; -1 = tier only (direct BOT choice).
-static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules_state: Dictionary, is_break: bool, ai_seat: int = 1, bot_level: int = -1) -> Dictionary:
+static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules_state: Dictionary, is_break: bool, ai_seat: int = 1, bot_level: int = -1, disc_tier: int = -1, onboarding_easy: bool = false) -> Dictionary:
 	var cfg: Dictionary = (ERRORS[clampi(difficulty, 0, ERRORS.size() - 1)] as Dictionary).duplicate()
-	var scale := level_error_scale(bot_level)
+	var scale := level_error_scale(bot_level) * disc_error_scale(disc_tier)
+	if onboarding_easy:
+		# Dec 22 (user): the player's first ~5 bot matches are
+		# VERY easy so a new player wins and learns — extra aim
+		# and power error plus more outright misses, whatever
+		# level/disc the disguised bot shows. Match 6+ plays
+		# true to its shown level and disc.
+		scale *= 1.70
+		cfg["miss_chance"] = maxf(float(cfg["miss_chance"]), 0.25)
+		cfg["queen_chase"] = 0.0
 	cfg["aim_deg"] = float(cfg["aim_deg"]) * scale
 	cfg["power"] = float(cfg["power"]) * scale
 	var baseline_y := CarromPhysics.baseline_y(1) # AI plays from the top
@@ -214,7 +241,7 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 					score -= cut * 4.0
 				# Striker safety: follow-through past the coin toward a
 				# pocket is a foul waiting to happen.
-				score -= _striker_end_risk(tpos, shot_dir, pockets)
+				score -= _striker_end_risk(tpos, shot_dir, pockets, difficulty)
 				if opp_last != Vector2.INF:
 					if tpos.distance_to(opp_last) < 110.0:
 						score -= 300.0
@@ -421,11 +448,15 @@ static func human_pose(plan: Dictionary, t: float) -> Dictionary:
 
 ## Penalty when the striker's estimated resting spot (220 px past the
 ## hit coin, along the shot line) lands near a pocket. 0 when safe.
-static func _striker_end_risk(tpos: Vector2, shot_dir: Vector2, pockets: Array) -> float:
+static func _striker_end_risk(tpos: Vector2, shot_dir: Vector2, pockets: Array, difficulty: int = 2) -> float:
+	# Dec 22 simulation: the Master bot pocketed more coins
+	# than the player proxy but fouled twice as often (striker
+	# following through into a pocket) and lost half its
+	# matches. Skilled bots respect the foul far more.
 	var end_pos: Vector2 = tpos + shot_dir * 220.0
 	for pk in pockets:
-		if end_pos.distance_to(pk as Vector2) < 70.0:
-			return 150.0
+		if end_pos.distance_to(pk as Vector2) < 70.0 + float(difficulty) * 9.0:
+			return 150.0 + float(difficulty) * 70.0
 	return 0.0
 
 ## One-cushion bank shot: mirror the target coin across the cushion's

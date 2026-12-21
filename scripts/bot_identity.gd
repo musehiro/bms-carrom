@@ -111,10 +111,10 @@ const COUNTRIES := [
 ## Fresh identity for one matchmaking-fallback bot. XP equals the
 ## player's or is only +10/+12/+20 higher, so the level is equal
 ## or about one level up — never a huge maximum.
-static func make(player_level: int, player_xp: int = -1) -> Dictionary:
+static func make(player_level: int, player_xp: int = -1, bot_matches_played: int = -1) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	return make_with_index(rng.randi_range(0, IDENTITY_POOL_SIZE - 1), player_level, player_xp)
+	return make_with_index(rng.randi_range(0, IDENTITY_POOL_SIZE - 1), player_level, player_xp, false, -1, false, bot_matches_played)
 
 ## Identity for one SPECIFIC claimed slot (Dec 15 bot
 ## uniqueness, server lock verified live Dec 17: the server
@@ -122,7 +122,7 @@ static func make(player_level: int, player_xp: int = -1) -> Dictionary:
 ## one match — then the client builds that name/flag; the
 ## cartoon icon is random among the bot level's unlocked icons,
 ## like a real player choosing their own).
-static func make_with_index(identity_index: int, player_level: int, player_xp: int = -1, high_stake: bool = false, stake: int = -1, strict: bool = false) -> Dictionary:
+static func make_with_index(identity_index: int, player_level: int, player_xp: int = -1, high_stake: bool = false, stake: int = -1, strict: bool = false, bot_matches_played: int = -1) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	identity_index = clampi(identity_index, 0, IDENTITY_POOL_SIZE - 1)
@@ -182,16 +182,22 @@ static func make_with_index(identity_index: int, player_level: int, player_xp: i
 		xp = base_xp + xp_bonus
 		level = xp / XP_PER_LEVEL + 1
 	var own_set: Dictionary
+	var item_tier := clampi(1 + (maxi(1, level) - 1) / 2, 1, 20)
 	if stake >= 0:
 		# Premium/paid items matching BOTH the bot's level and
-		# the stake it carries (Dec 18 FINAL rule).
-		var tier := Stakes.bot_item_tier(level, stake)
+		# the stake it carries (Dec 18 FINAL rule). SAME LEVEL
+		# (strict, Dec 22 user): level AND items/disc are the
+		# player's own level exactly — the stake must not push
+		# the disc above what that level owns.
+		var tier := item_tier if strict else Stakes.bot_item_tier(level, stake)
+		item_tier = tier
 		own_set = {"board": "board%02d" % tier,
 			"puck": "puckset%02d" % tier,
 			"striker": "striker%02d" % tier}
 	else:
 		own_set = preload(
 			"res://scripts/match_display_set.gd").bot_set_for_level(level)
+		item_tier = clampi(int(String(own_set["striker"]).right(2)), 1, 20)
 	return {
 		"name": name,
 		"level": level,
@@ -202,7 +208,10 @@ static func make_with_index(identity_index: int, player_level: int, player_xp: i
 		"identity_index": identity_index,
 		"avatar_id": AvatarCatalog.random_unlocked_id(level, rng),
 		"flag_kind": "india" if indian else "usa",
-		"difficulty": difficulty_for(level, player_level),
+		"difficulty": effective_difficulty(level, bot_matches_played),
+		"onboarding_easy": is_onboarding(bot_matches_played),
+		"disc_tier": item_tier,
+		"bot_matches_at_start": bot_matches_played,
 		# Its OWN bought set/disc for its level (Dec 18 own-disc
 		# rule) — at high stake this is always a big paid disc.
 		"board": String(own_set["board"]),
@@ -223,15 +232,46 @@ static func make_with_index(identity_index: int, player_level: int, player_xp: i
 ## it shows. Nothing is rigged — a player who plays very well can
 ## still win at every level.
 static func difficulty_for(bot_level: int, _player_level: int) -> int:
+	# Dec 22 (user): skill must MATCH the shown level — he saw a
+	# Lv20 bot with a good disc play poorly. Bands moved down so
+	# Lv20 is Expert (was Advanced with inflated error), Lv30+
+	# Master; low levels stay genuinely weak. Still beatable at
+	# every tier (CarromAI miss chance never reaches zero), and
+	# a much higher-level bot mostly wins (simulated in
+	# dec22_bot_difficulty verify).
 	var lv := maxi(1, bot_level)
-	if lv <= 3:
+	if lv <= 2:
 		return 0 # Easy
-	if lv <= 7:
+	if lv <= 5:
 		return 1 # Medium
-	if lv <= 14:
+	if lv <= 9:
 		return 2 # Hard
-	if lv <= 24:
+	if lv <= 16:
 		return 3 # Advanced
-	if lv <= 44:
+	if lv <= 29:
 		return 4 # Expert
 	return 5 # Master
+
+## Dec 22 (user): the first ~5 bot matches of a player's life
+## are VERY easy (win/learn); after that the bot plays true to
+## its level — harder, genuinely winnable AND losable.
+## bot_matches_played is the count BEFORE this match (Save);
+## -1 = unknown (legacy callers/tests) = normal strength.
+const ONBOARDING_BOT_MATCHES := 5
+
+static func is_onboarding(bot_matches_played: int) -> bool:
+	return bot_matches_played >= 0 and bot_matches_played < ONBOARDING_BOT_MATCHES
+
+static func effective_difficulty(bot_level: int, bot_matches_played: int) -> int:
+	if is_onboarding(bot_matches_played):
+		return 0 # Easy tier + CarromAI onboarding error on top
+	return difficulty_for(bot_level, bot_level)
+
+## 4P: the player's PARTNER bot must not be onboarding-weak
+## (that would lose the match for the new player) — only the
+## opposing bots are very easy in the first ~5 matches.
+static func apply_partner_strength(identity: Dictionary) -> Dictionary:
+	var out := identity.duplicate()
+	out["difficulty"] = difficulty_for(int(out.get("level", 1)), int(out.get("level", 1)))
+	out["onboarding_easy"] = false
+	return out

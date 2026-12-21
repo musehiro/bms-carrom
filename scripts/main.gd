@@ -2055,6 +2055,12 @@ func _start_solo(difficulty: int, game_mode: String = "classic", keep_difficulty
 	# the Hard choice's real strength — still labelled BOT (Hard).
 	var names := ["BOT", "BOT", "BOT", "BOT", "BOT", "BOT"] # Dec 16 (user): top shows BOT only, no name
 	var diff := clampi(difficulty, 0, names.size() - 1)
+	# Dec 22 (user): first ~5 bot matches very easy — random
+	# solo/disc-pool practice caps at Easy; an explicit BOT
+	# Easy/Hard choice (keep_difficulty) is the player's own
+	# pick and is never overridden.
+	if not keep_difficulty and Save.bot_matches_played < 5:
+		diff = 0
 	_match.setup("solo", diff, 0, names[diff], diff + 1, null, -1, 0, 0, false, false, game_mode)
 	add_child(_match)
 	_match.exit_to_home.connect(_on_match_exit_to_home)
@@ -3101,7 +3107,10 @@ static func queue_failed_recovery_action(elapsed: float, attempts: int,
 		found_connecting: bool, user_cancelled: bool) -> String:
 	if not found_connecting or user_cancelled:
 		return "home"
-	if elapsed >= MATCHMAKING_REAL_SEARCH_S or attempts >= VS_RECOVERY_MAX_REAL_ATTEMPTS:
+	# Dec 22 (user): a bot ONLY after a full 10 s real search —
+	# the attempts cap no longer shortcuts the wait; recovery
+	# keeps searching and the 10 s timer drops the bot in.
+	if elapsed >= MATCHMAKING_REAL_SEARCH_S:
 		return "bot"
 	return "requeue"
 
@@ -3117,8 +3126,11 @@ func _maybe_start_bot_fallback(force: bool = false) -> bool:
 		return false
 	if _vs.state_name() != "searching" or _bot_fallback_started:
 		return false
-	if not force and (_search_elapsed < MATCHMAKING_REAL_SEARCH_S \
-			or _search_elapsed < _bot_claim_retry_elapsed):
+	# Dec 22: force (recovery) bypasses only the claim-retry
+	# pause, NEVER the 10 s real-search wait.
+	if _search_elapsed < MATCHMAKING_REAL_SEARCH_S:
+		return false
+	if not force and _search_elapsed < _bot_claim_retry_elapsed:
 		return false
 	_bot_fallback_started = true
 	if _bot_start_override.is_valid():
@@ -3206,7 +3218,7 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 	var identities: Array = []
 	var used_names := {Save.player_name: true}
 	for idx in indices:
-		var identity: Dictionary = preload("res://scripts/bot_identity.gd").make_with_index(int(idx), Save.level(), Save.xp, high_stake_bot, stake, _search_strict)
+		var identity: Dictionary = preload("res://scripts/bot_identity.gd").make_with_index(int(idx), Save.level(), Save.xp, high_stake_bot, stake, _search_strict, Save.bot_matches_played)
 		var tries := 0
 		while used_names.has(String(identity["name"])) and tries < 8:
 			identity = preload("res://scripts/bot_identity.gd").make_with_index(int(idx), Save.level(), Save.xp, high_stake_bot, stake, _search_strict)
@@ -3216,6 +3228,12 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 		used_names[String(identity["name"])] = true
 		identity["is_matchmaking_bot"] = true
 		identities.append(identity)
+	# Dec 22: in 4P the second identity fills the partner seat
+	# (seat 2) — it plays true to its level even during the
+	# first-5 onboarding, so it never loses the match for the
+	# new player; only the opposing bots are very easy.
+	if players == 4 and identities.size() >= 2:
+		identities[1] = preload("res://scripts/bot_identity.gd").apply_partner_strength(identities[1])
 	# World Tour: the same FINAL rule — the bot carries the exact
 	# tour fee, sits in the level band (big-level at these fees)
 	# and wears premium items for that fee. No champion override
@@ -3292,7 +3310,8 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 				"country": idn4["country"], "flag_kind": idn4["flag_kind"],
 				"flag_stripes": idn4["flag_stripes"],
 				"flag_vertical": idn4["flag_vertical"],
-				"difficulty": idn4["difficulty"],
+				"difficulty": idn4["difficulty"], "disc_tier": int(idn4.get("disc_tier", -1)),
+				"onboarding_easy": bool(idn4.get("onboarding_easy", false)),
 				"identity_index": idn4["identity_index"],
 				"is_matchmaking_bot": true,
 				"board": String(set4["board"]), "puck": String(set4["puck"]),

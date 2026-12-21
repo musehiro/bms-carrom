@@ -124,7 +124,7 @@ func _run() -> void:
 	var main_src := FileAccess.get_file_as_string("res://scripts/main.gd")
 	_check("10s real search before bot",
 		main_src.contains("MATCHMAKING_REAL_SEARCH_S := 10.0")
-		and main_src.contains("_search_elapsed >= MATCHMAKING_REAL_SEARCH_S"))
+		and main_src.contains("if _search_elapsed < MATCHMAKING_REAL_SEARCH_S:")) # Dec 22 gate form
 	_check("bot identity gets stake+strict",
 		main_src.contains("high_stake_bot, stake, _search_strict"))
 	_check("invite accept mirrors inviter stake, no own-stake picker",

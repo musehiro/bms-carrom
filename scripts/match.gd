@@ -3386,10 +3386,17 @@ func _run_ai(delta: float) -> void:
 		_ai_seat = int(rules_state["turn"])
 		var seat_diff := difficulty
 		var bot_level := opponent_level if (opponent_is_matchmaking_bot or mode == "tour") else -1
+		# Dec 22 (user): the bot's disc + first-5 onboarding state
+		# ride in its identity; both shape the shot error so skill
+		# matches the shown level/disc (or is very easy early on).
+		var disc_tier := int(opponent_identity.get("disc_tier", -1))
+		var onboarding := bool(opponent_identity.get("onboarding_easy", false))
 		if player_count == 4 and bot_seats.has(_ai_seat):
 			var who: Dictionary = bot_seats[_ai_seat]
 			seat_diff = int(who.get("difficulty", difficulty))
 			bot_level = int(who.get("level", bot_level))
+			disc_tier = int(who.get("disc_tier", -1))
+			onboarding = bool(who.get("onboarding_easy", false))
 		var own := CarromRules.own_color(rules_state, _ai_seat)
 		var frame_pieces: Array = pieces
 		var ai_framed := _ai_frame_side(_ai_seat, player_count) != "top"
@@ -3399,7 +3406,7 @@ func _run_ai(delta: float) -> void:
 				var copy: Dictionary = (pc as Dictionary).duplicate()
 				copy["pos"] = ai_frame_point(_ai_seat, pc["pos"], player_count)
 				frame_pieces.append(copy)
-		_ai_shot = CarromAI.choose_shot(frame_pieces, own, seat_diff, rules_state, is_break, _ai_seat, bot_level)
+		_ai_shot = CarromAI.choose_shot(frame_pieces, own, seat_diff, rules_state, is_break, _ai_seat, bot_level, disc_tier, onboarding)
 		# The plan slides along the top-frame x; the real striker
 		# spot/direction are unframed when the pose is applied.
 		var start_frame := ai_frame_point(_ai_seat, _striker["pos"], player_count)
@@ -3690,6 +3697,11 @@ func _show_result() -> void:
 	var new_level := Save.add_xp(xp_earned) if xp_earned > 0 else 0
 	Save.add_coins(coins_earned)
 	Save.matches_played += 1
+	# Dec 22 (user): count completed BOT matches for the first-5
+	# very-easy onboarding (disguised/tour/direct solo; a real
+	# online match never counts). One per match, 4P included.
+	if opponent_is_matchmaking_bot or mode == "tour" or mode == "solo":
+		Save.bot_matches_played += 1
 	if won:
 		Save.matches_won += 1
 	Save.interstitial_counter += 1

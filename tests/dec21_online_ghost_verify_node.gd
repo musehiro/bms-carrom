@@ -122,8 +122,10 @@ func _run() -> void:
 		MainScript.queue_failed_recovery_action(12.0, 0, true, false) == "bot")
 	_check("dec21 decision elapsed<10 found -> requeue",
 		MainScript.queue_failed_recovery_action(5.0, 0, true, false) == "requeue")
-	_check("dec21 decision attempts cap -> bot",
-		MainScript.queue_failed_recovery_action(5.0, 2, true, false) == "bot")
+	# Dec 22 (user): bot ONLY after full 10 s real search — the
+	# attempts cap no longer shortcuts the wait.
+	_check("dec22 decision attempts cap before 10s -> requeue (no early bot)",
+		MainScript.queue_failed_recovery_action(5.0, 2, true, false) == "requeue")
 	_check("dec21 decision user cancel -> home",
 		MainScript.queue_failed_recovery_action(12.0, 0, true, true) == "home")
 	_check("dec21 decision not found-connecting -> home",

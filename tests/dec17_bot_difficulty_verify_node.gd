@@ -127,10 +127,11 @@ func _play_match(bot_diff: int, bot_level: int) -> int:
 func _run() -> void:
 	var BotId = preload("res://scripts/bot_identity.gd")
 	# --- Difficulty by level bands
-	_check("level bands: Lv1 Easy, Lv5 Medium, Lv10 Hard, Lv20 Advanced, Lv30 Expert, Lv50 Master",
+	# Dec 22 (user): bands moved down — Lv20 Expert, Lv30 Master.
+	_check("level bands: Lv1 Easy, Lv5 Medium, Lv9 Hard, Lv20 Expert, Lv30 Master, Lv50 Master",
 		BotId.difficulty_for(1, 1) == 0 and BotId.difficulty_for(5, 5) == 1
-		and BotId.difficulty_for(10, 10) == 2 and BotId.difficulty_for(20, 20) == 3
-		and BotId.difficulty_for(30, 30) == 4 and BotId.difficulty_for(50, 50) == 5)
+		and BotId.difficulty_for(9, 9) == 2 and BotId.difficulty_for(20, 20) == 4
+		and BotId.difficulty_for(30, 30) == 5 and BotId.difficulty_for(50, 50) == 5)
 	var mono := true
 	for lv in range(1, 80):
 		if BotId.difficulty_for(lv + 1, lv + 1) < BotId.difficulty_for(lv, lv):
@@ -139,7 +140,7 @@ func _run() -> void:
 	_check("fine level scale shrinks with level, never zero",
 		CarromAI.level_error_scale(1) > CarromAI.level_error_scale(20)
 		and CarromAI.level_error_scale(20) > CarromAI.level_error_scale(60)
-		and CarromAI.level_error_scale(500) >= 0.7)
+		and CarromAI.level_error_scale(500) >= 0.72)
 	var err_mono := true
 	for d in range(5):
 		if float(CarromAI.ERRORS[d + 1]["aim_deg"]) >= float(CarromAI.ERRORS[d]["aim_deg"]):
