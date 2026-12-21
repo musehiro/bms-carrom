@@ -639,6 +639,13 @@ var _chat_button: Button = null # floating round chat button, board bottom-left
 var _menu_button: Button = null # floating round menu button, board bottom-right
 var _quick_chat: QuickChat = null # quick-chat panel (built lazily on first tap)
 var _last_chat_sent_msec := 0 # v10-social: last quick-chat send (rate limit, 1 per 2 s)
+# Dec 21 (user, refined): bot reaction chat — roughly one match
+# in two, one short phrase+smiley near the opponent profile,
+# only when the bot is clearly winning or about to lose.
+var _bot_chatty := false
+var _bot_chat_count := 0
+var _bot_chat_last_shot := -100
+var _shot_counter := 0
 var _add_friend_button: Button = null # v10-social: Winner-screen add-friend button (2p online only)
 # Toast queue: sequenced toasts wait for the message pill to free
 # (match-start sequence, queen cover reminder) instead of stomping
@@ -887,6 +894,10 @@ func _rebuild_pieces() -> void:
 
 func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, p_opp_level: int, p_net: NetClient, p_breaker: int = -1, p_your_stake: int = 0, p_opp_stake: int = 0, p_practice: bool = false, p_both_joined: bool = false, p_game_mode: String = "classic", p_identity: Dictionary = {}) -> void:
 	mode = p_mode
+	_bot_chatty = QuickChat.bot_chatty(randi())
+	_bot_chat_count = 0
+	_bot_chat_last_shot = -100
+	_shot_counter = 0
 	opponent_identity = p_identity
 	opponent_is_matchmaking_bot = bool(p_identity.get("is_matchmaking_bot", false))
 	_lose_delay_done = false
@@ -2200,6 +2211,9 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 	if break_no_touch_striker:
 		_show_message("Break: striker pocketed, touched nothing — no due, turn passes.", 2.5)
 	_update_hud()
+	_shot_counter += 1
+	if not bool(rules_state["over"]):
+		_maybe_bot_reaction(shooter, kinds)
 	if bool(rules_state["over"]):
 		# Game decided here — a queued snapshot/turn must not
 		# flip the board behind the result page.
@@ -5376,6 +5390,47 @@ func _ensure_quick_chat() -> void:
 	_quick_chat.visible = false
 	_quick_chat.line_chosen.connect(_on_quick_chat_line)
 	_hud_root.add_child(_quick_chat)
+
+## Dec 21 (user, refined): the bot opponent's rare reaction.
+## Only a bot (direct/tour/matchmaking fallback — a real online
+## opponent chats for themselves), only 2-player, only a chatty
+## match (~1 in 2), only when this shot's pocket leaves it
+## clearly winning or about to lose. One short phrase + smiley
+## near its profile; caps/gap in QuickChat.bot_should_react.
+func _maybe_bot_reaction(shooter: int, kinds: Array) -> void:
+	if player_count != 2 or _hud_root == null or _is_freestyle():
+		return
+	if mode == "online" and not opponent_is_matchmaking_bot:
+		return
+	var opp_seat := 1 - local_seat
+	var my_colour := CarromRules.own_color(rules_state, local_seat)
+	var opp_colour := CarromRules.own_color(rules_state, opp_seat)
+	var my_rem := 0
+	var opp_rem := 0
+	for pc in pieces:
+		if not bool(pc["active"]):
+			continue
+		if String(pc["kind"]) == my_colour:
+			my_rem += 1
+		elif String(pc["kind"]) == opp_colour:
+			opp_rem += 1
+	var mood := ""
+	if shooter == opp_seat and kinds.has(opp_colour) \
+			and (opp_rem <= 2 or my_rem - opp_rem >= 3):
+		mood = "winning"
+	elif shooter == local_seat and kinds.has(my_colour) \
+			and (my_rem <= 2 or opp_rem - my_rem >= 3):
+		mood = "losing"
+	if not QuickChat.bot_should_react(_bot_chatty, mood, _bot_chat_count,
+			_shot_counter - _bot_chat_last_shot):
+		return
+	if randf() > 0.75:
+		return # even a chatty bot does not react every time
+	_bot_chat_count += 1
+	_bot_chat_last_shot = _shot_counter
+	var personality := absi((opponent_name + str(opponent_level)).hash())
+	QuickChat.show_profile_bubble(_hud_root,
+		QuickChat.bot_reaction(mood, personality, _bot_chat_count))
 
 ## v10-social: a quick-chat line arrived from the opponent — render
 ## it as a speech bubble near the far baseline. Display-only: this

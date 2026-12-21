@@ -31,8 +31,47 @@ const CHAT_SEND_INTERVAL_MS := 2000
 ## reaction symbols. Pure — unit-tested. The sender and the receiver
 ## both check it: the sender never transmits anything else, and the
 ## receiver never renders anything else.
+## Dec 21 (user, refined): a bot opponent sometimes reacts with
+## ONE short word/phrase + smiley in a bubble near its profile —
+## only in roughly one match in two, only when it is clearly
+## winning or about to lose, never every pocket/turn, no routine
+## greeting, never rude, never revealing it is a bot. Phrases
+## rotate by personality (name) so different opponents feel
+## different. Symbols are the font-safe ones above (no colour
+## emoji font is bundled, colour emoji would be tofu boxes).
+const BOT_WIN_LINES: Array = ["Yes! \u263a", "Got it! \u2605", "Hehe \u263a", "Nice one! \u2726", "Come on! \u2600", "Mine! \u2665"]
+const BOT_LOSE_LINES: Array = ["Oh no \u2639", "Oops! \u2639", "Too good! \u2605", "Wait wait \u263a", "Ohh! \u2726", "Well played \u2665"]
+const BOT_CHAT_MAX_PER_MATCH := 2
+const BOT_CHAT_MIN_GAP_SHOTS := 5
+
+## Roughly one match in two is chatty. Pure on the match nonce
+## the match rolls at setup, so the same opponent is not chatty
+## every time and different matches feel different.
+static func bot_chatty(nonce: int) -> bool:
+	return absi(nonce) % 2 == 0
+
+## The reaction for this mood/personality/count — rotated so a
+## fixed pattern never repeats. Pure.
+static func bot_reaction(mood: String, personality: int, count: int) -> String:
+	var pool: Array = BOT_WIN_LINES if mood == "winning" else BOT_LOSE_LINES
+	return String(pool[absi(personality + count * 2) % pool.size()])
+
+## Should the bot react to this settled shot? Only a chatty
+## match, only a clear winning/about-to-lose moment created by
+## a pocket this shot, at most twice a match and never twice
+## close together. mood is "winning"/"losing"/"" (computed by
+## the match from remaining pieces). Pure.
+static func bot_should_react(chatty: bool, mood: String, already: int, shots_since_last: int) -> bool:
+	if not chatty or mood == "":
+		return false
+	if already >= BOT_CHAT_MAX_PER_MATCH:
+		return false
+	if already > 0 and shots_since_last < BOT_CHAT_MIN_GAP_SHOTS:
+		return false
+	return true
+
 static func is_allowed_chat(text: String) -> bool:
-	return text in LINES or text in EMOJIS
+	return text in LINES or text in EMOJIS or text in BOT_WIN_LINES or text in BOT_LOSE_LINES
 
 ## True when a send is allowed right now: never sent, or the last
 ## send was at least CHAT_SEND_INTERVAL_MS ago. Pure — unit-tested.
@@ -151,6 +190,49 @@ static func show_bubble(parent: Control, text: String, sender_side: String) -> C
 	bubble.position = Vector2(360.0 - w * 0.5, y)
 	var tw := bubble.create_tween()
 	tw.tween_interval(2.5)
+	tw.tween_property(bubble, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(bubble.queue_free)
+	return bubble
+
+
+## Dec 21: the bot reaction bubble — small, premium, right under
+## the opponent profile (top-right of the HUD), with a little
+## tail pointing up at the picture. Pops in, holds ~2.5 s,
+## fades, frees itself. Mouse-transparent, never blocks a drag.
+static func show_profile_bubble(parent: Control, text: String) -> Control:
+	var bubble := PanelContainer.new()
+	bubble.name = "BotReactionBubble"
+	bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := UiKit.panel_style(Color(0.10, 0.05, 0.03, 0.96), UiKit.GOLD, 16, 2)
+	style.content_margin_left = 16
+	style.content_margin_right = 16
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	bubble.add_theme_stylebox_override("panel", style)
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.70))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bubble.add_child(l)
+	parent.add_child(bubble)
+	var w := clampf(float(text.length()) * 14.0 + 44.0, 110.0, 300.0)
+	bubble.custom_minimum_size = Vector2(w, 52)
+	bubble.size = Vector2(w, 52)
+	# Under the opponent picture (top-right, panel bottom ~150):
+	# right edge aligned with the HUD, tail at the top-right.
+	bubble.position = Vector2(704.0 - w, 156.0)
+	var tail := Polygon2D.new()
+	tail.polygon = PackedVector2Array([Vector2(-9, 2), Vector2(9, 2), Vector2(2, -13)])
+	tail.color = Color(0.10, 0.05, 0.03, 0.96)
+	tail.position = Vector2(w - 34.0, 0.0)
+	bubble.add_child(tail)
+	bubble.pivot_offset = Vector2(w - 34.0, 0.0)
+	bubble.scale = Vector2(0.6, 0.6)
+	var tw := bubble.create_tween()
+	tw.tween_property(bubble, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(2.3)
 	tw.tween_property(bubble, "modulate:a", 0.0, 0.5)
 	tw.tween_callback(bubble.queue_free)
 	return bubble
