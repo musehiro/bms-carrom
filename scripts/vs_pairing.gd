@@ -181,7 +181,7 @@ func _refresh_mode_labels() -> void:
 	if _tip_label != null and game_mode == "discpool":
 		_tip_label.text = DISCPOOL_TIP
 	if _tip_label != null and game_mode == "freestyle":
-		_tip_label.text = "Tip: Pocket ANY piece — first to 10 wins"
+		_tip_label.text = "Tip: Pocket ANY piece — most pieces when the board clears wins"
 
 ## Dec 15 (user): the top banner is HIS ornate red/gold banner
 ## element with the table/stage name inside it — the top plate of

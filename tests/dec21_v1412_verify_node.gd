@@ -21,20 +21,20 @@ func _ready() -> void:
 
 func _run() -> void:
 	print("=== v14.12 verify ===")
-	# --- Freestyle rules: any piece counts, first to 10 ---
+	# --- Freestyle rules: any piece counts, board-clear win (Dec 21 night) ---
 	var st := CarromRules.fresh_state(0, 2, "freestyle")
 	_check("freestyle mode kept", String(st["game_mode"]) == "freestyle")
-	_check("freestyle target 10", CarromRules.pieces_per_side(st) == 10)
+	_check("freestyle board total 19", CarromRules.pieces_per_side(st) == 19)
 	CarromRules.resolve_shot(st, ["black", "queen"], false)
 	_check("any piece counts for shooter", int(st["pocketed"][0]) == 2 and int(st["pocketed"][1]) == 0, str(st["pocketed"]))
 	_check("pocket keeps turn", int(st["turn"]) == 0)
 	CarromRules.resolve_shot(st, [], false)
 	_check("miss passes turn rightward", int(st["turn"]) == 1)
-	# 4P turn rotation + win at 10
+	# 4P: 10 pieces with pieces remaining is NOT a win (user Dec 21 night)
 	var st4 := CarromRules.fresh_state(0, 4, "freestyle")
 	st4["pocketed"] = [9, 3]
 	CarromRules.resolve_shot(st4, ["white"], false)
-	_check("4p freestyle win at 10", bool(st4["over"]) and int(st4["winner"]) == 0)
+	_check("4p freestyle no early win at 10", not bool(st4["over"]))
 	var st4b := CarromRules.fresh_state(0, 4, "freestyle")
 	for i in range(4):
 		CarromRules.resolve_shot(st4b, [], false)

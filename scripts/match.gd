@@ -1201,7 +1201,7 @@ func _show_breaker_message(breaker: int) -> void:
 	if player_count == 4:
 		bname = String(players4[breaker].get("name", "Player")) if breaker < players4.size() else "Player"
 	if _is_freestyle():
-		_show_message("Freestyle — pocket ANY piece, first to 10 wins!", 2.5)
+		_show_message("Freestyle — pocket ANY piece, most pieces when the board clears wins!", 2.5)
 	else:
 		_show_message(CarromRules.announce_line(local_seat, breaker, bname, player_count, _colour_word("white"), _colour_word("black")), 2.5)
 
@@ -1214,7 +1214,7 @@ func _show_turn_banner(breaker: int) -> void:
 		return
 	# v10 Disc Pool: no queen to cover — the banner teaches the real
 	# rule for this match instead.
-	var sub := "Pocket ANY piece — first to 10" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen")
+	var sub := "Pocket ANY piece — clear the board" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen")
 	if breaker == local_seat:
 		_turn_banner.show_banner("Your Turn", sub)
 	else:
@@ -1226,7 +1226,7 @@ func _show_turn_banner(breaker: int) -> void:
 ## reminder under the board.
 func _refresh_mode_texts() -> void:
 	if _mode_hint_label != null:
-		_mode_hint_label.text = "Pocket ANY piece — first to 10 wins" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen to win")
+		_mode_hint_label.text = "Pocket ANY piece — most pieces at board clear wins" if _is_freestyle() else ("Pot all your pucks to win" if _is_discpool() else "Clear your coins — cover the queen to win")
 
 ## Gold-check round 3 (F2): mode hint -> live points swap, 5 s after match
 ## start (their tooltip -> own score, hard swap). Called by _update_hud
@@ -2141,14 +2141,26 @@ func _due_spot() -> Vector2:
 				return cand
 	return CarromPhysics.BOARD_CENTER + Vector2(44, 0)
 
-func _reactivate(kind: String, near: Vector2) -> void:
+func _reactivate(kind: String, near: Vector2, any_kind: bool = false) -> void:
+	# Dec 21 night: Freestyle foul/due returns must put a REAL
+	# piece back even when the shooter pocketed only the other
+	# colour (or the queen) — otherwise the count drops but the
+	# board stays short and can empty with no winner. Prefer the
+	# named kind, then any inactive piece.
+	var fallback: Dictionary = {}
 	for p in pieces:
-		if not p["active"] and p["kind"] == kind:
-			p["active"] = true
-			board_view.remove_from_pocket(kind) # returned piece leaves the pocket stack
-			p["vel"] = Vector2.ZERO
-			p["pos"] = _free_spot_near(near)
-			return
+		if not p["active"] and p["kind"] != "striker":
+			if p["kind"] == kind:
+				fallback = p
+				break
+			if any_kind and fallback.is_empty():
+				fallback = p
+	if fallback.is_empty():
+		return
+	fallback["active"] = true
+	board_view.remove_from_pocket(String(fallback["kind"])) # returned piece leaves the pocket stack
+	fallback["vel"] = Vector2.ZERO
+	fallback["pos"] = _free_spot_near(near)
 
 ## Resolve one completed stroke. from_timeout = true when the turn timer
 ## expired with no shot taken — a timeout is NOT a shot (F11a/F4).
@@ -2351,10 +2363,10 @@ func _apply_events(events: Array, shooter: int) -> void:
 				Sfx.foul()
 			"coins_returned":
 				for i in range(int(e["count"])):
-					_reactivate(own, _due_spot())
+					_reactivate(own, _due_spot(), _is_freestyle())
 				_show_message("%d coin(s) returned (foul)." % int(e["count"]), 2.0)
 			"due_paid":
-				_reactivate(own, _due_spot())
+				_reactivate(own, _due_spot(), _is_freestyle())
 			"opp_pocketed":
 				_show_message("Opponent's coin pocketed — helps them!", 2.0)
 			"turn_kept":
@@ -5973,9 +5985,9 @@ func _update_hud() -> void:
 		# — NOT from local-only counts — so both phones show both
 		# scores live as pieces are pocketed.
 		if _opp_score_label != null:
-			_opp_score_label.text = ("%d/10 pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
+			_opp_score_label.text = ("%d pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][1 - local_seat]), MatchPoints.points_for_seat(rules_state, 1 - local_seat)]
 		if _my_score_label != null:
-			_my_score_label.text = ("%d/10 pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
+			_my_score_label.text = ("%d pieces · %d pts" if _is_freestyle() else "%d/9 coins · %d pts") % [int(rules_state["pocketed"][local_seat]), MatchPoints.points_for_seat(rules_state, local_seat)]
 	# Coins in the top panel (local balance, reference top bar).
 	if _opp_coins_label != null:
 		_opp_coins_label.text = "◉ %d" % Save.coins

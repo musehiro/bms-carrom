@@ -18,10 +18,14 @@ const MODE_CLASSIC := "classic"
 const MODE_DISCPOOL := "discpool"
 ## Dec 21 (user): Freestyle — ANY piece (either colour, queen
 ## included) pocketed by either player/team counts for the
-## shooter; first team to FREESTYLE_TARGET pieces wins. No queen
-## cover, no own-colour rule, no top piece-type indicators.
+## shooter. No queen cover, no own-colour rule, no top
+## piece-type indicators. Dec 21 night (user, 50,000-stake
+## match): the old first-to-10 ended the match midway with
+## pieces still on the board — WRONG. Freestyle now ends ONLY
+## when every piece is pocketed (board cleared: 9+9+queen=19);
+## the team holding more pieces then wins. Never early.
 const MODE_FREESTYLE := "freestyle"
-const FREESTYLE_TARGET := 10
+const FREESTYLE_TOTAL_PIECES := 19
 ## Disc Pool piece counts (own pucks each side): 4 in 1v1, 9 in 2v2.
 const DISCPOOL_PIECES_1V1 := 4
 const DISCPOOL_PIECES_2V2 := 9
@@ -53,7 +57,8 @@ static func fresh_state(breaker: int = 0, players: int = 2, game_mode: String = 
 ## Classic always 9.
 static func pieces_per_side(state: Dictionary) -> int:
 	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_FREESTYLE:
-		return FREESTYLE_TARGET
+		# No per-side target: the whole board (19) must clear.
+		return FREESTYLE_TOTAL_PIECES
 	if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
 		return DISCPOOL_PIECES_2V2 if int(state.get("players", 2)) == 4 else DISCPOOL_PIECES_1V1
 	return CLASSIC_PIECES_PER_SIDE
@@ -312,18 +317,29 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 		state["lose_reason"] = "pocketed_opponent_last"
 		events.append({"type": "board_lost", "player": shooter, "reason": "pocketed_opponent_last"})
 		return {"events": events}
-	# Freestyle: first team to the target pieces wins outright.
-	if is_freestyle(state) and int(pocketed[team]) >= target:
-		state["over"] = true
-		state["winner"] = shooter
-		state["lose_reason"] = ""
-		events.append({"type": "board_won", "player": shooter, "queen": false})
-		return {"events": events}
+	# Freestyle (Dec 21 night, user): NEVER an early win. The
+	# match ends only when ALL 19 pieces are pocketed (board
+	# cleared, queen included); the team holding more pieces
+	# wins (19 is odd, so no tie). A foul/due on the last piece
+	# already returned one above, so the sum stays under 19 and
+	# play continues with that piece back on the board.
+	if is_freestyle(state):
+		if int(pocketed[0]) + int(pocketed[1]) >= FREESTYLE_TOTAL_PIECES:
+			var win_team := 0 if int(pocketed[0]) > int(pocketed[1]) else 1
+			state["over"] = true
+			# Winner seat: the shooter when their team cleared it,
+			# else the winning team's first seat (4p-safe).
+			state["winner"] = shooter if win_team == team else win_team
+			state["lose_reason"] = ""
+			events.append({"type": "board_won", "player": int(state["winner"]), "queen": false})
+			return {"events": events}
+		# Pieces remain: no win yet — fall through to turn passing
+		# only (skip the Classic/Disc Pool target blocks below).
 	# Pot ALL your own pucks to win. Disc Pool: that is the whole
 	# rule — no queen exists, so clearing your coins wins outright.
 	# Classic: pocketing your last coin while the queen is still on
 	# the board (uncovered) loses the board.
-	if int(pocketed[team]) >= target:
+	if not is_freestyle(state) and int(pocketed[team]) >= target:
 		if String(state.get("game_mode", MODE_CLASSIC)) == MODE_DISCPOOL:
 			state["over"] = true
 			state["winner"] = shooter
