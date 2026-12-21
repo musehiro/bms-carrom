@@ -68,7 +68,7 @@ func _run() -> void:
 	_check("real search is a full 10 s constant",
 		main_src.contains("const MATCHMAKING_REAL_SEARCH_S := 10.0"))
 	_check("fallback gate uses the 10 s constant (no 5 s fast path)",
-		main_src.contains("_search_elapsed >= MATCHMAKING_REAL_SEARCH_S")
+		main_src.contains("_search_elapsed < MATCHMAKING_REAL_SEARCH_S") # v14.13 gate extracted to _maybe_start_bot_fallback
 		and not main_src.contains("_search_elapsed >= 5.0"))
 	_check("fallback gate covers 4p too (no players==2 gate)",
 		not main_src.contains("and _search_players == 2 and _vs_active"))

@@ -63,11 +63,6 @@ var _vs_banner_loading := false
 var _vs_banner_wanted := false
 var _vs_banner_listener := AdListener.new()
 var _rewarded_reason := ""
-var _rewarded_load_cb := RewardedAdLoadCallback.new()
-var _rewarded_listener := OnUserEarnedRewardListener.new()
-var _rewarded_content_cb := FullScreenContentCallback.new()
-var _interstitial_load_cb := InterstitialAdLoadCallback.new()
-var _interstitial_content_cb := FullScreenContentCallback.new()
 var _rewarded_timer: Timer = null
 var _load_timeouts := {} # kind -> Timer (Dec 18: per-kind, no cross-disarm)
 # v9 rewards: the simulated-ad chrome overlay (AdChrome, shown only
@@ -104,15 +99,44 @@ var _rewarded_load_valid := false
 # only when every rewarded slot earned; interstitial_closed after
 # the last interstitial slot (a failed slot settles honestly and
 # the next slot still tries — never a fake page, never a trap).
-var _seq_kind := "" # "" | "rewarded" | "interstitial"
-var _seq_remaining := 0 # slots still to play after the current one
+var _seq_kind := "" # "" | "rewarded" | "interstitial" (mirror, for readers)
+var _seq_remaining := 0 # slots still to play after the current one (mirror)
 var _seq_reason := ""
-# Preloaded next ads (loaded while the current one plays / at
-# win-lose + shop entry), so slot two starts immediately.
+# Dec 21 fix 7 (4P win chest tap froze/exited the app): rewarded
+# and interstitial sequences keep SEPARATE state, each stamped
+# with a generation token. Every native callback is bound per-ad
+# with its generation + the ad object itself, so a late callback
+# from slot 1 can never settle, start, or destroy slot 2.
+var _seq_gen := 0
+var _rewarded_gen := 0
+var _interstitial_gen := 0
+var _rewarded_active := false # a rewarded sequence is loading/showing
+var _rew_remaining := 0
+var _int_remaining := 0
+var _rewarded_loading := false # on-demand rewarded load in flight
+var _interstitial_loading := false # on-demand interstitial load in flight
+var _rewarded_show_pending := false # waiting on an in-flight load
+var _rewarded_showing := false
+var _interstitial_showing := false
+# Preloaded next ads (at home / win-lose + shop entry), so a tap
+# starts immediately. NEVER loaded behind a showing full-screen
+# ad and never two native full-screen loads at once (low-RAM
+# OOM/ANR shape): preload_ads() defers until dismiss, and loads
+# one format at a time, chaining to the other on completion.
 var _preloaded_rewarded: RewardedAd = null
 var _preloaded_interstitial: InterstitialAd = null
-var _preload_rewarded_cb := RewardedAdLoadCallback.new()
-var _preload_interstitial_cb := InterstitialAdLoadCallback.new()
+var _preload_rewarded_loading := false
+var _preload_interstitial_loading := false
+var _preload_rewarded_token := 0
+var _preload_interstitial_token := 0
+var _preload_deferred := false
+var _preload_attempted := {"rewarded": false, "interstitial": false}
+# Test observability: native load issues per format (single-flight
+# verify). _force_plugin_live_for_test lets headless tests drive
+# the real-path state machine with fake ad objects; the native
+# loaders themselves no-op off Android.
+var _preload_load_starts := {"rewarded": 0, "interstitial": 0}
+var _force_plugin_live_for_test := false
 
 ## F9: initialise the AdMob SDK. Safe to call repeatedly (second call
 ## is a no-op); no-op on non-Android builds. Called from main after
@@ -146,31 +170,16 @@ func apply_ad_audio_settings() -> void:
 
 func _ready() -> void:
 	_simulated = not OS.has_feature("android")
-	_rewarded_load_cb.on_ad_loaded = _on_rewarded_loaded
-	_rewarded_load_cb.on_ad_failed_to_load = _on_rewarded_failed_to_load
-	_rewarded_listener.on_user_earned_reward = _on_user_earned_reward
-	_rewarded_content_cb.on_ad_dismissed_full_screen_content = _on_rewarded_dismissed
-	_rewarded_content_cb.on_ad_failed_to_show_full_screen_content = _on_rewarded_show_failed
-	_interstitial_load_cb.on_ad_loaded = _on_interstitial_loaded
-	_interstitial_load_cb.on_ad_failed_to_load = _on_interstitial_failed_to_load
-	_interstitial_content_cb.on_ad_dismissed_full_screen_content = _on_interstitial_dismissed
-	_interstitial_content_cb.on_ad_failed_to_show_full_screen_content = _on_interstitial_show_failed
+	# Fix 7: rewarded/interstitial load, earn and full-screen
+	# callbacks are bound PER AD / PER LOAD with a generation
+	# token + ad identity (see _bind_rewarded_ad etc.), never
+	# shared — a stale slot-1 callback cannot touch slot 2.
 	# v10.1 match banner: the native AdView reports through this
 	# listener (same pattern as the sample Banner tab).
 	_match_banner_listener.on_ad_loaded = _on_match_banner_loaded
 	_match_banner_listener.on_ad_failed_to_load = _on_match_banner_failed_to_load
-	_preload_rewarded_cb.on_ad_loaded = func(ad: RewardedAd) -> void:
-		if _preloaded_rewarded != null:
-			_preloaded_rewarded.destroy()
-		_preloaded_rewarded = ad
-	_preload_rewarded_cb.on_ad_failed_to_load = func(_e: LoadAdError) -> void:
-		_preloaded_rewarded = null
-	_preload_interstitial_cb.on_ad_loaded = func(ad: InterstitialAd) -> void:
-		if _preloaded_interstitial != null:
-			_preloaded_interstitial.destroy()
-		_preloaded_interstitial = ad
-	_preload_interstitial_cb.on_ad_failed_to_load = func(_e: LoadAdError) -> void:
-		_preloaded_interstitial = null
+	# Fix 7: preload load callbacks are created per load (token-
+	# bound, see preload_ads) — no shared preload callbacks here.
 	_vs_banner_listener.on_ad_loaded = _on_vs_banner_loaded
 	_vs_banner_listener.on_ad_failed_to_load = _on_vs_banner_failed_to_load
 	# F9: NO SDK init here any more — see initialize_sdk().
@@ -189,17 +198,125 @@ func warm_up() -> void:
 ## the Win/Lose window or the shop opens — never on the startup
 ## path. No-op off Android. Safe to call repeatedly.
 func preload_ads() -> void:
+	_preload_attempted = {"rewarded": false, "interstitial": false}
+	_preload_ads_round()
+
+func _preload_ads_round() -> void:
 	if not _is_plugin_live():
 		return
 	initialize_sdk()
-	if _preloaded_rewarded == null:
-		RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), _preload_rewarded_cb)
-	if _preloaded_interstitial == null and _interstitial_ad == null:
-		InterstitialAdLoader.new().load(AdsConfig.INTERSTITIAL_UNIT_ID, AdRequest.new(), _preload_interstitial_cb)
+	# Fix 7: never load behind a showing full-screen ad, and
+	# never run two native full-screen loads at once. Defer;
+	# dismiss/settle flushes the deferred preload.
+	if _fullscreen_showing() or _any_load_in_flight():
+		_preload_deferred = true
+		return
+	_preload_deferred = false
+	# One format at a time: rewarded first; its completion
+	# chains the interstitial preload (and vice versa below).
+	if _preloaded_rewarded == null and not _preload_rewarded_loading and not bool(_preload_attempted["rewarded"]):
+		_preload_attempted["rewarded"] = true
+		_preload_rewarded_loading = true
+		_preload_rewarded_token += 1
+		var token := _preload_rewarded_token
+		_preload_load_starts["rewarded"] = int(_preload_load_starts["rewarded"]) + 1
+		var cb := RewardedAdLoadCallback.new()
+		cb.on_ad_loaded = func(ad: RewardedAd) -> void:
+			_on_preload_rewarded_loaded(ad, token)
+		cb.on_ad_failed_to_load = func(e: LoadAdError) -> void:
+			_on_preload_rewarded_failed(e, token)
+		RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), cb)
+		return
+	if _preloaded_interstitial == null and _interstitial_ad == null \
+			and not _preload_interstitial_loading and not bool(_preload_attempted["interstitial"]):
+		_preload_attempted["interstitial"] = true
+		_preload_interstitial_loading = true
+		_preload_interstitial_token += 1
+		var token2 := _preload_interstitial_token
+		_preload_load_starts["interstitial"] = int(_preload_load_starts["interstitial"]) + 1
+		var cb2 := InterstitialAdLoadCallback.new()
+		cb2.on_ad_loaded = func(ad: InterstitialAd) -> void:
+			_on_preload_interstitial_loaded(ad, token2)
+		cb2.on_ad_failed_to_load = func(e: LoadAdError) -> void:
+			_on_preload_interstitial_failed(e, token2)
+		InterstitialAdLoader.new().load(AdsConfig.INTERSTITIAL_UNIT_ID, AdRequest.new(), cb2)
+
+func _fullscreen_showing() -> bool:
+	return _rewarded_showing or _interstitial_showing
+
+func _any_load_in_flight() -> bool:
+	return _preload_rewarded_loading or _preload_interstitial_loading \
+		or _rewarded_loading or _interstitial_loading
+
+## A load finished/failed or an ad dismissed: start whatever was
+## deferred (a pending show first, then preloads) — still one
+## native load at a time, never behind a showing ad.
+func _kick_pending() -> void:
+	if _fullscreen_showing():
+		return
+	if _rewarded_active and _rewarded_show_pending:
+		_rewarded_show_pending = false
+		_start_rewarded_slot()
+		return
+	if _interstitial_in_flight and _interstitial_show_pending:
+		_interstitial_show_pending = false
+		_start_interstitial_slot(true)
+		return
+	if _preload_deferred:
+		preload_ads()
+
+func _on_preload_rewarded_loaded(ad: RewardedAd, token: int) -> void:
+	if token != _preload_rewarded_token:
+		ad.destroy() # stale load: never replace a newer preload
+		return
+	_preload_rewarded_loading = false
+	if _preloaded_rewarded != null:
+		ad.destroy() # keep the one already held; drop the late twin
+	else:
+		_preloaded_rewarded = ad
+	# A tap waiting on this load shows it now; else chain preload.
+	if _rewarded_active and _rewarded_show_pending:
+		_kick_pending()
+	else:
+		_preload_ads_round() # chain the other format, once
+
+func _on_preload_rewarded_failed(error: LoadAdError, token: int) -> void:
+	if token != _preload_rewarded_token:
+		return
+	_preload_rewarded_loading = false
+	print("[Ads] Rewarded preload failed: ", error.message if error else "?")
+	if _rewarded_active and _rewarded_show_pending:
+		_kick_pending() # pending show falls to an on-demand load
+	else:
+		_preload_ads_round()
+
+func _on_preload_interstitial_loaded(ad: InterstitialAd, token: int) -> void:
+	if token != _preload_interstitial_token:
+		ad.destroy()
+		return
+	_preload_interstitial_loading = false
+	if _preloaded_interstitial != null:
+		ad.destroy()
+	else:
+		_preloaded_interstitial = ad
+	if _interstitial_in_flight and _interstitial_show_pending:
+		_kick_pending()
+	else:
+		_preload_ads_round()
+
+func _on_preload_interstitial_failed(error: LoadAdError, token: int) -> void:
+	if token != _preload_interstitial_token:
+		return
+	_preload_interstitial_loading = false
+	print("[Ads] Interstitial preload failed: ", error.message if error else "?")
+	if _interstitial_in_flight and _interstitial_show_pending:
+		_kick_pending()
+	else:
+		_preload_ads_round()
 
 func _is_plugin_live() -> bool:
 	# The native singleton only exists inside a real Android export.
-	return OS.has_feature("android")
+	return OS.has_feature("android") or _force_plugin_live_for_test
 
 ## Ad gate. Dec 18 (user screenshot 6458: tapped WATCH AD, no ad
 ## played): the old v9 gate refused anyone without a linked Gmail,
@@ -393,45 +510,123 @@ func show_rewarded(reason: String, count: int = 1) -> void:
 		# Every request now settles: earned OR failed, always.
 		rewarded_failed.emit.call_deferred(reason)
 		return
+	# Fix 7: never stack on a live sequence / showing ad.
+	if _rewarded_active or _interstitial_in_flight or _fullscreen_showing():
+		rewarded_failed.emit.call_deferred(reason)
+		return
 	_last_rewarded_msec = Time.get_ticks_msec()
 	# Rewarded ads only on an explicit tap (Dec 18: guests too).
 	if not _ads_allowed():
 		rewarded_failed.emit(reason)
 		return
 	initialize_sdk()
+	_seq_gen += 1
+	_rewarded_gen = _seq_gen
+	_rewarded_active = true
 	_rewarded_reason = reason
 	_seq_kind = "rewarded"
 	_seq_reason = reason
-	_seq_remaining = maxi(0, count - 1)
+	_rew_remaining = maxi(0, count - 1)
+	_seq_remaining = _rew_remaining
 	_start_rewarded_slot()
 
+## Fix 7: cancel the optional (rewarded) sequence — Win/Lose X
+## during optional-ad loading. Bumps the generation so every
+## in-flight load/earn/dismiss callback for it becomes stale:
+## nothing settles, no next slot starts, a late load is kept as
+## preload (never shown), a showing ad's dismiss only cleans up.
+## The exit interstitial started after this is a new generation
+## and is NOT cancelled.
+func cancel_sequence() -> void:
+	if not _rewarded_active:
+		return
+	_seq_gen += 1
+	_rewarded_gen = _seq_gen
+	_rewarded_active = false
+	_rew_remaining = 0
+	_rewarded_show_pending = false
+	_rewarded_load_valid = false
+	_rewarded_settled = true
+	_disarm_timeout("rewarded")
+	if _seq_kind == "rewarded":
+		_seq_kind = ""
+		_seq_remaining = 0
+	# Simulated slot: stop its timer/chrome so it cannot settle.
+	if _rewarded_timer:
+		_rewarded_timer.queue_free()
+		_rewarded_timer = null
+	_sim_rewarded_done = true
+	if _rewarded_showing and (_simulated or not _is_plugin_live()):
+		_rewarded_showing = false
+		_free_sim_chrome()
+	# A real ad already on screen cannot be un-shown; its stale
+	# dismiss destroys it and clears _rewarded_showing. Until
+	# then _fullscreen_showing() still blocks new loads/shows —
+	# but Win/Lose only cancels while nothing has started.
+
 func _start_rewarded_slot() -> void:
+	if not _rewarded_active:
+		return
 	if _simulated or not _is_plugin_live():
 		_simulate_rewarded()
 		return
 	_rewarded_earned_this_show = false
 	_rewarded_settled = false
 	if _preloaded_rewarded != null:
-		# Preloaded real test ad: show at once, preload the next
-		# slot behind it so a two-ad sequence never waits.
+		# Preloaded real test ad: show at once. Fix 7: NO load
+		# behind the showing ad — the next slot loads after
+		# this one dismisses (deferred preload flushes then).
 		_rewarded_ad = _preloaded_rewarded
 		_preloaded_rewarded = null
-		_rewarded_ad.full_screen_content_callback = _rewarded_content_cb
-		rewarded_started.emit(_rewarded_reason)
-		_rewarded_ad.show(_rewarded_listener)
-		preload_ads()
+		_show_rewarded_ad(_rewarded_ad, _rewarded_gen)
+		return
+	if _any_load_in_flight():
+		# A preload (or the other format) is already loading:
+		# wait for it instead of issuing a concurrent load.
+		# Its completion kicks us (_kick_pending); the load
+		# timeout settles honestly if it never arrives.
+		_rewarded_show_pending = true
+		_arm_load_timeout("rewarded")
 		return
 	_rewarded_load_valid = true
-	RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), _rewarded_load_cb)
+	_rewarded_loading = true
+	var gen := _rewarded_gen
+	var cb := RewardedAdLoadCallback.new()
+	cb.on_ad_loaded = func(ad: RewardedAd) -> void:
+		_on_rewarded_loaded(ad, gen)
+	cb.on_ad_failed_to_load = func(e: LoadAdError) -> void:
+		_on_rewarded_failed_to_load(e, gen)
+	RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), cb)
 	_arm_load_timeout("rewarded")
+
+## Bind THIS ad's callbacks with its generation + identity, then
+## show it. A callback naming any other ad/generation is stale.
+func _show_rewarded_ad(ad: RewardedAd, gen: int) -> void:
+	_rewarded_showing = true
+	var content_cb := FullScreenContentCallback.new()
+	content_cb.on_ad_dismissed_full_screen_content = func() -> void:
+		_on_rewarded_dismissed(ad, gen)
+	content_cb.on_ad_failed_to_show_full_screen_content = func(e: AdError) -> void:
+		_on_rewarded_show_failed(e, ad, gen)
+	ad.full_screen_content_callback = content_cb
+	var listener := OnUserEarnedRewardListener.new()
+	listener.on_user_earned_reward = func(item: RewardedItem) -> void:
+		_on_user_earned_reward(item, ad, gen)
+	rewarded_started.emit(_rewarded_reason)
+	ad.show(listener)
+
+func _rewarded_is_current(ad: RewardedAd, gen: int) -> bool:
+	return _rewarded_active and gen == _rewarded_gen and ad == _rewarded_ad
 
 ## One rewarded slot earned. More slots queued -> play the next
 ## immediately; last slot -> settle earned exactly once.
 func _rewarded_slot_earned(simulated: bool) -> void:
-	if _seq_kind == "rewarded" and _seq_remaining > 0:
-		_seq_remaining -= 1
+	if _rew_remaining > 0:
+		_rew_remaining -= 1
+		_seq_remaining = _rew_remaining
 		_start_rewarded_slot()
 		return
+	_rewarded_active = false
 	_seq_kind = ""
 	_seq_remaining = 0
 	rewarded_earned.emit(_rewarded_reason, simulated)
@@ -440,12 +635,16 @@ func _rewarded_slot_earned(simulated: bool) -> void:
 ## One rewarded slot failed / closed early: NO reward (Dec 21),
 ## whole sequence settles failed, claimable again.
 func _rewarded_slot_failed() -> void:
+	_rewarded_active = false
+	_rew_remaining = 0
+	_rewarded_show_pending = false
 	_seq_kind = ""
 	_seq_remaining = 0
 	rewarded_failed.emit(_rewarded_reason)
 	preload_ads()
 
 func _simulate_rewarded() -> void:
+	_rewarded_showing = true
 	rewarded_started.emit(_rewarded_reason)
 	print("[Ads] Simulated test ad (editor/desktop) for: ", _rewarded_reason)
 	_sim_rewarded_done = false
@@ -459,10 +658,12 @@ func _simulate_rewarded() -> void:
 	if _rewarded_timer:
 		_rewarded_timer.queue_free()
 		_rewarded_timer = null
+	var gen := _rewarded_gen
 	_rewarded_timer = Timer.new()
 	_rewarded_timer.wait_time = 1.2
 	_rewarded_timer.one_shot = true
-	_rewarded_timer.timeout.connect(_on_simulated_rewarded_done)
+	_rewarded_timer.timeout.connect(func() -> void:
+		_on_simulated_rewarded_done(gen))
 	add_child(_rewarded_timer)
 	_rewarded_timer.start()
 
@@ -477,9 +678,13 @@ func _show_sim_chrome(kind: String, duration_sec: float) -> AdChrome:
 	chrome.show_ad(duration_sec, kind)
 	_ad_chrome = chrome
 	if kind == "rewarded":
-		chrome.closed_early.connect(_on_sim_rewarded_closed_early)
+		var gen := _rewarded_gen
+		chrome.closed_early.connect(func() -> void:
+			_on_sim_rewarded_closed_early(gen))
 	else:
-		chrome.closed_early.connect(_on_sim_interstitial_closed_early)
+		var gen2 := _interstitial_gen
+		chrome.closed_early.connect(func() -> void:
+			_on_sim_interstitial_closed_early(gen2))
 	return chrome
 
 func _free_sim_chrome() -> void:
@@ -489,10 +694,12 @@ func _free_sim_chrome() -> void:
 
 ## The player closed the simulated rewarded ad early (close X / skip)
 ## — a rewarded ad closed early earns NOTHING.
-func _on_sim_rewarded_closed_early() -> void:
-	if _sim_rewarded_done:
+func _on_sim_rewarded_closed_early(gen: int = -1) -> void:
+	if _sim_rewarded_done or (gen >= 0 and gen != _rewarded_gen) \
+			or not _rewarded_active:
 		return
 	_sim_rewarded_done = true
+	_rewarded_showing = false
 	_ad_chrome = null
 	if _rewarded_timer:
 		_rewarded_timer.queue_free()
@@ -500,20 +707,24 @@ func _on_sim_rewarded_closed_early() -> void:
 	_rewarded_slot_failed()
 
 ## The player closed the simulated interstitial early — it just closes.
-func _on_sim_interstitial_closed_early() -> void:
-	if _sim_interstitial_done:
+func _on_sim_interstitial_closed_early(gen: int = -1) -> void:
+	if _sim_interstitial_done or (gen >= 0 and gen != _interstitial_gen) \
+			or not _interstitial_in_flight:
 		return
 	_sim_interstitial_done = true
+	_interstitial_showing = false
 	_ad_chrome = null
 	if _sim_interstitial_timer:
 		_sim_interstitial_timer.queue_free()
 		_sim_interstitial_timer = null
 	_interstitial_slot_done()
 
-func _on_simulated_rewarded_done() -> void:
-	if _sim_rewarded_done:
+func _on_simulated_rewarded_done(gen: int = -1) -> void:
+	if _sim_rewarded_done or (gen >= 0 and gen != _rewarded_gen) \
+			or not _rewarded_active:
 		return
 	_sim_rewarded_done = true
+	_rewarded_showing = false
 	_ad_chrome = null
 	# Free THIS slot's timer BEFORE settling: settling may start
 	# the next slot, whose timer must not be freed here.
@@ -522,51 +733,83 @@ func _on_simulated_rewarded_done() -> void:
 		_rewarded_timer = null
 	_rewarded_slot_earned(true)
 
-func _on_rewarded_loaded(ad: RewardedAd) -> void:
-	_disarm_timeout("rewarded")
-	# v10 ads: a load that arrives after its request already timed out
-	# or fell back is stale — destroy it, never show it over a later
-	# screen.
-	if not _rewarded_load_valid:
-		ad.destroy()
+func _on_rewarded_loaded(ad: RewardedAd, gen: int = -1) -> void:
+	if gen < 0:
+		gen = _rewarded_gen # legacy direct-drive (tests)
+	_rewarded_loading = false
+	if gen != _rewarded_gen or not _rewarded_active or not _rewarded_load_valid:
+		# Stale (timed out / cancelled): keep as preload if the
+		# slot is free — never show it over a later screen.
+		if _preloaded_rewarded == null:
+			_preloaded_rewarded = ad
+		else:
+			ad.destroy()
+		_kick_pending()
 		return
+	_disarm_timeout("rewarded")
+	_rewarded_load_valid = false
 	_rewarded_ad = ad
-	_rewarded_ad.full_screen_content_callback = _rewarded_content_cb
-	rewarded_started.emit(_rewarded_reason)
-	_rewarded_ad.show(_rewarded_listener)
+	_show_rewarded_ad(ad, gen)
 
 ## Dec 21: a real rewarded ad that fails to load settles failed
 ## (no reward, no fake page). A stale failure is ignored.
-func _on_rewarded_failed_to_load(error: LoadAdError) -> void:
-	_disarm_timeout("rewarded")
-	if not _rewarded_load_valid:
+func _on_rewarded_failed_to_load(error: LoadAdError, gen: int = -1) -> void:
+	if gen < 0:
+		gen = _rewarded_gen
+	_rewarded_loading = false
+	if gen != _rewarded_gen or not _rewarded_active or not _rewarded_load_valid:
+		_kick_pending()
 		return
+	_disarm_timeout("rewarded")
 	_rewarded_load_valid = false
 	# Dec 21: real test ad did not fill — honest failure, no
 	# reward, NO fake countdown page on the phone.
-	print("[Ads] Rewarded failed to load: ", error.message)
+	print("[Ads] Rewarded failed to load: ", error.message if error else "?")
 	if not _rewarded_settled:
 		_rewarded_settled = true
 		_rewarded_slot_failed()
 
-func _on_user_earned_reward(_item: RewardedItem) -> void:
-	# The ONLY real-path event that grants a reward. Dec 21: the
-	# credit settles when the ad closes (and, in a two-ad
-	# sequence, only after BOTH slots earned) — flag it here,
-	# _on_rewarded_dismissed settles. Safety: if the dismiss
-	# callback never arrives, settle 3 s after the earn.
+func _on_user_earned_reward(_item: RewardedItem, ad: RewardedAd = null, gen: int = -1) -> void:
+	# The ONLY real-path event that grants a reward. Fix 7: earn
+	# is RECORDED here and settles ONLY on dismiss — the old 3 s
+	# timer settled + started slot 2 while slot 1 was still on
+	# screen, then slot 1's dismiss destroyed slot 2's ad.
+	if ad != null and not _rewarded_is_current(ad, gen):
+		return # stale slot: never settles the live one
 	_rewarded_earned_this_show = true
-	var reason := _rewarded_reason
+	_arm_earn_safety(ad, gen, 0)
+
+## Safety net ONLY for a dismiss that never arrives AND no ad
+## showing any more. While the ad is showing it just re-checks;
+## it can never start the next slot behind a live ad.
+func _arm_earn_safety(ad: RewardedAd, gen: int, tries: int) -> void:
+	if get_tree() == null or tries >= 20:
+		return
 	get_tree().create_timer(3.0).timeout.connect(func() -> void:
-		if _rewarded_earned_this_show and not _rewarded_settled and _rewarded_reason == reason:
+		if not _rewarded_active or gen != _rewarded_gen or _rewarded_settled:
+			return
+		if ad != null and ad != _rewarded_ad:
+			return
+		if _rewarded_showing:
+			_arm_earn_safety(ad, gen, tries + 1)
+			return
+		if _rewarded_earned_this_show:
 			_rewarded_settled = true
 			_rewarded_slot_earned(false))
 
-func _on_rewarded_dismissed() -> void:
+func _on_rewarded_dismissed(ad: RewardedAd = null, gen: int = -1) -> void:
+	var is_current_ad := ad == null or ad == _rewarded_ad
+	if ad != null and not is_current_ad:
+		return # slot 1 dismiss naming slot 2's ad: touch nothing
 	if _rewarded_ad:
 		_rewarded_ad.destroy()
 		_rewarded_ad = null
+	_rewarded_showing = false
+	if gen >= 0 and (gen != _rewarded_gen or not _rewarded_active):
+		_kick_pending() # cancelled sequence: cleanup only
+		return
 	if _rewarded_settled:
+		_kick_pending()
 		return
 	_rewarded_settled = true
 	if _rewarded_earned_this_show:
@@ -575,7 +818,16 @@ func _on_rewarded_dismissed() -> void:
 		# Closed without earning — no grant, retry offered.
 		_rewarded_slot_failed()
 
-func _on_rewarded_show_failed(_err: AdError) -> void:
+func _on_rewarded_show_failed(_err: AdError, ad: RewardedAd = null, gen: int = -1) -> void:
+	if ad != null and ad != _rewarded_ad:
+		return
+	if _rewarded_ad:
+		_rewarded_ad.destroy()
+		_rewarded_ad = null
+	_rewarded_showing = false
+	if gen >= 0 and (gen != _rewarded_gen or not _rewarded_active):
+		_kick_pending()
+		return
 	if _rewarded_settled:
 		return
 	_rewarded_settled = true
@@ -597,10 +849,12 @@ func maybe_show_interstitial() -> bool:
 	return _show_interstitial(false)
 
 func _show_interstitial(force: bool, count: int = 1) -> bool:
-	if _interstitial_in_flight:
+	if _interstitial_in_flight or _rewarded_active or _fullscreen_showing():
 		# Dec 17: never stack a second one — but a forced (X-exit)
 		# request must still settle, or the caller waits forever
 		# on a stale in-flight flag. Report failed; caller exits.
+		# (Win/Lose cancels the optional sequence first, so the
+		# normal exit path never hits the rewarded branch.)
 		if force:
 			interstitial_failed.emit.call_deferred()
 		return true
@@ -628,12 +882,17 @@ func _show_interstitial(force: bool, count: int = 1) -> bool:
 		return false
 	_interstitial_in_flight = true
 	initialize_sdk()
+	_seq_gen += 1
+	_interstitial_gen = _seq_gen
 	_seq_kind = "interstitial"
-	_seq_remaining = maxi(0, count - 1)
+	_int_remaining = maxi(0, count - 1)
+	_seq_remaining = _int_remaining
 	_start_interstitial_slot(force)
 	return true
 
 func _start_interstitial_slot(force: bool = true) -> void:
+	if not _interstitial_in_flight:
+		return
 	if _simulated or not _is_plugin_live():
 		print("[Ads] Simulated interstitial (editor/desktop).")
 		_simulate_interstitial(3.0 if force else 1.0)
@@ -641,35 +900,62 @@ func _start_interstitial_slot(force: bool = true) -> void:
 	if _preloaded_interstitial != null:
 		_interstitial_ad = _preloaded_interstitial
 		_preloaded_interstitial = null
-		_interstitial_ad.full_screen_content_callback = _interstitial_content_cb
-		interstitial_started.emit()
-		_interstitial_ad.show()
-		preload_ads() # next slot loads behind this one
+		_show_interstitial_ad(_interstitial_ad, _interstitial_gen)
 		return
 	if _interstitial_ad:
-		interstitial_started.emit()
-		_interstitial_ad.show()
-		preload_ads()
+		_show_interstitial_ad(_interstitial_ad, _interstitial_gen)
+		return
+	if _any_load_in_flight():
+		# Wait for the in-flight load (preload/other format)
+		# instead of a concurrent native load; completion
+		# kicks us, timeout settles the slot honestly.
+		_interstitial_show_pending = true
+		_arm_load_timeout("interstitial")
 		return
 	_interstitial_show_pending = true
-	InterstitialAdLoader.new().load(AdsConfig.INTERSTITIAL_UNIT_ID, AdRequest.new(), _interstitial_load_cb)
+	_interstitial_loading = true
+	var gen := _interstitial_gen
+	var cb := InterstitialAdLoadCallback.new()
+	cb.on_ad_loaded = func(ad: InterstitialAd) -> void:
+		_on_interstitial_loaded(ad, gen)
+	cb.on_ad_failed_to_load = func(e: LoadAdError) -> void:
+		_on_interstitial_failed_to_load(e, gen)
+	InterstitialAdLoader.new().load(AdsConfig.INTERSTITIAL_UNIT_ID, AdRequest.new(), cb)
 	_arm_load_timeout("interstitial")
+
+## Bind THIS ad's callbacks with generation + identity, show it.
+## Fix 7: no preload behind the showing ad.
+func _show_interstitial_ad(ad: InterstitialAd, gen: int) -> void:
+	_interstitial_showing = true
+	var content_cb := FullScreenContentCallback.new()
+	content_cb.on_ad_dismissed_full_screen_content = func() -> void:
+		_on_interstitial_dismissed(ad, gen)
+	content_cb.on_ad_failed_to_show_full_screen_content = func(e: AdError) -> void:
+		_on_interstitial_show_failed(e, ad, gen)
+	ad.full_screen_content_callback = content_cb
+	interstitial_started.emit()
+	ad.show()
 
 ## One interstitial slot settled (shown+closed, or honestly
 ## failed/no-fill on Android — never a fake page, never a trap).
 ## More slots queued -> next ad immediately; last -> closed once.
 func _interstitial_slot_done() -> void:
-	if _seq_kind == "interstitial" and _seq_remaining > 0:
-		_seq_remaining -= 1
+	if not _interstitial_in_flight:
+		return
+	if _int_remaining > 0:
+		_int_remaining -= 1
+		_seq_remaining = _int_remaining
 		_start_interstitial_slot(true)
 		return
 	_seq_kind = ""
 	_seq_remaining = 0
 	_interstitial_in_flight = false
+	_interstitial_show_pending = false
 	interstitial_closed.emit()
 	preload_ads()
 
 func _simulate_interstitial(duration_sec := 1.0) -> void:
+	_interstitial_showing = true
 	interstitial_started.emit()
 	_sim_interstitial_done = false
 	# v9 rewards: the simulated interstitial shows the ad-player
@@ -682,12 +968,15 @@ func _simulate_interstitial(duration_sec := 1.0) -> void:
 		_sim_interstitial_timer = null
 	var t := Timer.new()
 	_sim_interstitial_timer = t
+	var gen := _interstitial_gen
 	t.wait_time = duration_sec
 	t.one_shot = true
 	t.timeout.connect(func() -> void:
-		if _sim_interstitial_done:
+		if _sim_interstitial_done or gen != _interstitial_gen \
+				or not _interstitial_in_flight:
 			return
 		_sim_interstitial_done = true
+		_interstitial_showing = false
 		_ad_chrome = null
 		_interstitial_slot_done()
 		# L9: free the one-shot timer instead of leaking it as a
@@ -700,43 +989,60 @@ func _simulate_interstitial(duration_sec := 1.0) -> void:
 func _preload_interstitial() -> void:
 	preload_ads()
 
-func _on_interstitial_loaded(ad: InterstitialAd) -> void:
+func _on_interstitial_loaded(ad: InterstitialAd, gen: int = -1) -> void:
+	if gen < 0:
+		gen = _interstitial_gen
+	_interstitial_loading = false
+	if gen != _interstitial_gen or not _interstitial_in_flight:
+		# Stale load: keep as preload, never show over a later screen.
+		if _preloaded_interstitial == null:
+			_preloaded_interstitial = ad
+		else:
+			ad.destroy()
+		_kick_pending()
+		return
 	_disarm_timeout("interstitial")
 	_interstitial_ad = ad
-	_interstitial_ad.full_screen_content_callback = _interstitial_content_cb
-	# F12: an on-demand load (maybe_show_interstitial with no preloaded
-	# ad) is shown now that it has arrived. A warm_up() preload leaves
-	# _interstitial_show_pending false and just stays preloaded.
 	if _interstitial_show_pending:
 		_interstitial_show_pending = false
-		interstitial_started.emit()
-		_interstitial_ad.show()
+		_show_interstitial_ad(ad, gen)
 
-func _on_interstitial_failed_to_load(error: LoadAdError) -> void:
-	_disarm_timeout("interstitial")
-	print("[Ads] Interstitial failed to load: ", error.message)
-	# Dec 18 bug: a PRELOAD failure (after the exit ad dismissed,
-	# _on_interstitial_dismissed preloads the next) fell back to a
-	# simulated interstitial nobody asked for, popping over the
-	# next screen. Only a requested show falls back; a preload
-	# failure just leaves nothing preloaded.
-	if not _interstitial_show_pending and not _interstitial_in_flight:
+func _on_interstitial_failed_to_load(error: LoadAdError, gen: int = -1) -> void:
+	if gen < 0:
+		gen = _interstitial_gen
+	_interstitial_loading = false
+	if gen != _interstitial_gen or not _interstitial_in_flight:
+		_kick_pending()
 		return
+	_disarm_timeout("interstitial")
+	print("[Ads] Interstitial failed to load: ", error.message if error else "?")
 	_interstitial_show_pending = false
 	# Dec 21: no fill — honest settle, no fake page. The next
 	# slot (if any) still tries; after the last, caller exits.
 	_interstitial_slot_done()
 
-func _on_interstitial_dismissed() -> void:
+func _on_interstitial_dismissed(ad: InterstitialAd = null, gen: int = -1) -> void:
+	if ad != null and ad != _interstitial_ad:
+		return # stale slot naming another ad: touch nothing
 	if _interstitial_ad:
 		_interstitial_ad.destroy()
 		_interstitial_ad = null
+	_interstitial_showing = false
+	if gen >= 0 and (gen != _interstitial_gen or not _interstitial_in_flight):
+		_kick_pending()
+		return
 	_interstitial_slot_done()
 
-func _on_interstitial_show_failed(_err: AdError) -> void:
+func _on_interstitial_show_failed(_err: AdError, ad: InterstitialAd = null, gen: int = -1) -> void:
+	if ad != null and ad != _interstitial_ad:
+		return
 	if _interstitial_ad:
 		_interstitial_ad.destroy()
 		_interstitial_ad = null
+	_interstitial_showing = false
+	if gen >= 0 and (gen != _interstitial_gen or not _interstitial_in_flight):
+		_kick_pending()
+		return
 	if not _interstitial_in_flight:
 		return # stale show-failure, nobody is waiting on this slot
 	_interstitial_slot_done()
@@ -747,6 +1053,7 @@ func _arm_load_timeout(kind: String) -> void:
 	_disarm_timeout(kind)
 	var t := Timer.new()
 	_load_timeouts[kind] = t
+	var gen := _rewarded_gen if kind == "rewarded" else _interstitial_gen
 	# Dec 21: real test ads get 9 s to fill on a slow connection;
 	# after that the slot settles honestly (no fake page).
 	t.wait_time = 9.0
@@ -756,11 +1063,16 @@ func _arm_load_timeout(kind: String) -> void:
 		t.queue_free()
 		print("[Ads] Load timed out: ", kind)
 		if kind == "rewarded":
+			if gen != _rewarded_gen or not _rewarded_active:
+				return
 			_rewarded_load_valid = false
+			_rewarded_show_pending = false
 			if not _rewarded_settled:
 				_rewarded_settled = true
 				_rewarded_slot_failed()
 		else:
+			if gen != _interstitial_gen or not _interstitial_in_flight:
+				return
 			_interstitial_show_pending = false
 			_interstitial_slot_done())
 	add_child(t)

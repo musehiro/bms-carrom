@@ -289,7 +289,7 @@ func _ready() -> void:
 		0, 0, null, true, "classic")
 	add_child(m4)
 	await _frames(15)
-	var tap4 := _find(m4, "ProfileTapOpp") as Button
+	var tap4 := _find(m4, "ProfileTap4_2") as Button # v14.13: 4P taps are per-slot ProfileTap4_<slot>
 	_check("4p top profile pic tappable", tap4 != null)
 	tap4.pressed.emit()
 	await _frames(10)

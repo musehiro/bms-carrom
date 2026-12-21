@@ -196,6 +196,18 @@ const P2P_INVITE_TIMEOUT := 180.0
 ## find_match's "not in the queue" error (SQL function text): the
 ## self-heal re-inserts the row when the RPC answers exactly this.
 const NOT_IN_QUEUE_ERROR := "You are not in the queue."
+## Dec 21 ghost/VS-hang fixes: a mesh that has not connected in
+## 10 s downgrades to the Broadcast relay with a fresh +10 s
+## budget (mixed 32-bit relay vs arm64 mesh used to deadlock to
+## the 20 s watchdog, then home). Queue heartbeat every 4 s so
+## find_match (v8 SQL) can refuse ghost queue rows; presence
+## older than 90 s at match_found is a ghost, failed fast into
+## Main's recovery instead of a 20 s VS hang.
+const RELAY_DOWNGRADE_AFTER_S := 10.0
+const RELAY_DOWNGRADE_BUDGET_S := 10.0
+const QUEUE_HEARTBEAT_INTERVAL_S := 4.0
+const REALTIME_RECONNECT_INTERVAL_S := 2.0
+const GHOST_PRESENCE_STALE_S := 90
 
 ## True when the WebRTC classes loaded (webrtc-native plugin present).
 ## The startup guard: ONLINE degrades gracefully when false — Main
@@ -375,6 +387,11 @@ var _p2p_failed := false
 ## exercised in tests). It is false in the shipped game.
 var _relay_mode := false
 var _force_relay_transport := false
+var _relay_downgraded := false # mesh -> relay mid-match (Dec 21)
+var _p2p_watchdog_deadline := P2P_CONNECT_TIMEOUT
+var _queue_heartbeat_accum := 0.0
+var _queue_heartbeat_busy := false
+var _realtime_assert_accum := 0.0
 var _relay_helloed := {} # peer_id (int) -> true once that peer's hello arrived
 var _relay_hello_accum := 0.0 # time since the last hello (re-)send
 ## v8 both-joined gate (2026-12-01): the board opens ONLY when BOTH
@@ -437,16 +454,39 @@ func p2p_match_id() -> String:
 ## _p2p_match_id: the caller decides the local state (cancel /
 ## _clear_p2p clear it; the result paths leave the id for the
 ## search-start cleanup to expire-then-clear).
+func mark_dead_match_id(mid: String) -> void:
+	if mid != "":
+		_p2p_dead_match_ids[mid] = true
+
 func expire_current_match_row() -> void:
 	if _p2p_match_id == "":
 		return
 	var mid := _p2p_match_id
+	# Dead set FIRST (Dec 21): even with no Supabase client the row
+	# must never be re-picked by a later poll.
+	mark_dead_match_id(mid)
 	var sb := _sb()
 	if sb == null:
 		return
-	_p2p_dead_match_ids[mid] = true
 	print("[MATCH] expiring match row %s (ended / never started — must never be re-paired)" % mid)
-	sb.expire_match(mid)
+	_expire_match_async(sb, mid)
+
+## Expire via the v8 expire_match RPC when reachable (the direct
+## PATCH is RLS-blocked); fall back to the PATCH when the RPC is
+## not deployed yet. Best-effort, never awaited by callers.
+func _expire_match_async(sb: Node, mid: String) -> void:
+	if sb.has_method("call_expire_match"):
+		await sb.call_expire_match(mid)
+		return
+	if sb.has_method("_http"):
+		var res: Dictionary = await sb._http(HTTPClient.METHOD_POST,
+			"/rest/v1/rpc/expire_match", {"p_match_id": mid}, true)
+		if bool(res.get("ok", false)):
+			return
+		# RPC not deployed yet (404) — try the old PATCH; the dead
+		# set above is the real guard either way.
+	if sb.has_method("expire_match"):
+		sb.expire_match(mid)
 
 ## v8 dedupe: is this polled row joinable for the current RANDOM
 ## search? Rejects rows I already expired (dead set — the server poll
@@ -454,12 +494,102 @@ func expire_current_match_row() -> void:
 ## mode (pick_match_row's "newest row at all" fallback must never
 ## pull a 4p row into a 2p search, or vice versa). Pure apart from
 ## the dead set — unit-tested via the scene test.
-func _random_row_joinable(row: Dictionary, mode: String) -> bool:
+func _random_row_joinable(row: Dictionary, mode: String, stake: int = -1) -> bool:
 	if row.is_empty():
 		return false
 	if _p2p_dead_match_ids.has(String(row.get("id", ""))):
 		return false
-	return String(row.get("mode", "2p")) == mode
+	if String(row.get("mode", "2p")) != mode:
+		return false
+	# Dec 21: a RANDOM poll must never pull in an invite-group row
+	# or a different-stake row (the old check was mode-only, so a
+	# stale invite/unequal row could be joined from a random
+	# search and then refused on the VS screen / hang).
+	var gid = row.get("group_id", null)
+	if gid != null and String(gid) != "":
+		return false
+	var status := String(row.get("status", "waiting"))
+	if status != "waiting" and status != "ready" and status != "playing":
+		return false
+	var created := String(row.get("created_at", ""))
+	if created != "" and iso_age_seconds(created) > 600:
+		return false
+	var want_stake := stake
+	if want_stake < 0 and _p2p_search.has("stake"):
+		want_stake = int(_p2p_search.get("stake", -1))
+	if want_stake >= 0:
+		if row.has("stake") and int(row.get("stake", want_stake)) != want_stake:
+			return false
+		var players: Array = row.get("players", [])
+		for pl in players:
+			if pl is Dictionary and pl.has("stake") \
+					and int(pl.get("stake", want_stake)) != want_stake:
+				return false
+	return true
+
+## Seconds since an ISO timestamp, -1 when unparseable. Pure.
+static func iso_age_seconds(iso: String, now_unix: int = -1) -> int:
+	if iso == "":
+		return -1
+	var core := iso.split("+", false, 1)[0].split("Z", false, 1)[0]
+	core = core.replace("T", " ").split(".", false, 1)[0]
+	var stamp := Time.get_unix_time_from_datetime_string(core)
+	if stamp <= 0:
+		return -1
+	var now := now_unix if now_unix >= 0 else int(Time.get_unix_time_from_system())
+	return now - int(stamp)
+
+## Dec 21 ghost guard, pure: a presence row for an opponent whose
+## updated_at is older than the stale bound. Missing/unparseable
+## rows are NOT ghosts (presence may simply not be running).
+static func presence_rows_have_ghost(rows: Array, opponent_ids: Array,
+		now_unix: int = -1, stale_s: int = GHOST_PRESENCE_STALE_S) -> bool:
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		if not opponent_ids.has(String(row.get("id", ""))):
+			continue
+		var age := iso_age_seconds(String(row.get("updated_at", "")), now_unix)
+		if age > stale_s:
+			return true
+	return false
+
+## Dec 21, pure: does the Realtime socket need a reconnect?
+## ws_state: -1 unknown/no socket, 0 connecting, 1 open,
+## 2 closing, 3 closed (WebSocketPeer states). A connecting
+## socket is left alone — restarting it every 2 s would never
+## let the handshake finish.
+static func realtime_needs_reconnect(is_open: bool, ws_state: int) -> bool:
+	if is_open or ws_state == 0 or ws_state == 1:
+		return false
+	return true
+
+## Assert the ONE Realtime socket is connected (Dec 21: it was
+## never re-asserted at search start, so a socket dropped while
+## idle silently ate every hello/offer). No-op when open or
+## already connecting, or when the client has no such surface
+## (test fakes).
+func _assert_realtime_connected() -> void:
+	var sb := _sb()
+	if sb == null or not sb.has_method("connect_realtime"):
+		return
+	var is_open := false
+	if sb.has_method("realtime_is_open"):
+		is_open = bool(sb.realtime_is_open())
+	var ws_state := -1
+	if "_ws" in sb:
+		var ws = sb.get("_ws")
+		if ws != null and ws.has_method("get_ready_state"):
+			ws_state = int(ws.get_ready_state())
+	if not realtime_needs_reconnect(is_open, ws_state):
+		return
+	var uid := _p2p_my_id
+	if uid == "" and "user_id" in sb:
+		uid = String(sb.get("user_id"))
+	if uid == "":
+		return
+	print("[MATCH] Realtime socket down (state=%d) — reconnecting" % ws_state)
+	sb.connect_realtime(uid)
 
 ## Peer ids of the other players in this P2P match (seat+1, plan §1.5).
 func _p2p_opponent_peer_ids() -> Array:
@@ -531,7 +661,20 @@ func _process(delta: float) -> void:
 			_send_beacon()
 	if _discovering and _discovery != null:
 		_poll_discovery()
+	# Dec 21: while searching/connecting, keep the Realtime socket
+	# asserted (fast 2 s reconnect) and heartbeat the queue row
+	# (4 s) so find_match can tell a live searcher from a ghost.
+	if _p2p_searching or _p2p_invite_searching or _discovery_active \
+			or (_p2p_match_id != "" and not _p2p_all_connected and not _p2p_failed):
+		_realtime_assert_accum += delta
+		if _realtime_assert_accum >= REALTIME_RECONNECT_INTERVAL_S:
+			_realtime_assert_accum = 0.0
+			_assert_realtime_connected()
 	if _p2p_searching:
+		_queue_heartbeat_accum += delta
+		if _queue_heartbeat_accum >= QUEUE_HEARTBEAT_INTERVAL_S:
+			_queue_heartbeat_accum = 0.0
+			_queue_heartbeat_async()
 		_p2p_search_elapsed += delta
 		if _p2p_search_elapsed >= 30.0 and not _p2p_widened:
 			_p2p_widened = true
@@ -570,7 +713,7 @@ func _process(delta: float) -> void:
 		if _p2p_settle_accum >= P2P_POLL_INTERVAL and not _p2p_settle_busy:
 			_p2p_settle_accum = 0.0
 			_p2p_settle_tick()
-	if _mesh != null and not _p2p_all_connected and not _p2p_failed:
+	if _mesh != null and not _relay_mode and not _p2p_all_connected and not _p2p_failed:
 		_p2p_poll_connections(delta)
 	# v7 relay: no mesh exists, so the hello exchange is polled here
 	# instead (same 2 s cadence as the offer retry — Broadcast only
@@ -606,13 +749,19 @@ func _process(delta: float) -> void:
 	# toast) was a mesh that could never connect but never failed.
 	if _p2p_match_id != "" and not _p2p_all_connected and not _p2p_failed:
 		_p2p_match_watchdog_elapsed += delta
-		if _p2p_match_watchdog_elapsed >= P2P_CONNECT_TIMEOUT:
+		# Dec 21: mesh silent for 10 s (mixed relay/mesh phones, or
+		# ICE that will never pair) — downgrade to relay with a
+		# fresh +10 s budget instead of failing at 20 s.
+		if _mesh != null and not _relay_mode \
+				and _p2p_match_watchdog_elapsed >= RELAY_DOWNGRADE_AFTER_S:
+			_downgrade_to_relay("mesh silent 10s")
+		if _p2p_match_watchdog_elapsed >= _p2p_watchdog_deadline:
 			# v8: the peer never joined — say so plainly, with the
 			# refund (a stake is only ever locked at board open, so
 			# a match that never opened the board took nothing; see
 			# _fail_p2p's defensive refund). Keeps "20 seconds" for
-			# the relay watchdog test.
-			_fail_p2p("Opponent didn't join in 20 seconds — stake refunded.")
+			# the relay watchdog test (deadline 20 there).
+			_fail_p2p("Opponent didn't join in %d seconds — stake refunded. (%s)" % [int(round(_p2p_watchdog_deadline)), p2p_ice_summary()])
 
 func is_hosting() -> bool:
 	return _hosting
@@ -903,7 +1052,7 @@ func _match_state() -> Node:
 ## Net's _process, NOT on the WAITING popup, so closing the popup can
 ## never kill the search; only cancel_p2p_search / join_match / a
 ## failure stops it.
-func start_p2p_search(player_name: String, level: int, table: int, stake: int = 0, mode: String = "2p", widen: bool = false, strict: bool = false) -> void:
+func start_p2p_search(player_name: String, level: int, table: int, stake: int = 0, mode: String = "2p", widen: bool = false, strict: bool = false, elapsed_start: float = 0.0) -> void:
 	if _hosting:
 		return
 	# v7 relay fix: NO WebRTC gate here any more. The old fail-fast
@@ -926,8 +1075,15 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	# aborts, and this search can match normally.
 	_p2p_epoch += 1
 	_p2p_my_id = sb.user_id
+	# Dec 21: re-assert Realtime at search start (a socket dropped
+	# while idle ate every hello/offer) and preserve the caller's
+	# elapsed on a recovery requeue, so the 10 s bot rule and the
+	# widen window keep counting from the ORIGINAL search start.
+	_assert_realtime_connected()
+	_realtime_assert_accum = 0.0
+	_queue_heartbeat_accum = QUEUE_HEARTBEAT_INTERVAL_S
 	_p2p_search = {"name": player_name, "level": level, "table": table, "stake": stake, "mode": mode, "strict": strict}
-	_p2p_search_elapsed = 0.0
+	_p2p_search_elapsed = maxf(0.0, elapsed_start)
 	# V6 pairing: a fresh search starts from a clean failure state —
 	# a previous search that timed out / failed left _p2p_failed set
 	# (only _begin_p2p_match and stop_all_net cleared it), and the
@@ -935,7 +1091,7 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	# search.
 	_p2p_failed = false
 	_p2p_last_find_error = ""
-	_p2p_widened = widen
+	_p2p_widened = widen or _p2p_search_elapsed >= 30.0
 	_p2p_poll_accum = P2P_POLL_INTERVAL
 	# DO NOT reset _p2p_poll_busy here (round 4): a tick may be in
 	# flight awaiting HTTP when this runs. Clearing the flag lets the
@@ -1047,6 +1203,44 @@ static func queue_row(my_id: String, player_name: String, level: int, table: int
 	return {"id": my_id, "user_id": my_id, "display_name": player_name,
 		"level": level, "table": table, "stake": maxi(0, stake), "mode": mode}
 
+## Dec 21: queue row + ghost-heartbeat columns (v8 SQL). Sent
+## first; if the columns are not deployed yet PostgREST rejects
+## the whole insert and the caller retries the plain row, so the
+## search works before AND after the migration. Pure apart from
+## the clock/webrtc probe.
+static func queue_row_heartbeat(row: Dictionary, webrtc: bool, now_iso: String = "") -> Dictionary:
+	var out := row.duplicate()
+	out["last_seen_at"] = now_iso if now_iso != "" else Time.get_datetime_string_from_system(true, true).replace(" ", "T") + "+00:00"
+	out["webrtc"] = webrtc
+	return out
+
+## Insert a queue row, enriched first, plain on any failure
+## (missing v8 columns pre-migration). Returns the plain result.
+func _queue_insert_with_fallback(sb: Node, row: Dictionary) -> Dictionary:
+	var res: Dictionary = await sb.queue_insert(queue_row_heartbeat(row, webrtc_available()))
+	if bool(res.get("ok", false)):
+		return res
+	print("[MATCH] queue insert with heartbeat columns failed (%s) — retrying plain row" % String(res.get("error", "")))
+	return await sb.queue_insert(row)
+
+## Dec 21 queue heartbeat: PATCH last_seen_at (+webrtc) every 4 s
+## while searching. Best-effort and silent on any error — the
+## columns may not exist yet, and a failed heartbeat must never
+## disturb the search. Uses the client's generic REST helper
+## when present (supabase.gd is not edited for this).
+func _queue_heartbeat_async() -> void:
+	if _queue_heartbeat_busy or not _p2p_searching or _p2p_my_id == "":
+		return
+	var sb := _sb()
+	if sb == null or not sb.has_method("_http"):
+		return
+	_queue_heartbeat_busy = true
+	var body := {"last_seen_at": Time.get_datetime_string_from_system(true, true).replace(" ", "T") + "+00:00",
+		"webrtc": webrtc_available()}
+	await sb._http(HTTPClient.METHOD_PATCH,
+		"/rest/v1/matchmaking_queue?id=eq.%s" % _p2p_my_id.uri_encode(), body, true)
+	_queue_heartbeat_busy = false
+
 ## Insert my queue row. Returns true once the row is confirmed on the
 ## server, false when the insert failed (the failure is already
 ## surfaced) or the search was cancelled while it was in flight.
@@ -1061,7 +1255,7 @@ func _queue_insert_async(player_name: String, level: int, table: int, stake: int
 		_p2p_search_starting = false
 		queue_failed.emit("Could not join the matchmaking queue (no connection to the game services). Try again.")
 		return false
-	var res = await sb2.queue_insert(row)
+	var res = await _queue_insert_with_fallback(sb2, row)
 	if not _p2p_search_starting:
 		# Cancelled while the insert was in flight: the row may
 		# already have landed — delete it (best-effort, no-op if it
@@ -1226,6 +1420,7 @@ func start_match_discovery(group_id: String, mode: String = "2p") -> void:
 		if sb == null or sb.user_id == "":
 			return
 		_p2p_my_id = sb.user_id
+	_assert_realtime_connected()
 	# Fresh search, fresh epoch (see start_p2p_search).
 	_p2p_epoch += 1
 	_discovery_group_id = group_id
@@ -1307,7 +1502,7 @@ func _p2p_tick() -> void:
 				# queue" again and we retry.
 				print("[MATCH] find_match says not in queue — re-inserting row (self-heal)")
 				var s := _p2p_search
-				var healed = await sb3.queue_insert(queue_row(_p2p_my_id, String(s.get("name", "Player")), int(s.get("level", 1)), int(s.get("table", 0)), int(s.get("stake", 0)), String(s.get("mode", "2p"))))
+				var healed = await _queue_insert_with_fallback(sb3, queue_row(_p2p_my_id, String(s.get("name", "Player")), int(s.get("level", 1)), int(s.get("table", 0)), int(s.get("stake", 0)), String(s.get("mode", "2p"))))
 				print("[MATCH] self-heal re-insert ok=%s" % str(bool(healed.get("ok", false))))
 			else:
 				# V6 pairing: a matched:false answer WITH an error is
@@ -1436,6 +1631,57 @@ func _p2p_tick() -> void:
 			return
 	_p2p_poll_busy = false
 
+## Dec 21 bot-race guard: Main is about to cancel this search and
+## play a bot (10 s with no real player). A real match may have
+## been formed server-side in the same moment (the peer paired
+## while I claimed the bot) — cancelling then stranded the peer
+## on VS -> home. Re-check for a live match containing me FIRST:
+## the v8 leave_queue_for_bot RPC when reachable (it deletes my
+## queue row atomically, so no new pairing can form after it, and
+## reports any match already formed), else a matches poll. True
+## = a real match was joined (match_found fired); the bot must
+## NOT start. False = no live match; the bot may proceed.
+func check_live_match_before_bot() -> bool:
+	if _p2p_match_id != "" and not _p2p_failed:
+		return true
+	var sb := _sb()
+	if sb == null or _p2p_my_id == "":
+		return false
+	var epoch_want := _p2p_epoch
+	var mode := String(_p2p_search.get("mode", "2p"))
+	# Preferred: leave_queue_for_bot RPC (v8 SQL).
+	var rpc_data: Dictionary = {}
+	var rpc_answered := false
+	if sb.has_method("call_leave_queue_for_bot"):
+		var r1: Dictionary = await sb.call_leave_queue_for_bot()
+		if bool(r1.get("ok", false)):
+			rpc_answered = true
+			rpc_data = r1.get("data", {}) if r1.get("data", {}) is Dictionary else r1
+	elif sb.has_method("_http"):
+		var r2: Dictionary = await sb._http(HTTPClient.METHOD_POST,
+			"/rest/v1/rpc/leave_queue_for_bot", {}, true)
+		if bool(r2.get("ok", false)) and r2.get("data", {}) is Dictionary:
+			rpc_answered = true
+			rpc_data = r2.get("data", {})
+	if rpc_answered:
+		if bool(rpc_data.get("matched", false)) and String(rpc_data.get("match_id", "")) != "":
+			print("[MATCH] bot-race: leave_queue_for_bot found live match %s — joining it, no bot" % String(rpc_data.get("match_id", "")))
+			return await join_match(String(rpc_data.get("match_id", "")), {}, epoch_want)
+		# Queue row deleted atomically, no match formed: bot is safe.
+		return false
+	# Fallback (RPC not deployed): poll for a live random match.
+	if not sb.has_method("poll_matches_for_me"):
+		return false
+	var rows: Array = await sb.poll_matches_for_me(_p2p_my_id)
+	if _p2p_epoch != epoch_want:
+		return false # cancelled meanwhile; Main's generation guard decides
+	var MatchStateScript: GDScript = load("res://scripts/match_state.gd")
+	var row: Dictionary = MatchStateScript.pick_match_row(rows, _p2p_my_id, "", mode)
+	if _random_row_joinable(row, mode):
+		print("[MATCH] bot-race: live match %s exists — joining it, no bot" % String(row.get("id", "")))
+		return await join_match(String(row.get("id", "")), row, epoch_want)
+	return false
+
 ## Cancel a P2P search (Main CANCEL): delete the queue row (best-effort)
 ## so a cancelled search is never matched, then tear the P2P state down.
 ## CANCEL PATH (2026-11-28): this DELETES the queue row — it never sets
@@ -1499,6 +1745,7 @@ func start_p2p_invite(group_id: String, player_name: String, level: int, stake: 
 	# Fresh search, fresh epoch (see start_p2p_search).
 	_p2p_epoch += 1
 	_p2p_my_id = sb5.user_id
+	_assert_realtime_connected()
 	# Round 4: the invite supersedes any running random search.
 	# The incident (2026-11-28 05:18) was exactly this overlap: a
 	# random search was running when the old group's _on_group_ready
@@ -1600,6 +1847,9 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=no seat for me in the roster" % match_id)
 		_fail_p2p("The match could not start — you are not in it. Try searching again.")
 		return
+	# Dec 21 ghost guard applies to RANDOM matches (match_found /
+	# VS): an invite opponent is a named friend who may be slow.
+	var was_random_search := _p2p_searching
 	# The search is over: a match was found (join_match validated it).
 	_p2p_searching = false
 	_p2p_invite_searching = false
@@ -1620,7 +1870,10 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	# _process) so the VS screen can never stall silently past 20 s.
 	if not _p2p_migrating:
 		_p2p_match_watchdog_elapsed = 0.0
+		_p2p_watchdog_deadline = P2P_CONNECT_TIMEOUT
+		_relay_downgraded = false
 	_p2p_migrating = false
+	_assert_realtime_connected()
 	# Pairing-screen hook (2026-11-28 match-start fix / VS screen):
 	# the match is validated + stored — hand it to the UI now, so the
 	# pairing screen can show both players + pooled stakes while the
@@ -1643,13 +1896,29 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	# and the next search's upsert would 403 on it (pre-policy-fix).
 	if sb7 != null and _p2p_my_id != "":
 		sb7.queue_delete(_p2p_my_id)
+	if was_random_search:
+		_check_opponent_presence_ghost(match_id, _p2p_epoch)
+	# A synchronous match_found refusal / fast ghost fail may have
+	# already torn this match down — never resurrect it below.
+	if _p2p_match_id != match_id or _p2p_failed:
+		return
 	# v7 relay transport: the native plugin did not load (or the
 	# test override forced the relay) — the match plays over the
 	# Broadcast channel this function already joined. No mesh, no
 	# offers, no ICE: a hello exchange proves the peer is on the
 	# channel, then `matched` fires exactly as on the mesh path.
 	# The 20 s match watchdog bounds the exchange (see _process).
-	if _p2p_use_relay():
+	# Dec 21 transport negotiation: if the roster says any
+	# opponent has no WebRTC (v8 queue column, carried into
+	# players), this phone relays too — transport was previously
+	# chosen locally per phone, so a relay phone and a mesh phone
+	# deadlocked. Unknown (old server, no key) keeps local choice;
+	# a relay hello/game later still downgrades a mesh phone.
+	var opponent_no_webrtc := false
+	for op in _p2p_players:
+		if int(op.get("seat", 0)) != _p2p_my_seat and op.get("webrtc", true) == false:
+			opponent_no_webrtc = true
+	if _p2p_use_relay() or opponent_no_webrtc:
 		_relay_mode = true
 		_relay_helloed.clear()
 		_relay_hello_accum = P2P_OFFER_RETRY_INTERVAL # hello on the first _process tick
@@ -1658,14 +1927,14 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 		return
 	_mesh = ClassDB.instantiate("WebRTCMultiplayerPeer")
 	if _mesh == null:
-		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=mesh class unavailable" % match_id)
-		_fail_p2p("Could not start the online connection (mesh unavailable).")
+		print("[MATCH] mesh class unavailable match=%s — relay downgrade" % match_id)
+		_downgrade_to_relay("mesh class unavailable")
 		return
 	var err: int = _mesh.create_mesh(_p2p_my_seat + 1)
 	if err != OK:
-		print("[MATCH] P2P_BEGIN_ABORT match=%s reason=create_mesh %s" % [match_id, error_string(err)])
+		print("[MATCH] create_mesh failed match=%s %s — relay downgrade" % [match_id, error_string(err)])
 		_mesh = null
-		_fail_p2p("Could not start the online connection (%s)." % error_string(err))
+		_downgrade_to_relay("create_mesh failed")
 		return
 	_mesh.peer_connected.connect(_on_p2p_peer_connected)
 	_mesh.peer_disconnected.connect(_on_p2p_peer_disconnected)
@@ -1677,16 +1946,16 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 		if P2PSignalling.should_offer(_p2p_my_seat, seat):
 			var conn = _p2p_create_conn(seat + 1)
 			if conn == null:
-				print("[MATCH] P2P_BEGIN_ABORT match=%s reason=connection to seat %d unavailable" % [match_id, seat])
-				_fail_p2p("Could not start the online connection.")
+				print("[MATCH] connection to seat %d unavailable match=%s — relay downgrade" % [seat, match_id])
+				_downgrade_to_relay("connection unavailable")
 				return
 			# The offer goes out via session_description_created;
 			# _p2p_create_conn already registered the connection
 			# with the mesh (add-before-close order).
 			var oerr: int = conn.create_offer()
 			if oerr != OK:
-				print("[MATCH] P2P_BEGIN_ABORT match=%s reason=create_offer seat %d %s" % [match_id, seat, error_string(oerr)])
-				_fail_p2p("Could not start the online connection (%s)." % error_string(oerr))
+				print("[MATCH] create_offer failed seat %d match=%s %s — relay downgrade" % [seat, match_id, error_string(oerr)])
+				_downgrade_to_relay("create_offer failed")
 				return
 	print("[Net] P2P match %s — seat %d of %d, offering to higher seats" % [match_id, _p2p_my_seat, _p2p_players.size()])
 
@@ -1740,7 +2009,11 @@ func _p2p_settle_tick() -> void:
 	# Match-level watchdog (2026-11-30): a migration keeps the running
 	# 20 s budget — _begin_p2p_match only resets it for a fresh match.
 	_p2p_migrating = true
+	var keep_deadline := _p2p_watchdog_deadline
+	var keep_downgraded := _relay_downgraded
 	_clear_p2p()
+	_p2p_watchdog_deadline = keep_deadline
+	_relay_downgraded = keep_downgraded
 	await join_match(to_id, newer, settle_epoch)
 
 ## Create one WebRTCPeerConnection for a remote peer (untyped — see
@@ -1962,18 +2235,27 @@ func _on_p2p_signal(msg: Dictionary) -> void:
 			# (The reply also heals a late join: a hello that arrives
 			# after my gate completed still gets a fresh join, so a
 			# peer that subscribed late converges within one retry.)
-			if _relay_mode:
-				_relay_helloed[peer_id] = true
-				_send(_join_message())
-				_p2p_check_both_joined()
+			# Dec 21: a relay hello is accepted in ANY mode — it is
+			# the downgrade signal from a phone without WebRTC (or
+			# one whose ICE failed). Mesh mode switches to relay
+			# and completes the same join gate.
+			if not _relay_mode:
+				_downgrade_to_relay("peer relay hello")
+			_relay_helloed[peer_id] = true
+			_send(_join_message())
+			_p2p_check_both_joined()
 		"game":
 			# v7 relay: one gameplay message wrapped for Broadcast.
 			# Unwrap into the same handler the mesh RPC uses, with
 			# the sender's seat (a 4p forfeit needs to know WHO left).
-			if _relay_mode:
-				var gdata = msg.get("data", {})
-				if gdata is Dictionary and not (gdata as Dictionary).is_empty():
-					_handle_remote_message(gdata, seat)
+			# Dec 21: accepted in mesh mode too, as a downgrade
+			# signal — the sender is plainly on the relay.
+			var gdata = msg.get("data", {})
+			if gdata is Dictionary and not (gdata as Dictionary).is_empty():
+				if not _relay_mode:
+					_downgrade_to_relay("peer relay game")
+				_relay_helloed[peer_id] = true
+				_handle_remote_message(gdata, seat)
 
 ## Apply buffered ICE candidates for a peer (after its remote
 ## description is set).
@@ -1993,11 +2275,15 @@ func _on_p2p_peer_connected(peer_id: int) -> void:
 func _on_p2p_peer_disconnected(peer_id: int) -> void:
 	print("[Net] P2P peer disconnected: %d" % peer_id)
 	_p2p_connected_peers.erase(peer_id)
+	if _relay_mode:
+		return # relay match: bye/forfeit on Broadcast decides, not mesh
 	if _p2p_all_connected:
 		# Mid-match: the other side left — MatchScreen forfeits them.
 		opponent_left.emit()
 	elif _mesh != null and not _p2p_failed:
-		_fail_p2p("The other player disconnected before the match started.")
+		# Dec 21: a mesh drop before the board is a downgrade, not
+		# a failure — the relay gate may still complete.
+		_downgrade_to_relay("mesh peer disconnected")
 
 ## All expected peers connected? Either the mesh says so, or every
 ## raw connection reports CONNECTED (backup — the sandbox never gets
@@ -2040,7 +2326,98 @@ func _send_relay_hello() -> bool:
 	var sb := _sb()
 	if sb == null or _p2p_my_id == "":
 		return false
-	return sb.send_broadcast(P2PSignalling.hello_message(_p2p_my_id))
+	# Transport tag on the wire (Dec 21): a mesh phone that sees
+	# this hello downgrades. (Today's parser strips unknown keys;
+	# the hello type itself is the downgrade signal.)
+	var msg := P2PSignalling.hello_message(_p2p_my_id)
+	msg["transport"] = "relay"
+	msg["webrtc"] = webrtc_available()
+	return sb.send_broadcast(msg)
+
+## Dec 21 transport downgrade: switch THIS match to the Broadcast
+## relay (hello/join gate) with a fresh +10 s watchdog budget.
+## Called on ICE FAILED/CLOSED, mesh disconnect/error, 10 s of
+## mesh silence, or a peer relay hello/game arriving while in
+## mesh mode. Only a relay failure after this fails the match
+## (queue_failed -> Main recovery/bot). Idempotent.
+func _downgrade_to_relay(reason: String) -> void:
+	if _p2p_match_id == "" or _p2p_failed:
+		return
+	if _relay_mode and _relay_downgraded:
+		return
+	var was_relay := _relay_mode
+	_relay_mode = true
+	_relay_downgraded = true
+	if not _p2p_all_connected:
+		# v14.13 coordinator cap: total VS wait stays 20 s. Mesh
+		# silence downgrades at 10 s, so relay gets the remaining
+		# 10 s; a late ICE failure gets what is left, then the
+		# search recovery (bot/requeue) takes over — never a
+		# 30 s VS hang, and migrations cannot extend the budget.
+		_p2p_watchdog_deadline = maxf(_p2p_watchdog_deadline,
+			minf(_p2p_match_watchdog_elapsed + RELAY_DOWNGRADE_BUDGET_S,
+				P2P_CONNECT_TIMEOUT))
+	_relay_hello_accum = P2P_OFFER_RETRY_INTERVAL
+	_relay_join_accum = P2P_OFFER_RETRY_INTERVAL
+	print("[MATCH] relay downgrade match=%s reason=%s was_relay=%s deadline=%.1fs" % [
+		_p2p_match_id, reason, str(was_relay), _p2p_watchdog_deadline])
+	# Tear the mesh down so its disconnect/ICE-fail cannot kill
+	# the relay match; _relay_mode is already set, and the peer
+	# handlers ignore mesh events in relay mode.
+	var old_mesh = _mesh
+	if old_mesh != null:
+		if old_mesh.peer_connected.is_connected(_on_p2p_peer_connected):
+			old_mesh.peer_connected.disconnect(_on_p2p_peer_connected)
+		if old_mesh.peer_disconnected.is_connected(_on_p2p_peer_disconnected):
+			old_mesh.peer_disconnected.disconnect(_on_p2p_peer_disconnected)
+		old_mesh.close()
+		_mesh = null
+		if multiplayer.multiplayer_peer == old_mesh:
+			multiplayer.multiplayer_peer = null
+	for pid in _p2p_conns.keys():
+		var conn = _p2p_conns[pid]
+		if conn != null:
+			conn.close()
+	_p2p_conns.clear()
+	_assert_realtime_connected()
+	_send_relay_hello()
+	if not _relay_helloed.is_empty():
+		_send(_join_message())
+	_p2p_check_both_joined()
+
+## Dec 21 ghost guard: at random match_found, read the opponents'
+## presence rows directly (list_presence filters to fresh rows,
+## so a stale row would never show there). A row older than 90 s
+## is a ghost queue entry — fail fast into Main's recovery/bot
+## instead of hanging on VS for the 20 s watchdog. No row /
+## unparseable / any transport proof already arrived = not a
+## ghost, match proceeds. Best-effort: no REST helper, no check.
+func _check_opponent_presence_ghost(match_id: String, epoch_want: int) -> void:
+	var sb := _sb()
+	if sb == null or not sb.has_method("_http"):
+		return
+	var opp_ids: Array = []
+	for pl in _p2p_players:
+		var pid := String(pl.get("id", ""))
+		if pid != "" and pid != _p2p_my_id:
+			opp_ids.append(pid)
+	if opp_ids.is_empty():
+		return
+	var path := "/rest/v1/presence?select=id,updated_at,status&id=in.(%s)" % ",".join(opp_ids)
+	var res: Dictionary = await sb._http(HTTPClient.METHOD_GET, path, {}, true)
+	if _p2p_match_id != match_id or _p2p_epoch != epoch_want \
+			or _p2p_all_connected or _p2p_failed:
+		return
+	# The peer proved it is here while we checked — never a ghost.
+	if not _relay_helloed.is_empty() or not _p2p_peer_joined.is_empty() \
+			or not _p2p_connected_peers.is_empty():
+		return
+	if not bool(res.get("ok", false)):
+		return
+	var rows: Array = res.get("data", []) if res.get("data", []) is Array else []
+	if presence_rows_have_ghost(rows, opp_ids):
+		print("[MATCH] ghost opponent match=%s presence stale >%ds — failing fast to recovery" % [match_id, GHOST_PRESENCE_STALE_S])
+		_fail_p2p("Opponent didn't join — stake refunded.")
 
 ## v8 both-joined gate: the board opens ONLY when every expected peer
 ## has BOTH proven transport presence (relay hello / mesh CONNECTED)
@@ -2059,6 +2436,8 @@ func _join_message() -> Dictionary:
 	# rides too — shown only on MY turns, never lent to the opponent.
 	# Cosmetic ids only.
 	return {"type": "join", "game_mode": expected_game_mode,
+		"transport": "relay" if _relay_mode else "mesh",
+		"webrtc": webrtc_available(),
 		"board": Save.equipped_board, "puck": Save.equipped_puck,
 		"striker": Save.equipped_striker,
 		"avatar_id": Save.shared_avatar_id()}
@@ -2111,10 +2490,10 @@ func _p2p_poll_connections(delta: float) -> void:
 			continue
 		var st := int(conn.get_connection_state())
 		if st == 4 or st == 5: # FAILED / CLOSED
-			# R4: carry the ICE summary — "relay 0" means the TURN
-			# relay never allocated (carrier NAT, no relay path);
-			# "relay > 0" with no connect means ICE pairing failed.
-			_fail_p2p("Could not connect to the other player — they may be behind a strict network. Try again, or play NEARBY on the same Wi-Fi. (candidates: %s)" % p2p_ice_summary())
+			# Dec 21: ICE failure is a relay downgrade, not a
+			# terminal failure (candidates logged for diagnosis).
+			print("[MATCH] ICE failed/closed peer=%d state=%d candidates=%s — relay downgrade" % [pid, st, p2p_ice_summary()])
+			_downgrade_to_relay("ICE failed/closed")
 			return
 	# Offer retry (2026-11-28 match-start fix): re-issue an
 	# unanswered offer every P2P_OFFER_RETRY_INTERVAL (see
@@ -2124,10 +2503,8 @@ func _p2p_poll_connections(delta: float) -> void:
 		_p2p_offer_retry_accum = 0.0
 		_p2p_retry_offers()
 	_p2p_maybe_connected()
-	if not _p2p_all_connected and _p2p_connect_elapsed >= P2P_CONNECT_TIMEOUT:
-		# v8: the peer never joined — say so plainly, with the refund.
-		# R4: carry the ICE summary (see _p2p_poll_connections).
-		_fail_p2p("Opponent didn't join in 20 seconds — stake refunded. (candidates: %s)" % p2p_ice_summary())
+	if not _p2p_all_connected and _p2p_connect_elapsed >= RELAY_DOWNGRADE_AFTER_S:
+		_downgrade_to_relay("mesh connect timeout 10s")
 
 ## Re-issue my offer to every peer that has not answered yet
 ## (2026-11-28 match-start fix — the root cause of the 18:36 retest
@@ -2284,6 +2661,8 @@ func _clear_p2p() -> void:
 	# (_force_relay_transport is a setting, not per-match state,
 	# so it is deliberately NOT cleared here.)
 	_relay_mode = false
+	_relay_downgraded = false
+	_p2p_watchdog_deadline = P2P_CONNECT_TIMEOUT
 	_relay_helloed.clear()
 	_relay_hello_accum = 0.0
 	# v8 gate: the join-confirm state belongs to the torn-down match.
@@ -2562,6 +2941,11 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 			# when every expected peer has joined (see
 			# _p2p_check_both_joined).
 			if sender_seat >= 0:
+				# Dec 21: a join tagged relay downgrades a mesh
+				# phone (the sender is on the Broadcast relay).
+				if String(data.get("transport", "")) == "relay" and not _relay_mode:
+					_downgrade_to_relay("peer join transport=relay")
+					_relay_helloed[sender_seat + 1] = true
 				_p2p_peer_joined[sender_seat + 1] = true
 				# Dec 16 night: remember the sender's bought set on
 				# the roster before `matched` is built from it.

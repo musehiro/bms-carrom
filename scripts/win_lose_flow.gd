@@ -48,6 +48,7 @@ var _bonus_pct := 0
 var _bonus_claimed := false
 var _ped_labels: Array = [] # plate labels [coins, gems, chest]
 var _ped_buttons: Array = [] # transparent claim buttons, same order
+var _ped_images: Array = [] # pedestal images, same order
 # Dec 16 (user) win/lose ad flow: optional WATCH AD on the window
 # itself (win: middle reward extra; lose: small amount), credited
 # once, button then disabled. X/HOME/CONTINUE NEVER close free:
@@ -91,7 +92,7 @@ func _freeze_ad_amount() -> void:
 	_ad_amount = int(r[0])
 	_ad_amount_is_ladder = bool(r[1])
 
-## Tap WATCH AD (or the win middle pedestal): one rewarded ad,
+## Tap WATCH AD: two rewarded ads (Main passes count=2),
 ## guarded against double-tap and against X during the ad.
 func request_optional_ad() -> void:
 	if _ad_claimed or _ad_busy or _exit_busy or _finished_sent:
@@ -102,6 +103,7 @@ func request_optional_ad() -> void:
 	_ad_busy = true
 	_ad_started = false
 	_refresh_ad_button()
+	_refresh_controls()
 	_set_ad_label("Loading ads…")
 	_play("tap")
 	emit_signal("ad_requested", "extra" if won else "small")
@@ -131,6 +133,7 @@ func on_optional_ad_earned() -> int:
 		_credited_coins += amt
 		_play("coin_drop")
 	_refresh_ad_button()
+	_refresh_controls()
 	_set_ad_label("+" + _fmt(amt) + " coins credited ✓")
 	if _ad_button != null and is_instance_valid(_ad_button):
 		_sparkles(_ad_button.position + _ad_button.size * 0.5,
@@ -153,6 +156,7 @@ func on_optional_ad_failed(msg := "Ad didn't finish — no reward. Tap to try ag
 	_ad_busy = false
 	_ad_started = false
 	_refresh_ad_button()
+	_refresh_controls()
 	_set_ad_label(msg)
 
 ## X / HOME / CONTINUE: NEVER close free. Claim any unclaimed win
@@ -165,7 +169,12 @@ func request_exit() -> void:
 	# covers the screen, so a tappable X means no ad is up:
 	# cancel the stuck optional request and exit via the long ad.
 	if _ad_busy and not _ad_started:
+		# Fix 7: cancel the optional sequence in Ads too, so a
+		# late load/earn can never pop over the exit ad / home.
 		_ad_busy = false
+		var ads = get_node_or_null("/root/Ads")
+		if ads != null and ads.has_method("cancel_sequence"):
+			ads.cancel_sequence()
 	elif _ad_busy:
 		return
 	_exit_busy = true
@@ -174,11 +183,7 @@ func request_exit() -> void:
 	if won:
 		claim_all_rewards()
 	_refresh_ad_button()
-	for b in _exit_buttons:
-		if is_instance_valid(b):
-			b.disabled = true
-	if _x_button != null and is_instance_valid(_x_button):
-		_x_button.disabled = true
+	_refresh_controls()
 	_set_ad_label("Loading ads…")
 	_play("tap")
 	emit_signal("ad_requested", "exit")
@@ -197,6 +202,7 @@ func exit_after_interstitial(_failed := false) -> void:
 		return
 	_finished_sent = true
 	_exit_busy = false
+	_refresh_controls()
 	if won:
 		claim_all_rewards()
 	emit_signal("finished", won, total_coins_credited() if won else _credited_coins)
@@ -211,6 +217,23 @@ func _refresh_ad_button() -> void:
 	var off := _ad_claimed or _ad_busy or _exit_busy or _ad_amount <= 0
 	_ad_button.disabled = off
 	_ad_button.modulate = Color(0.45, 0.45, 0.45, 0.75) if _ad_claimed else Color.WHITE
+
+## Fix 7: pedestals + exit (HOME/CONTINUE/X) are disabled while
+## an ad is loading or playing, re-enabled when it settles — no
+## tap can stack a second ad or claim behind a full-screen ad.
+## (request_exit() itself still cancels a stuck optional load
+## if reached programmatically; the 20 s watchdog re-enables
+## the window if an optional ad never starts.)
+func _refresh_controls() -> void:
+	var busy := _ad_busy or _exit_busy
+	for b in _ped_buttons:
+		if is_instance_valid(b):
+			b.disabled = busy
+	for b in _exit_buttons:
+		if is_instance_valid(b):
+			b.disabled = busy
+	if _x_button != null and is_instance_valid(_x_button):
+		_x_button.disabled = busy
 
 ## WATCH AD button v3 (Dec 19, user screenshot 6529: +60,000 read
 ## as a blurred overlay plaque, not integrated/premium). Redrawn
@@ -372,6 +395,11 @@ func _refresh_pedestals() -> void:
 		coins_lab.text = "+" + _fmt(win_coins) + (" ✓" if _coins_claimed or coins_claimable <= 0 else "")
 	if is_instance_valid(gems_lab):
 		gems_lab.text = "+" + str(win_gems) + (" ✓" if _gems_claimed else "")
+		# Fix 7: +0 gems (pot under 50,000) reads greyed — what
+		# he sees is what he taps; tapping it claims +0, no ad.
+		gems_lab.modulate = Color(0.55, 0.55, 0.55) if win_gems <= 0 else Color.WHITE
+	if _ped_images.size() >= 2 and is_instance_valid(_ped_images[1]):
+		_ped_images[1].modulate = Color(0.6, 0.6, 0.6, 0.85) if win_gems <= 0 else Color.WHITE
 	if is_instance_valid(chest_lab):
 		chest_lab.text = ("CHEST ✓" if _chest_claimed else ("CHEST" if chest_awarded else "FULL"))
 
@@ -532,6 +560,9 @@ func _clear() -> void:
 	_ad_label = null
 	_x_button = null
 	_exit_buttons = []
+	_ped_labels = []
+	_ped_buttons = []
+	_ped_images = []
 	_amount_label = null
 	for c in get_children():
 		c.queue_free()
@@ -844,8 +875,9 @@ func _show_win_banner() -> void:
 	if result_info != "":
 		_text(result_info, Vector2(s.x * 0.5, panel_y + panel_h * 0.345),
 			int(20.0 * u) + 3, Color(0.98, 0.94, 0.86), panel_w * 0.80)
-	# Middle reward = the ad extra (Dec 16): hint says so plainly.
-	var hint := _text("Middle reward: watch ad for extra coins",
+	# Fix 7: middle pedestal claims the gems shown on it; the
+	# ad extra is ONLY the WATCH AD button below.
+	var hint := _text("Tap a reward to claim it",
 		Vector2(s.x * 0.5, panel_y + panel_h * 0.42), int(22.0 * u) + 3,
 		Color(1, 0.86, 0.30), panel_w * 0.78)
 	hint.pivot_offset = hint.size * 0.5
@@ -857,6 +889,7 @@ func _show_win_banner() -> void:
 	# gems_for_pot amount, chest = only when a slot really took it.
 	_ped_labels = []
 	_ped_buttons = []
+	_ped_images = []
 	var peds := [
 		["res://art/win_user/ped_coins.png", "+" + _fmt(win_coins)],
 		["res://art/win_user/ped_gems.png", "+" + str(win_gems)],
@@ -869,6 +902,7 @@ func _show_win_banner() -> void:
 		var px := s.x * 0.5 - panel_w * 0.5 + col_w * float(i) + 4.0
 		var py := panel_y + panel_h - ph - 30.0 * u
 		var ped := _img(peds[i][0], Rect2(px, py, pw, ph))
+		_ped_images.append(ped)
 		ped.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ped.pivot_offset = ped.size * 0.5
 		ped.scale = Vector2(0.3, 0.3)
@@ -885,8 +919,10 @@ func _show_win_banner() -> void:
 		# plate centre sits at ~85.5% of the drawn image height)
 		# and fitted to the plate width — never cut at the bottom
 		# or spilling over the plate borders (user Dec 15 16:25).
-		var tex_size: Vector2 = (ped.texture as Texture2D).get_size()
-		var drawn_h := pw * tex_size.y / tex_size.x
+		var tex_size := Vector2.ZERO
+		if ped.texture != null:
+			tex_size = (ped.texture as Texture2D).get_size()
+		var drawn_h := pw * tex_size.y / tex_size.x if tex_size.x > 0.0 else ph
 		var plate_y := py + (ph - drawn_h) * 0.5 + drawn_h * 0.855
 		var amt := _text(peds[i][1], Vector2(px + pw * 0.5, plate_y),
 			int([27.0, 20.0, 24.0][i] * u) + 3, Color(0.32, 0.16, 0.02),
@@ -908,6 +944,8 @@ func _show_win_banner() -> void:
 		claim_btn.pressed.connect(func() -> void:
 			if not is_instance_valid(ped):
 				return
+			if _ad_busy or _exit_busy or _finished_sent:
+				return # disabled while an ad loads/plays (fix 7)
 			ped.pivot_offset = ped.size * 0.5
 			var sq := create_tween().bind_node(ped)
 			sq.tween_property(ped, "scale", Vector2(0.92, 0.92), 0.08)
@@ -918,9 +956,11 @@ func _show_win_banner() -> void:
 			if idx == 0:
 				claim_coins()
 			elif idx == 1:
-				# Dec 16 (user): clicking the MIDDLE reward watches
-				# the ad for the extra (gems still claim on leaving).
-				request_optional_ad()
+				# Fix 7 (user tapped middle gems/chest in 4P win,
+				# app froze/exited): middle pedestal claims the
+				# gems shown on it (+ tick), NEVER starts an ad.
+				# The ad extra is only the WATCH AD button.
+				claim_gems()
 			else:
 				claim_chest())
 	# Shimmer sweep across the panel (Dec 14 shimmer), looping.

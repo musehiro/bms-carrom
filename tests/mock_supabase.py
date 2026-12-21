@@ -256,12 +256,67 @@ def _parse_ts(value):
 
 
 def _fresh_queue_row(row, now):
-    """True when a queue row may be paired (v7, 2026-12-01 — mirror of
-    `q.created_at > now() - interval '10 minutes'` in
-    2026-12-01-find-match-level-range.sql). A row with an unparseable
-    timestamp is never treated as stale (same rule as the cleanup)."""
-    ts = _parse_ts(row.get("created_at"))
-    return ts is None or now - ts <= timedelta(minutes=10)
+    """True when a queue row may be paired. Dec 21 v8 mirror of
+    2026-12-21-ghost-heartbeat-v8.sql: opponent last_seen_at (or
+    created_at for old clients) within 15 seconds, created within
+    10 minutes. A row with an unparseable timestamp is never
+    treated as stale (same rule as the cleanup)."""
+    created = _parse_ts(row.get("created_at"))
+    if created is not None and now - created > timedelta(minutes=10):
+        return False
+    seen = _parse_ts(row.get("last_seen_at")) or created
+    return seen is None or now - seen <= timedelta(seconds=15)
+
+
+def _live_random_match_for(caller_id, mode=None, now=None):
+    """Dec 21 v8 dedupe bound: waiting/ready, group_id null,
+    younger than 2 minutes, containing the caller. Newest first.
+    Caller must hold STATE.lock."""
+    now = now or datetime.now(timezone.utc)
+    cands = []
+    for m in STATE.matches:
+        if m.get("group_id") is not None:
+            continue
+        if m.get("status") not in ("waiting", "ready"):
+            continue
+        if mode is not None and m.get("mode") != mode:
+            continue
+        if caller_id not in m.get("player_ids", []):
+            continue
+        ts = _parse_ts(m.get("created_at"))
+        if ts is not None and now - ts > timedelta(minutes=2):
+            continue
+        cands.append(m)
+    cands.sort(key=lambda m: m.get("created_at", ""), reverse=True)
+    return cands[0] if cands else None
+
+
+def expire_match_impl(match_id, caller_id):
+    """Mirror of v8 expire_match RPC: participant-only,
+    waiting-only. Returns {ok, expired}."""
+    if not caller_id:
+        return {"ok": False, "error": "no_session"}
+    with STATE.lock:
+        for m in STATE.matches:
+            if (m.get("id") == match_id and m.get("status") == "waiting"
+                    and caller_id in m.get("player_ids", [])):
+                m["status"] = "expired"
+                return {"ok": True, "expired": True}
+    return {"ok": True, "expired": False}
+
+
+def leave_queue_for_bot_impl(caller_id):
+    """Mirror of v8 leave_queue_for_bot RPC: delete my queue row
+    first, then report any live random match already formed."""
+    if not caller_id:
+        return {"ok": False, "error": "no_session"}
+    with STATE.lock:
+        left = STATE.queue.pop(caller_id, None) is not None
+        existing = _live_random_match_for(caller_id)
+        if existing is not None:
+            return {"ok": True, "matched": True, "match_id": existing["id"],
+                    "players": existing["players"], "left": left}
+    return {"ok": True, "matched": False, "left": left}
 
 
 def find_match_impl(mode, widen, caller_id=None, strict=False):
@@ -292,13 +347,36 @@ def find_match_impl(mode, widen, caller_id=None, strict=False):
     sent by the client); the tests call it per-player via the queue
     rows directly. Returns the RPC dict."""
     with STATE.lock:
+        # Dec 21 v8 dedupe, bounded (see _live_random_match_for);
+        # stale waiting rows for the caller expire instead.
+        if caller_id:
+            now0 = datetime.now(timezone.utc)
+            for m in STATE.matches:
+                ts = _parse_ts(m.get("created_at"))
+                if (m.get("status") == "waiting" and m.get("group_id") is None
+                        and caller_id in m.get("player_ids", [])
+                        and ts is not None and now0 - ts > timedelta(minutes=2)):
+                    m["status"] = "expired"
+            existing = _live_random_match_for(caller_id, mode, now0)
+            if existing is not None:
+                return {"matched": True, "match_id": existing["id"],
+                        "players": existing["players"]}
         rows = sorted(STATE.queue.values(), key=lambda r: r["created_at"])
         if not rows:
             return {"matched": False, "error": "You are not in the queue."}
         if caller_id and caller_id in STATE.queue:
             me = STATE.queue[caller_id]
+        elif caller_id:
+            return {"matched": False, "error": "You are not in the queue."}
         else:
             me = rows[0]
+        created_me = _parse_ts(me.get("created_at"))
+        if (created_me is not None and datetime.now(timezone.utc) - created_me
+                > timedelta(minutes=10)):
+            STATE.queue.pop(me["id"], None)
+            return {"matched": False, "error": "You are not in the queue."}
+        # Calling find_match proves the caller is alive (v8).
+        me["last_seen_at"] = now_iso()
         def qualified(row):
             prof = STATE.profiles.get(row["id"], {})
             disc = prof.get("equipped_striker", "")
@@ -338,6 +416,7 @@ def find_match_impl(mode, widen, caller_id=None, strict=False):
                     "stake": r["stake"],
                     "striker": STATE.profiles.get(r["id"], {}).get(
                         "equipped_striker", ""),
+                    "webrtc": r.get("webrtc", True),
                     "seat": i} for i, r in enumerate(group)]
         match_id = str(uuid.uuid4())
         STATE.matches.append({
@@ -361,16 +440,22 @@ def cleanup_stale_matchmaking_impl():
     Returns the RPC dict."""
     now = datetime.now(timezone.utc)
     with STATE.lock:
-        stale_queue = [pid for pid, r in STATE.queue.items()
-                       if (ts := _parse_ts(r.get("created_at"))) is not None
-                       and now - ts > timedelta(minutes=10)]
+        # Dec 21 v3: heartbeat stale > 60 s, or created > 10 min.
+        stale_queue = []
+        for pid, r in STATE.queue.items():
+            created = _parse_ts(r.get("created_at"))
+            seen = _parse_ts(r.get("last_seen_at")) or created
+            if ((seen is not None and now - seen > timedelta(seconds=60))
+                    or (created is not None
+                        and now - created > timedelta(minutes=10))):
+                stale_queue.append(pid)
         for pid in stale_queue:
             STATE.queue.pop(pid, None)
         expired_matches = 0
         for m in STATE.matches:
             ts = _parse_ts(m.get("created_at"))
             if (m.get("status") == "waiting" and ts is not None
-                    and now - ts > timedelta(minutes=10)):
+                    and now - ts > timedelta(minutes=2)):
                 m["status"] = "expired"
                 expired_matches += 1
         expired_invites = 0
@@ -841,7 +926,10 @@ class Handler(BaseHTTPRequestHandler):
                             updated = True
                 elif table == "matchmaking_queue":
                     if row_id in STATE.queue:
-                        STATE.queue[row_id]["created_at"] = ts
+                        field = str(body.get("field", "created_at"))
+                        if field not in ("created_at", "last_seen_at"):
+                            field = "created_at"
+                        STATE.queue[row_id][field] = ts
                         updated = True
                 elif table == "invites":
                     for row in STATE.invites:
@@ -1029,6 +1117,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/rest/v1/matchmaking_queue":
             row = dict(body)
             row.setdefault("created_at", now_iso())
+            row.setdefault("last_seen_at", row["created_at"])
             with STATE.lock:
                 STATE.queue[row["id"]] = row
             self._json(201, [row])
@@ -1057,6 +1146,18 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 STATE.rpc_counts["create_match_from_invites"] = STATE.rpc_counts.get("create_match_from_invites", 0) + 1
             self._json(200, create_match_from_invites_impl(str(body.get("p_group_id", ""))))
+            return
+        if path == "/rest/v1/rpc/expire_match":
+            with STATE.lock:
+                STATE.rpc_counts["expire_match"] = STATE.rpc_counts.get("expire_match", 0) + 1
+            caller = _bearer_uid(self.headers) or str(body.get("p_caller_id", ""))
+            self._json(200, expire_match_impl(str(body.get("p_match_id", "")), caller))
+            return
+        if path == "/rest/v1/rpc/leave_queue_for_bot":
+            with STATE.lock:
+                STATE.rpc_counts["leave_queue_for_bot"] = STATE.rpc_counts.get("leave_queue_for_bot", 0) + 1
+            caller = _bearer_uid(self.headers) or str(body.get("p_caller_id", ""))
+            self._json(200, leave_queue_for_bot_impl(caller))
             return
         if path == "/rest/v1/rpc/cleanup_stale_matchmaking":
             # No args; returns the v2 dict (mirror of
@@ -1097,6 +1198,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/rest/v1/matchmaking_queue":
+            # Dec 21 queue heartbeat PATCH (last_seen_at/webrtc).
+            query = parse_qs(parsed.query)
+            qid = self._eq(query, "id")
+            body = self._read_body()
+            with STATE.lock:
+                row = STATE.queue.get(qid)
+                if row is None:
+                    self._json(200, [])
+                    return
+                row.update(body)
+                updated = dict(row)
+            self._json(200, [updated])
+            return
         if parsed.path == "/rest/v1/matches":
             query = parse_qs(parsed.query)
             match_id = self._eq(query, "id")

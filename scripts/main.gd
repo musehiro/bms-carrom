@@ -161,6 +161,18 @@ var _search_bot_button: Button = null
 ## matchmaking: they wait for that person, no bot substituted.
 const MATCHMAKING_REAL_SEARCH_S := 10.0
 var _bot_fallback_started := false # Dec 15 v126 matchmaking bot fallback
+## Dec 21 search recovery: a found-but-never-connected match
+## (ghost / ICE fail / bye / channel rejected / watchdog) used
+## to close VS and go home with no bot ever. Now: elapsed >= 10 s
+## (or 2 real requeue attempts used) -> bot on the same VS;
+## elapsed < 10 s -> VS back to searching + Net requeue with the
+## elapsed preserved. User cancel/back still goes home, no bot.
+const VS_RECOVERY_MAX_REAL_ATTEMPTS := 2
+var _vs_found_connecting := false
+var _vs_found_match_id := ""
+var _vs_user_cancelled := false
+var _vs_recovery_attempts := 0
+var _bot_start_override := Callable() # test seam only
 var _claimed_bot_index := -1 # Dec 15: first claimed bot identity (unique)
 var _claimed_bot_indices: Array = [] # Dec 18: all claimed seats (4p = 3)
 var _bot_claim_retry_elapsed := 0.0 # next claim retry while all 40 busy
@@ -517,11 +529,7 @@ func _process(delta: float) -> void:
 		# included. Name only (never "Bot"), flag, cartoon icon,
 		# XP equal or +10/12/20 (high stake: random BIG level with a
 		# big paid disc, Dec 18 corrected rule).
-		if _search_elapsed >= MATCHMAKING_REAL_SEARCH_S \
-				and _search_elapsed >= _bot_claim_retry_elapsed \
-				and _vs_active and not _bot_fallback_started:
-			_bot_fallback_started = true
-			_start_bot_fallback_match()
+		if _maybe_start_bot_fallback():
 			return
 		if _search_elapsed >= 30.0 and not _search_widened:
 			_search_widened = true
@@ -1257,9 +1265,11 @@ func _on_match_exit_to_home() -> void:
 				Save.equipped_striker = Save.striker_before_trial
 			Save.save()
 		_show_home())
-	# Dec 21: preload real test ads while the result window is
-	# up, so WATCH AD / exit ads start at once (second slot too).
-	Ads.preload_ads()
+	# Dec 21 v14.13: NO ad preload on Win/Lose entry. That native
+	# load ran in the same stack as the match teardown + win art
+	# (memory peak) and is the 4P-win freeze/exit suspect. Ads
+	# load lazily on the explicit WATCH AD / exit tap only
+	# (single-flight in ads.gd); home preload already warmed SDK.
 	flow.show_banner()
 
 func _show_coin_rewards(pot: int) -> void:
@@ -2927,6 +2937,9 @@ func _on_match_found(payload: Dictionary) -> void:
 		_refuse_mismatched_random_match(payload, true,
 			"High stake — that opponent is not a big-level player with a paid disc, so the match was not started.")
 		return
+	_vs_found_connecting = true
+	_vs_found_match_id = String(payload.get("match_id", ""))
+	_vs_user_cancelled = false
 	_vs.show_found(payload)
 	_vs_pot = _vs.pot_total
 
@@ -2943,6 +2956,10 @@ func _show_vs_search() -> void:
 	_search_generation += 1
 	_bot_fallback_started = false
 	_bot_claim_retry_elapsed = 0.0
+	_vs_found_connecting = false
+	_vs_found_match_id = ""
+	_vs_user_cancelled = false
+	_vs_recovery_attempts = 0
 	_vs_cancelled_match_id = ""
 	_clear()
 	_searching_active = true
@@ -2966,6 +2983,8 @@ func _show_vs_search() -> void:
 ## Free the VS screen (no navigation — the screen underneath shows).
 func _close_vs() -> void:
 	_vs_active = false
+	_vs_found_connecting = false
+	_vs_found_match_id = ""
 	if _vs != null:
 		_vs.queue_free()
 		_vs = null
@@ -3001,6 +3020,38 @@ func _on_vs_invite_slot_chosen(_seat: int) -> void:
 ## row is expired too — the next random search's poll must not re-pick
 ## a match the player escaped from. A plain cancel (invite/discovery
 ## callers) leaves the row alone so it can still be re-joined.
+
+## Dec 21 recovery decision, pure: what a queue_failed while the
+## VS screen is up should do. "bot" / "requeue" / "home".
+static func queue_failed_recovery_action(elapsed: float, attempts: int,
+		found_connecting: bool, user_cancelled: bool) -> String:
+	if not found_connecting or user_cancelled:
+		return "home"
+	if elapsed >= MATCHMAKING_REAL_SEARCH_S or attempts >= VS_RECOVERY_MAX_REAL_ATTEMPTS:
+		return "bot"
+	return "requeue"
+
+## The 10 s bot gate, shared by _process and Dec 21 recovery.
+## Gated on VS state == searching: a match_found that arrived
+## first (state found) must never be replaced by a bot, and the
+## elapsed timer keeps counting through found-connecting, so
+## without this gate the timer fired during VS-found and the
+## claim abort consumed it with no bot ever. `force` is the
+## recovery cap path (attempts used up before 10 s).
+func _maybe_start_bot_fallback(force: bool = false) -> bool:
+	if not _vs_active or _vs == null or not is_instance_valid(_vs):
+		return false
+	if _vs.state_name() != "searching" or _bot_fallback_started:
+		return false
+	if not force and (_search_elapsed < MATCHMAKING_REAL_SEARCH_S \
+			or _search_elapsed < _bot_claim_retry_elapsed):
+		return false
+	_bot_fallback_started = true
+	if _bot_start_override.is_valid():
+		_bot_start_override.call()
+	else:
+		_start_bot_fallback_match()
+	return true
 
 ## Dec 15 + Dec 18 (user): matchmaking fallback bot(s) ONLY after
 ## a full 10 s real search with no real player found — every
@@ -3046,6 +3097,12 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 					or _vs.state_name() != "searching":
 				# Player backed out, or a REAL match arrived while
 				# claiming — the real match wins, claims released.
+				# Dec 21: reset the started flag (same generation
+				# only — a newer search/recovery owns it now), or
+				# a later failure of that real match could never
+				# fall back to a bot.
+				if generation == _search_generation:
+					_bot_fallback_started = false
 				if bool(claim.get("ok", false)) and int(claim.get("bot_index", -1)) >= 0:
 					indices.append(int(claim["bot_index"]))
 				for idx in indices:
@@ -3089,6 +3146,24 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 	# tour fee, sits in the level band (big-level at these fees)
 	# and wears premium items for that fee. No champion override
 	# may move it out of the band or change its stake/items.
+	# Dec 21 bot race: before cancelling the search to play this
+	# bot, re-check for a live real match containing me (formed
+	# while claiming). Joining it wins; cancelling would strand
+	# that opponent on VS -> home.
+	if not debug_skip_claim:
+		var joined_real: bool = await Net.check_live_match_before_bot()
+		if joined_real or generation != _search_generation or not _vs_active \
+				or _vs == null or not is_instance_valid(_vs) \
+				or _vs.state_name() != "searching":
+			if generation == _search_generation:
+				_bot_fallback_started = false
+			for idx in indices:
+				Supabase.release_bot_identity(int(idx))
+			_claimed_bot_indices = []
+			_claimed_bot_index = -1
+			return
+	_vs_found_connecting = false
+	_vs_found_match_id = ""
 	_searching_active = false
 	_search_mode = ""
 	Net.cancel_p2p_search(true)
@@ -3166,6 +3241,8 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 func _cancel_vs_search() -> void:
 	if not _vs_active:
 		return
+	_vs_user_cancelled = true # Dec 21: user cancel -> home, no recovery/bot
+	_vs_found_connecting = false
 	_search_generation += 1 # any bot claim in flight dies here
 	_release_claimed_bot()
 	_vs_cancelled_match_id = Net.p2p_match_id()
@@ -3211,6 +3288,8 @@ func _on_matched(data: Dictionary) -> void:
 		_refuse_mismatched_random_match(data, _vs_active,
 			"High stake — that opponent is not a big-level player with a paid disc, so the match was not started.")
 		return
+	_vs_found_connecting = false
+	_vs_found_match_id = ""
 	# Random search + VS screen: skip the lobby, straight to the board.
 	if _vs_active:
 		# Legacy-server path: `matched` can arrive without a prior
@@ -3541,15 +3620,59 @@ func _cancel_search() -> void:
 
 func _on_queue_failed(message: String) -> void:
 	if _vs_active:
-		# Mesh failed after pairing (or the search itself failed):
-		# close the VS screen, toast the failure, back to mode
-		# select — never a silent stall on the pairing screen.
+		# Dec 21 search recovery: a found match that never
+		# connected (ghost, ICE/relay failure, bye, channel
+		# rejected, watchdog) is NOT home-and-no-bot any more.
+		# Elapsed >= 10 s (or 2 real requeues used): bot now, VS
+		# stays up with the bot roster. Elapsed < 10 s: VS back
+		# to searching, Net search restarted with the elapsed
+		# preserved and the dead match excluded (Net dead set).
+		# User cancel/back never reaches here as recovery
+		# (_vs_user_cancelled / VS already closed -> home).
+		var action := queue_failed_recovery_action(_search_elapsed,
+			_vs_recovery_attempts, _vs_found_connecting, _vs_user_cancelled)
+		if action != "home" and _vs != null and is_instance_valid(_vs):
+			var dead_id := _vs_found_match_id
+			if dead_id != "":
+				Net.mark_dead_match_id(dead_id)
+				_vs_cancelled_match_id = dead_id
+			_vs_found_connecting = false
+			_vs_found_match_id = ""
+			_search_generation += 1 # any stale bot claim dies here
+			_bot_fallback_started = false
+			_bot_claim_retry_elapsed = 0.0
+			_vs_pot = 0
+			_vs.setup_search(Save.player_name, Save.level(), _search_players,
+				_search_table, _search_game_mode, Save.world_rank)
+			if _search_tour_stage != "":
+				_vs.set_stage_name(String(TourStages.stage_by_id(_search_tour_stage).get("name", "World Tour")))
+				_vs.set_subtitle("WORLD TOUR")
+			_searching_active = true
+			_search_mode = "internet"
+			print("[MATCH] queue_failed recovery action=%s elapsed=%.1f attempts=%d dead=%s msg=%s" % [
+				action, _search_elapsed, _vs_recovery_attempts, dead_id, message])
+			if action == "bot":
+				if _maybe_start_bot_fallback(true):
+					return
+			else:
+				_vs_recovery_attempts += 1
+				_toast("Opponent didn't join — searching again…")
+				Net.start_p2p_search(Save.player_name, Save.level(), _search_table,
+					_search_stake, "4p" if _search_players == 4 else "2p",
+					_search_widened, _search_strict, _search_elapsed)
+				return
+			# Recovery could not start (VS vanished): fall through home.
+		# Search itself failed (or user-cancelled): close the VS
+		# screen, toast the failure, back to mode select — never
+		# a silent stall on the pairing screen.
 		_searching_active = false
 		_search_mode = ""
 		_close_vs()
 		_toast(message)
 		_return_after_vs()
 		return
+	if _vs_user_cancelled and not _searching_active and not _lobby_active:
+		return # late failure after user cancel: already home, no toast/bot
 	if _lobby_active:
 		# The match was already found (lobby open) and then the
 		# server failed — close the lobby and go home, then toast.

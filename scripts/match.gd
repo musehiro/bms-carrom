@@ -93,6 +93,97 @@ class PieceChip:
 		draw_arc(c, r + 1.5, 0, TAU, 36, Color(0.95, 0.76, 0.30), 2.0, true)
 		_draw_piece_at(c, r, own_base)
 
+## Dec 21 (user): premium royal turn timer, top-left above the
+## board at YOUR TURN pill height. The clock always ran
+## internally (authority-synced online); only the visible bar
+## was removed Dec 16 — this is its replacement: dark wood /
+## gold pill, crown inside a gold ring-arc (arc = time left /
+## turn length), Cinzel seconds (ceil). Gold, orange at <=10 s,
+## red pulsing at <=5 s; dimmed while a shot is rolling and on
+## the solo bot's turn (the clock is frozen in both). Drawn in
+## code like Dots/PieceChip; mouse_filter IGNORE so it never
+## eats a board drag. set_state only redraws on a real change
+## (second, arc bucket, band, dim, pulse bucket).
+class TurnTimerRoyal:
+	extends Control
+	const CROWN_TEX := preload("res://art/icon_crown_gold.png")
+	const TIMER_FONT := preload("res://art/royal/Cinzel-Bold.ttf")
+	var seconds_shown := 25
+	var fraction_shown := 1.0
+	var dimmed := false
+	var current_color := Color(0.92, 0.76, 0.38)
+	var _pulse_bucket := -1
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(104, 44)
+	static func band_color(left: float) -> Color:
+		if left <= 5.0:
+			return Color(0.95, 0.20, 0.12)
+		if left <= 10.0:
+			return Color(1.0, 0.55, 0.10)
+		return Color(0.92, 0.76, 0.38)
+	func set_state(left: float, max_left: float, is_dimmed: bool) -> void:
+		var secs := maxi(0, int(ceil(left)))
+		var frac := clampf(left / maxf(0.001, max_left), 0.0, 1.0)
+		var col := band_color(left)
+		# Red pulse bucket (~4 Hz) so <=5 s throbs without a
+		# redraw every frame; -1 outside the pulse band.
+		var bucket := -1
+		if left <= 5.0 and not is_dimmed:
+			bucket = int(Time.get_ticks_msec() / 240) % 2
+		if secs == seconds_shown and is_dimmed == dimmed \
+				and col == current_color and bucket == _pulse_bucket \
+				and absf(frac - fraction_shown) < 0.004:
+			return
+		seconds_shown = secs
+		fraction_shown = frac
+		dimmed = is_dimmed
+		current_color = col
+		_pulse_bucket = bucket
+		queue_redraw()
+	func _draw() -> void:
+		var alpha := 0.45 if dimmed else 1.0
+		var pulse := 1.0
+		if _pulse_bucket == 1:
+			pulse = 0.72
+		var col := Color(current_color, alpha * pulse)
+		# Dark wood pill, gold border — same family as the
+		# YOUR TURN pill / pot pill.
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.10, 0.05, 0.03, 0.92 * alpha)
+		sb.border_color = Color(0.85, 0.65, 0.15, 0.95 * alpha)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(22)
+		sb.shadow_color = Color(0, 0, 0, 0.45 * alpha)
+		sb.shadow_size = 4
+		draw_style_box(sb, Rect2(Vector2.ZERO, size))
+		# Ring-arc around the crown: faint full ring + the
+		# remaining-time arc from the top, clockwise.
+		var centre := Vector2(24, size.y * 0.5)
+		var r := 15.0
+		draw_arc(centre, r, 0, TAU, 40, Color(1, 1, 1, 0.14 * alpha), 4.0, true)
+		if fraction_shown > 0.001:
+			draw_arc(centre, r, -PI * 0.5,
+				-PI * 0.5 + TAU * fraction_shown, 48, col, 4.0, true)
+		draw_texture_rect(CROWN_TEX, Rect2(centre - Vector2(10, 7),
+			Vector2(20, 14)), false, Color(1, 1, 1, alpha))
+		# Cinzel seconds, centred in the free half.
+		var font := TIMER_FONT
+		var text := str(maxi(0, seconds_shown))
+		var fs := 24
+		var ts := font.get_string_size(text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var tx := 44.0 + (size.x - 44.0 - ts.x) * 0.5
+		var ty := size.y * 0.5 + ts.y * 0.36
+		draw_string_outline(font, Vector2(tx, ty), text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 5,
+			Color(0.05, 0.02, 0.0, 0.9 * alpha))
+		var text_col := Color(1.0, 0.90, 0.58, alpha)
+		if seconds_shown <= 10:
+			text_col = Color(col, alpha)
+		draw_string(font, Vector2(tx, ty), text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text_col)
+
 ## v9-match: a small chat-bubble glyph drawn in code (own drawing).
 ## Colour emoji (💬) render as tofu boxes: this project bundles no
 ## emoji font and has no emoji precedent in its UI, so the bubble is
@@ -342,6 +433,21 @@ var _remote_shot_in_flight := false # a remote shot arrived, its
 var _last_shot_by_local := false # _shoot's by_local for the stroke
 	# now resolving — only the shooter broadcasts the end-of-shot
 	# snapshot (v8.5: the receiver's mirrored replay diverges).
+var _pending_turn_message: Dictionary = {} # Dec 21: authority
+	# turn broadcast that arrived while a shot was still rolling
+	# here — queued (highest seq kept), applied in _resolve_shot
+	# AFTER the queued state snapshot, never mid-animation.
+var _shooting_elapsed := 0.0 # Dec 21 settle failsafe clock
+const SHOOTING_FAILSAFE_S := 12.0 # rim oscillation can never hang
+	# the board: past this the shot force-settles and any queued
+	# state/turn applies (see _tick_shooting_failsafe).
+var _last_shot_ref_seq := -1 # Dec 21 shooter-seq tie-in: seq of
+var _last_shot_ref_seat := -1 # the last shot started here, seat in
+	# MY frame — rides state/turn payloads so a stale snapshot /
+	# turn (older than a shot already started) is dropped.
+var _applying_pending_sync := false # inside _resolve_shot's
+	# settle->snapshot->turn sequence: the snapshot must not play
+	# a queued remote shot before the queued turn has landed.
 var _pending_remote_state: Dictionary = {} # state snapshot that
 	# arrived mid-shot: queued, applied in _resolve_shot (v8.4 —
 	# the old code dropped it outright)
@@ -446,6 +552,20 @@ const HOLD_STILL_RADIUS := 8.0
 ## direction holds — the guide stays steady while the pull is
 ## tiny, and power still follows the pull length exactly.
 const AIM_DIR_MIN_LEN := 20.0
+## Dec 21 (user): slightly shorter pull to full power at the
+## side/corner. Low end identical to the old len/280 (fine
+## control untouched up to the 120 px knee); past the knee the
+## curve steepens so full power lands at 240 px, not 280.
+const PULL_KNEE_LEN := 120.0
+const PULL_FULL_LEN := 240.0
+const PULL_LOW_DIVISOR := 280.0
+static func pull_power(pull_len: float) -> float:
+	var l := maxf(0.0, pull_len)
+	if l <= PULL_KNEE_LEN:
+		return clampf(l / PULL_LOW_DIVISOR, 0.0, 1.0)
+	var knee := PULL_KNEE_LEN / PULL_LOW_DIVISOR
+	return clampf(knee + (l - PULL_KNEE_LEN) \
+		/ (PULL_FULL_LEN - PULL_KNEE_LEN) * (1.0 - knee), 0.0, 1.0)
 var _press_ticks := 0
 var _last_drag_pos := Vector2.ZERO # latest drag position (hold-arm stillness check)
 # Retained for tests that seed a drag directly (striker_slider_test);
@@ -565,6 +685,7 @@ var _opp_dots: Dots
 var _turn_label: Label
 var _msg_label: Label
 var _turn_pill: PanelContainer
+var _turn_timer: TurnTimerRoyal = null # Dec 21 royal turn timer
 var _msg_pill: PanelContainer
 var _opp_avatar_label: Label
 var _my_avatar_pic: TextureRect
@@ -1325,7 +1446,7 @@ func _hide_corner_buttons() -> void:
 ## untouched: a fresh match builds a fresh HUD.
 func _hide_match_hud() -> void:
 	_hide_corner_buttons()
-	for c in [_opp_panel, _turn_pill, _turn_banner, _point_legend,
+	for c in [_opp_panel, _turn_pill, _turn_timer, _turn_banner, _point_legend,
 			_msg_pill, _assist_chip, _power_bar, _control_row,
 			_ad_bar]:
 		if c != null:
@@ -1600,6 +1721,12 @@ func _is_local_turn() -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if phase != "place" or not _is_local_turn():
 		return
+	# Dec 21: while a remote-state snapshot is still easing in
+	# (0.2 s), a fresh press starts nothing — the shot must never
+	# start from mid-correction positions (the old _shoot snap).
+	# A drag already under way is untouched (release included).
+	if not _dragging and not _remote_sync_targets.is_empty():
+		return
 	var pos := Vector2.ZERO
 	var pressed := false
 	var released := false
@@ -1705,7 +1832,7 @@ func _handle_drag(pos: Vector2) -> void:
 		# Any aim direction is allowed — sideways, back, rebound off a
 		# cushion. The striker physically shoots any way; a pocketed
 		# striker is a foul the rules already handle.
-		_aim_power = clampf(pull.length() / 280.0, 0.0, 1.0)
+		_aim_power = pull_power(pull.length()) # Dec 21 curve
 		board_view.aim_visible = true
 		board_view.aim_from = _striker["pos"]
 		board_view.aim_dir = dir
@@ -1753,12 +1880,15 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 	# v9-match: a shot makes the start-of-match tooltips stale —
 	# the queued sequence never shows after play has begun.
 	_toast_queue.clear()
-	# v8 motion: a shot never starts from mid-correction positions —
-	# finish any remote-state ease first (it snaps to its targets),
-	# and cancel a striker glide in progress (a glide only runs on
-	# the remote turn, so this is belt-and-braces).
-	_finish_remote_sync()
+	# Dec 21: a shot never starts from mid-correction positions —
+	# entry points GATE on the remote-state ease instead of
+	# snapping it here (remote shot queues in _on_remote_shot /
+	# _play_pending_remote_shot, local press gates in
+	# _unhandled_input; the ease is only 0.2 s). Cancel a striker
+	# glide in progress (a glide only runs on the remote turn,
+	# so this is belt-and-braces).
 	_cancel_striker_glide()
+	_shooting_elapsed = 0.0
 	# v8: any real stroke — local, remote (via _on_remote_shot) or AI —
 	# marks the match really started. A timeout resolve is NOT a shot
 	# and never sets this (see _resolve_shot(true)).
@@ -1844,6 +1974,8 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		# dedupes replays and never silently drops a shot (see
 		# _on_remote_shot).
 		_shot_seq += 1
+		_last_shot_ref_seq = _shot_seq
+		_last_shot_ref_seat = local_seat
 		net.send_shot({"sx": _striker["pos"].x, "sy": _striker["pos"].y, "seat": int(rules_state["turn"]), "dx": dir.x, "dy": dir.y, "power": power, "spd": spd, "spin": spin_f, "seq": _shot_seq, "pwr": _shot_power})
 
 func _physics_process(delta: float) -> void:
@@ -2069,6 +2201,10 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 		_show_message("Break: striker pocketed, touched nothing — no due, turn passes.", 2.5)
 	_update_hud()
 	if bool(rules_state["over"]):
+		# Game decided here — a queued snapshot/turn must not
+		# flip the board behind the result page.
+		_pending_remote_state = {}
+		_pending_turn_message = {}
 		_show_result()
 		return
 	if break_retry:
@@ -2096,7 +2232,15 @@ func _resolve_shot(from_timeout: bool = false) -> void:
 	# v8.4: a state snapshot that arrived mid-shot is applied now
 	# that the board is free (it was queued, not dropped — see
 	# _on_remote_state), BEFORE my own snapshot goes out.
+	# Dec 21 order: settle -> snapshot ease -> queued turn (the
+	# turn's time_left applies exactly as sent, after the
+	# snapshot's full-clock reset). _applying_pending_sync stops
+	# the snapshot playing a queued remote shot before the turn.
+	_shooting_elapsed = 0.0
+	_applying_pending_sync = true
 	_apply_pending_remote_state()
+	_apply_pending_turn_message()
+	_applying_pending_sync = false
 	# v8.5: only the SHOOTER broadcasts the end-of-shot snapshot.
 	# The receiver's replay is the 180° mirror of the shooter's, and
 	# the fixed-step solver resolves collisions in index order — so
@@ -2213,6 +2357,7 @@ func _serialize_state() -> Dictionary:
 	_state_seq += 1
 	return {"pieces": arr, "rules": rules_state.duplicate(true), "is_break": is_break, "break_misses": break_misses,
 		"turn_time_max": turn_time_max, "seq": _state_seq,
+		"shot_seq": _last_shot_ref_seq, "shot_seat": _last_shot_ref_seat,
 		"pwr_freeze_seat": _freeze_seat, "pwr_shield_seat": _shield_seat}
 
 ## v8.4: broadcast the current turn from the authority. Only the
@@ -2222,7 +2367,8 @@ func _send_turn_message(reason: String) -> void:
 		return
 	_turn_seq += 1
 	net.send_turn({"turn": int(rules_state["turn"]), "time_left": turn_time_left,
-		"time_max": turn_time_max, "seq": _turn_seq, "reason": reason})
+		"time_max": turn_time_max, "seq": _turn_seq, "reason": reason,
+		"shot_seq": _last_shot_ref_seq, "shot_seat": _last_shot_ref_seat})
 
 ## v8.4: apply a turn broadcast from the authority. The authority
 ## never applies another phone's turn message; a stale/duplicate
@@ -2290,20 +2436,76 @@ func _mirror_remote_dir(d: Vector2) -> Vector2:
 		return -d
 	return d
 
-func _on_turn_message(data: Dictionary) -> void:
+## Dec 21 shooter-seq tie-in: true when a state/turn payload
+## settles a shot OLDER than one already started here (its
+## shot_seq is behind the known seq for that shooter) — a stale
+## replay must never rewind the board/turn. Payloads without a
+## shot ref (older build, match start, timeout) never drop.
+## shot_seat travels in the SENDER's frame (see _serialize_state).
+func _shot_ref_stale(data: Dictionary) -> bool:
+	var shot_seq := int(data.get("shot_seq", -1))
+	if shot_seq < 0:
+		return false
+	var shot_seat := int(data.get("shot_seat", -1))
+	var known := -1
+	if shot_seat >= 0 and _translate_remote_seat(shot_seat) == local_seat:
+		known = _shot_seq # the shooter was me
+	elif player_count == 4 and shot_seat >= 0:
+		known = int(_last_shot_seq.get(shot_seat, -1))
+	else:
+		# 2p: one opponent — their latest shot seq, whatever
+		# real-seat key the transport stamped it with.
+		for v in _last_shot_seq.values():
+			known = maxi(known, int(v))
+	return shot_seq < known
+
+func _on_turn_message(data: Dictionary, from_queue: bool = false) -> void:
 	if mode != "online" or _is_turn_authority():
 		return
-	if _seq_seen(_last_turn_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
-		return
+	if not from_queue:
+		if _seq_seen(_last_turn_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+			return
+		if _shot_ref_stale(data):
+			return
+		# Dec 21 (user two-phone VS): the authority's turn used to
+		# land WHILE this phone was still animating the shot —
+		# turn flipped and the striker snapped to the next
+		# baseline with the disc still tipping into a pocket.
+		# Queue it (highest seq kept) and apply it in
+		# _resolve_shot once the board has settled, after the
+		# queued state snapshot's ease has started.
+		if phase == "shooting" or phase == "settling":
+			if _pending_turn_message.is_empty() \
+					or int(data.get("seq", -1)) \
+					>= int(_pending_turn_message.get("seq", -1)):
+				_pending_turn_message = data.duplicate()
+			return
+	_apply_turn_message(data, from_queue)
+
+## Apply one authority turn broadcast now (board free). Queued
+## turns glide the striker to the baseline (smooth) instead of
+## snapping it there at the end of the settle.
+func _apply_turn_message(data: Dictionary, smooth: bool = false) -> void:
 	# The turn travels in the SENDER's frame — translate it (2p
 	# frames are mirrored; see _translate_remote_rules).
 	rules_state["turn"] = _translate_remote_seat(int(data.get("turn", int(rules_state.get("turn", 0)))))
 	turn_time_max = float(data.get("time_max", TURN_TIME_SECONDS))
+	# Queued turns apply time_left exactly as sent — the clock
+	# the authority fixed, not a fresh full turn.
 	turn_time_left = float(data.get("time_left", turn_time_max))
 	_remote_shot_in_flight = false
-	_place_striker_for_turn()
+	_place_striker_for_turn(smooth)
 	_update_hud()
 	_play_pending_remote_shot()
+
+## Dec 21: apply the turn queued mid-shot (see _on_turn_message).
+## Called from _resolve_shot after _apply_pending_remote_state.
+func _apply_pending_turn_message() -> void:
+	if _pending_turn_message.is_empty():
+		return
+	var msg := _pending_turn_message
+	_pending_turn_message = {}
+	_on_turn_message(msg, true)
 
 ## v8.4: answer a resync request with my freshest snapshot (+ the
 ## turn, when I am the authority) — the requester queued a shot on
@@ -2336,6 +2538,13 @@ func _on_remote_shot(data: Dictionary, from_queue: bool = false) -> void:
 	# it is still the remote player's turn then). A newer shot
 	# supersedes a queued one (it belongs to a later turn state).
 	if phase != "place":
+		_pending_remote_shot = data.duplicate()
+		return
+	# Dec 21: a snapshot ease still running owns the piece
+	# positions — queue the shot until it lands (0.2 s,
+	# _tick_remote_sync plays it) instead of snapping the ease
+	# in _shoot and firing from mid-correction positions.
+	if not _remote_sync_targets.is_empty():
 		_pending_remote_shot = data.duplicate()
 		return
 	# The sender's striker position travels with the shot (v6). Old 2p
@@ -2407,6 +2616,8 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 		_show_message("Rival used FORCE", 2.0)
 	elif peer_pwr == "precision":
 		_show_message("Rival used PRECISION", 2.0)
+	_last_shot_ref_seq = int(data.get("seq", -1))
+	_last_shot_ref_seat = peer_seat
 	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)), float(data.get("spin", -1.0)))
 	# _shoot resets _magnet_shot for a local arm; restore the peer's.
 	if peer_pwr == "magnet":
@@ -2421,6 +2632,11 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 ## slot first and then returned, silently dropping it.
 func _play_pending_remote_shot() -> void:
 	if _pending_remote_shot.is_empty():
+		return
+	# Dec 21: never start while a snapshot ease is running or
+	# while _resolve_shot is mid settle->snapshot->turn — the
+	# ease finish / the queued turn plays it next.
+	if _applying_pending_sync or not _remote_sync_targets.is_empty():
 		return
 	# Only still valid if it is still the remote player's turn — a
 	# timeout may have passed the turn to us while it waited.
@@ -2592,16 +2808,27 @@ func _tick_remote_aim(delta: float) -> void:
 	if board_view.aim_visible:
 		board_view.aim_from = next
 
-func _on_remote_state(data: Dictionary) -> void:
-	if phase == "shooting":
-		# v8.4: a snapshot that arrives mid-shot is QUEUED, not
-		# dropped — _resolve_shot applies it once the board is free.
-		_pending_remote_state = data.duplicate()
-		return
-	# v8.4: stale/duplicate snapshots (same seq from the same sender)
-	# are ignored — a replayed snapshot must never rewind the board.
-	if mode == "online" and _seq_seen(_last_state_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
-		return
+func _on_remote_state(data: Dictionary, from_queue: bool = false) -> void:
+	if not from_queue:
+		# v8.4: stale/duplicate snapshots (same seq from the same
+		# sender) are ignored — a replayed snapshot must never
+		# rewind the board. Dec 21: checked BEFORE queueing (and
+		# the shooter-seq tie-in with it), so a stale snapshot
+		# can never overwrite a fresher queued one; the queued
+		# apply bypasses both (already vetted on receipt).
+		if mode == "online" and _seq_seen(_last_state_seq, int(data.get("from_seat", -1)), int(data.get("seq", -1))):
+			return
+		if mode == "online" and _shot_ref_stale(data):
+			return
+		if phase == "shooting" or phase == "settling":
+			# v8.4: a snapshot that arrives mid-shot is QUEUED,
+			# not dropped — _resolve_shot applies it once the
+			# board is free (highest seq kept).
+			if _pending_remote_state.is_empty() \
+					or int(data.get("seq", -1)) \
+					>= int(_pending_remote_state.get("seq", -1)):
+				_pending_remote_state = data.duplicate()
+			return
 	_remote_shot_in_flight = false
 	# A state resync moves the striker (placement below). A striker
 	# glide in progress is NOT dropped outright: the shot is still
@@ -2667,7 +2894,7 @@ func _apply_pending_remote_state() -> void:
 		return
 	var st := _pending_remote_state
 	_pending_remote_state = {}
-	_on_remote_state(st)
+	_on_remote_state(st, true)
 
 ## v8 motion: a remote state snapshot eases in over
 ## REMOTE_SYNC_DURATION instead of teleporting the pieces to the
@@ -2721,6 +2948,8 @@ func _tick_remote_sync(delta: float) -> void:
 	if t >= 1.0:
 		_remote_sync_from.clear()
 		_remote_sync_targets.clear()
+		# Dec 21: a remote shot gated on this ease plays now.
+		_play_pending_remote_shot()
 
 func _on_opponent_left() -> void:
 	if result_shown:
@@ -2822,7 +3051,55 @@ func _confirm_result() -> void:
 
 # ---------------------------------------------------------------------- AI
 
+## Dec 21 settle failsafe: a shot still rolling after
+## SHOOTING_FAILSAFE_S (rim oscillation, a piece creeping on a
+## pocket lip) force-settles — velocities zeroed, the normal
+## resolve runs, and any queued state snapshot / authority turn
+## applies through it. The board can never hang mid-shot.
+func _tick_shooting_failsafe(delta: float) -> void:
+	if phase != "shooting" or result_shown:
+		return
+	_shooting_elapsed += delta
+	if _shooting_elapsed < SHOOTING_FAILSAFE_S:
+		return
+	for pc in pieces:
+		(pc as Dictionary)["vel"] = Vector2.ZERO
+	_has_pending_impulse = false
+	_pending_impulse = Vector2.ZERO
+	if board_view != null:
+		board_view.interp_active = false
+	phase = "settling"
+	_resolve_shot()
+
+## Dec 21: feed the royal turn timer from the one clock
+## (turn_time_left/max — authority-synced online, striker Time
+## solo). Dimmed while a shot rolls and on the solo bot's turn,
+## exactly when the clock itself is frozen. The widget redraws
+## only on a real change, so calling this every frame is cheap.
+func _refresh_turn_timer() -> void:
+	if _turn_timer == null or rules_state.is_empty():
+		return
+	var dim := phase == "shooting" or phase == "settling" \
+		or (_is_local_ai_mode() \
+			and int(rules_state.get("turn", local_seat)) != local_seat)
+	_turn_timer.set_state(turn_time_left, turn_time_max, dim)
+
+## Dec 21: timer pill sits top-left, centred on the YOUR TURN
+## pill's height (2p and 4p pill bands differ; the 2p->4p HUD
+## conversion moves both together).
+func _position_turn_timer() -> void:
+	if _turn_timer == null or _turn_pill == null:
+		return
+	var pill_mid := (_turn_pill.offset_top + _turn_pill.offset_bottom) * 0.5
+	_turn_timer.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_turn_timer.offset_left = 8
+	_turn_timer.offset_right = 112
+	_turn_timer.offset_top = pill_mid - 22
+	_turn_timer.offset_bottom = pill_mid + 22
+
 func _process(delta: float) -> void:
+	_tick_shooting_failsafe(delta) # Dec 21: never hang mid-shot
+	_refresh_turn_timer() # Dec 21: royal timer (redraws on change)
 	# v8 motion: the remote-state ease and the striker glide run on
 	# the render clock, never on the physics sim.
 	_tick_remote_sync(delta)
@@ -3893,13 +4170,13 @@ func _framed_avatar(initial: String, px: float, identity: Dictionary = {}, level
 ## derived from its own XP + level, consistent for that persona.
 ## A real online opponent only shares name + level with us today,
 ## so the rest honestly reads "—" instead of invented numbers.
-func _make_avatar_tappable(holder: Control, who: String) -> void:
+func _profile_tap_button(tap_name: String) -> Button:
 	var tap := Button.new()
-	tap.name = "ProfileTapOpp" if who == "opp" else "ProfileTapMe"
+	tap.name = tap_name
 	tap.flat = true
 	tap.focus_mode = Control.FOCUS_NONE
 	tap.set_anchors_preset(Control.PRESET_FULL_RECT)
-	# Slightly bigger touch target than the 58 px pic itself.
+	# Slightly bigger touch target than the pic itself.
 	tap.offset_left = -10
 	tap.offset_top = -10
 	tap.offset_right = 10
@@ -3907,7 +4184,27 @@ func _make_avatar_tappable(holder: Control, who: String) -> void:
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		tap.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	tap.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	return tap
+
+func _make_avatar_tappable(holder: Control, who: String) -> void:
+	var tap := _profile_tap_button(
+		"ProfileTapOpp" if who == "opp" else "ProfileTapMe")
 	tap.pressed.connect(func() -> void: _show_profile_popup(who))
+	holder.add_child(tap)
+
+## Dec 21 (user): 4p grid slot -> seat, the same mapping
+## _update_hud fills the cells with: [me, partner, next
+## opponent, other opponent]. Resolved at TAP time, so a HUD
+## converted 2p->4p (_ensure_opp_rows) or a different local
+## seat can never open the wrong player's window.
+func _seat_for_slot4(slot: int) -> int:
+	var offsets := [0, 2, 1, 3]
+	return (local_seat + int(offsets[clampi(slot, 0, 3)])) % 4
+
+func _make_avatar_tappable4(holder: Control, slot: int) -> void:
+	var tap := _profile_tap_button("ProfileTap4_%d" % slot)
+	tap.pressed.connect(func() -> void:
+		_show_profile_popup_seat(_seat_for_slot4(slot)))
 	holder.add_child(tap)
 
 func _achievement_lines(matches: int, wins: int, queens: int,
@@ -3994,52 +4291,11 @@ func _profile_details(who: String) -> Dictionary:
 				Save.total_coins_pocketed),
 			"identity": {"avatar_id": Save.effective_avatar_id()}}
 	if player_count == 4:
-		# The top pic is the first-listed other player (see
-		# _update_hud); a real online player shares name + level.
+		# Legacy "opp" in 4p: first-listed other player. The grid
+		# taps use _profile_details_seat for the exact seat.
 		for s in range(4):
 			if s != local_seat and s < players4.size():
-				var p: Dictionary = players4[s]
-				var lv4 := int(p.get("level", 1))
-				if bool(p.get("is_matchmaking_bot", false)):
-					# Dec 18: disguised 4p bot — full persona, name only.
-					var xp4 := int(p.get("xp", (lv4 - 1) * Save.XP_PER_LEVEL))
-					var seed4 := String(p.get("name", "Player")) + str(int(p.get("identity_index", s)))
-					var st4 := _persona_stats(seed4, xp4)
-					var equip4 := _persona_equipment(seed4, lv4)
-					return {"name": String(p.get("name", "Player")),
-						"level": lv4, "world_rank": 0,
-						"xp": xp4, "known": true,
-						"id_text": "%s_%s" % [String(p.get("name", "Player")),
-							ProfileScreen.profile_number(seed4)],
-						"rank": Save.rank_name(lv4),
-						"country": String(p.get("country", "")),
-						"matches": int(st4["matches"]), "wins": int(st4["wins"]),
-						"streak_cur": mini(int(st4["best_streak"]), absi(seed4.hash()) % 4),
-						"streak_best": int(st4["best_streak"]),
-						"winnings": int(st4["wins"]) * 400 + absi(seed4.hash()) % 900,
-						"balance_coins": -1,
-						"striker": equip4["striker"], "puck": equip4["puck"],
-						"achievements": _achievement_lines(int(st4["matches"]),
-							int(st4["wins"]), int(st4["queens"]),
-							int(st4["best_streak"]), int(st4["coins_pocketed"])),
-						"identity": {"avatar_id": String(p.get("avatar_id", "")),
-							"flag_stripes": p.get("flag_stripes", []),
-							"flag_vertical": bool(p.get("flag_vertical", false)),
-							"flag_kind": String(p.get("flag_kind", ""))}}
-				return {"name": String(p.get("name", "Player")),
-					"level": lv4, "world_rank": int(p.get("world_rank", 0)),
-					"xp": 0, "known": false,
-					"id_text": "—", "rank": Save.rank_name(lv4),
-					"country": "", "matches": 0, "wins": 0,
-					"streak_cur": 0, "streak_best": 0,
-					"winnings": -1, "balance_coins": -1,
-					"striker": _striker_card_data(striker_for_seat(s))
-						if MatchDisplaySet.valid_striker_id(
-							String(p.get("striker", ""))) != "" else {},
-					"puck": {},
-					"achievements": ["Details not shared yet"],
-					"identity": {"avatar_id": AvatarCatalog.validated_peer_id(
-						String(p.get("avatar_id", "")), lv4)}}
+				return _profile_details_4p_seat(s)
 	var level := maxi(1, opponent_level)
 	if opponent_identity.has("xp"):
 		var xp := int(opponent_identity["xp"])
@@ -4107,10 +4363,72 @@ func _profile_details(who: String) -> Dictionary:
 			"flag_vertical": bool(opponent_identity.get("flag_vertical", false)),
 			"flag_kind": String(opponent_identity.get("flag_kind", ""))}}
 
+## Dec 21 (user): profile details for one exact seat — my
+## seat is my real Save numbers, a 4p seat is exactly
+## players4[seat] (disguised bot = full persona, name only;
+## real online = name + level, rest honestly unknown), and
+## the 2p opponent keeps the existing path.
+func _profile_details_seat(seat: int) -> Dictionary:
+	if seat == local_seat:
+		return _profile_details("me")
+	if player_count == 4 and seat >= 0 and seat < players4.size():
+		return _profile_details_4p_seat(seat)
+	return _profile_details("opp")
+
+func _profile_details_4p_seat(s: int) -> Dictionary:
+	var p: Dictionary = players4[s]
+	var lv4 := int(p.get("level", 1))
+	if bool(p.get("is_matchmaking_bot", false)):
+		# Dec 18: disguised 4p bot — full persona, name only.
+		var xp4 := int(p.get("xp", (lv4 - 1) * Save.XP_PER_LEVEL))
+		var seed4 := String(p.get("name", "Player")) + str(int(p.get("identity_index", s)))
+		var st4 := _persona_stats(seed4, xp4)
+		var equip4 := _persona_equipment(seed4, lv4)
+		return {"name": String(p.get("name", "Player")),
+			"level": lv4, "world_rank": 0,
+			"xp": xp4, "known": true,
+			"id_text": "%s_%s" % [String(p.get("name", "Player")),
+				ProfileScreen.profile_number(seed4)],
+			"rank": Save.rank_name(lv4),
+			"country": String(p.get("country", "")),
+			"matches": int(st4["matches"]), "wins": int(st4["wins"]),
+			"streak_cur": mini(int(st4["best_streak"]), absi(seed4.hash()) % 4),
+			"streak_best": int(st4["best_streak"]),
+			"winnings": int(st4["wins"]) * 400 + absi(seed4.hash()) % 900,
+			"balance_coins": -1,
+			"striker": equip4["striker"], "puck": equip4["puck"],
+			"achievements": _achievement_lines(int(st4["matches"]),
+				int(st4["wins"]), int(st4["queens"]),
+				int(st4["best_streak"]), int(st4["coins_pocketed"])),
+			"identity": {"avatar_id": String(p.get("avatar_id", "")),
+				"flag_stripes": p.get("flag_stripes", []),
+				"flag_vertical": bool(p.get("flag_vertical", false)),
+				"flag_kind": String(p.get("flag_kind", ""))}}
+	return {"name": String(p.get("name", "Player")),
+		"level": lv4, "world_rank": int(p.get("world_rank", 0)),
+		"xp": 0, "known": false,
+		"id_text": "—", "rank": Save.rank_name(lv4),
+		"country": "", "matches": 0, "wins": 0,
+		"streak_cur": 0, "streak_best": 0,
+		"winnings": -1, "balance_coins": -1,
+		"striker": _striker_card_data(striker_for_seat(s))
+			if MatchDisplaySet.valid_striker_id(
+				String(p.get("striker", ""))) != "" else {},
+		"puck": {},
+		"achievements": ["Details not shared yet"],
+		"identity": {"avatar_id": AvatarCatalog.validated_peer_id(
+			String(p.get("avatar_id", "")), lv4)}}
+
 func _show_profile_popup(who: String) -> void:
+	_show_profile_popup_details(_profile_details(who))
+
+## Dec 21: exact-seat profile window (4p grid taps).
+func _show_profile_popup_seat(seat: int) -> void:
+	_show_profile_popup_details(_profile_details_seat(seat))
+
+func _show_profile_popup_details(d: Dictionary) -> void:
 	if _profile_pop_dim != null and is_instance_valid(_profile_pop_dim):
 		return # one window at a time, never stacked
-	var d := _profile_details(who)
 	var av := _framed_avatar(
 		String(d["name"]).substr(0, 1).to_upper(), 124.0,
 		d["identity"], int(d["level"]), int(d.get("world_rank", 0)))
@@ -4205,7 +4523,8 @@ func _make_cell4(cell_name: String) -> Dictionary:
 	sc.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
 	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub.add_child(sc)
-	return {"root": cell, "style": style, "avatar_label": av[1],
+	return {"root": cell, "style": style, "avatar_holder": av[0],
+		"avatar_label": av[1],
 		"frame_overlay": av[2], "avatar_pic": av[3], "name": nm,
 		"level": lv, "chip": chip, "score": sc}
 
@@ -4220,6 +4539,10 @@ func _build_grid4(opp_box: VBoxContainer) -> void:
 	var names := ["MeCell", "PartnerCell", "OppCellA", "OppCellB"]
 	for i in range(4):
 		_cells4.append(_make_cell4(names[i]))
+		# Dec 21 (user): EVERY 4p profile pic tappable, exact
+		# seat resolved at tap time. _ensure_opp_rows rebuilds
+		# through here too, so the 2p->4p conversion gets taps.
+		_make_avatar_tappable4(_cells4[i]["avatar_holder"], i)
 	var top_row := HBoxContainer.new()
 	top_row.name = "OppTop"
 	top_row.add_theme_constant_override("separation", 8)
@@ -4548,6 +4871,16 @@ func _build_hud() -> void:
 	_turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_turn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_turn_pill.add_child(_turn_label)
+	# Dec 21 (user): premium royal turn timer top-left above the
+	# board, centred on the pill's height (pill spans centre
+	# ±238, so x 8..112 clears it with a gap; board top ~320 on
+	# 720x1640, timer bottom ~301 2p / ~286 4p). Every mode
+	# shares this HUD — 2p, 4p, bot, freestyle alike.
+	_turn_timer = TurnTimerRoyal.new()
+	_turn_timer.name = "TurnTimerRoyal"
+	root.add_child(_turn_timer)
+	_position_turn_timer()
+	_refresh_turn_timer()
 	# Aim-assist chip.
 	_assist_chip = Label.new()
 	_assist_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5335,6 +5668,7 @@ func _ensure_opp_rows() -> void:
 	RoyalUi.apply_cinzel(_opp_panel)
 	_turn_pill.offset_top = 144 + TOP_HUD_DROP + BOARD_DROP
 	_turn_pill.offset_bottom = 176 + TOP_HUD_DROP + BOARD_DROP
+	_position_turn_timer() # Dec 21: timer rides the pill band
 	_assist_chip.offset_top = assist_chip_top_for(get_viewport_rect().size)
 
 ## v9-match: the gold POT PILL — a centred gold pill under the
@@ -5673,3 +6007,4 @@ func _update_hud() -> void:
 		if _my_top_name_label != null:
 			_my_top_name_label.add_theme_color_override("font_color", UiKit.TEXT if turn_seat == local_seat else Color(0.55, 0.55, 0.55))
 	_fit_hud_labels()
+	_refresh_turn_timer() # Dec 21: dim/band follow the turn

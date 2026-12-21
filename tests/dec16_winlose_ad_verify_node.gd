@@ -100,10 +100,10 @@ func _run() -> void:
 	win_img.get_region(Rect2i(40, 30, 640, 340)).save_png(OUT + "/stars-closeup.png")
 	f._ped_buttons[0].pressed.emit() # claim winning amount
 	_check("win: winning amount credited", Save.coins == 560000, str(Save.coins))
-	f._ped_buttons[1].pressed.emit() # middle reward = ad
+	f._ped_buttons[1].pressed.emit() # v14.13: middle gems pedestal claims gems, never an ad
 	f._ped_buttons[1].pressed.emit() # double-tap guard
+	_check("win: middle tap claims gems, no ad (v14.13)", kinds == [], str(kinds))
 	f._ad_button.pressed.emit()
-	_check("win: middle tap requests extra ad once", kinds == ["extra"], str(kinds))
 	f.on_optional_ad_started() # ad really on screen now
 	f._x_button.pressed.emit() # X during a PLAYING ad must not exit
 	# Dec 17: X blocked only while an ad is really playing; a
