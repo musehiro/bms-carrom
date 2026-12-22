@@ -1684,6 +1684,22 @@ func _refresh_placement_block() -> void:
 ## the settle glide are not slides and stay silent.
 func _tick_slide_sound(delta: float) -> void:
 	_refresh_placement_block()
+	# Dec 22 Gemini slide: while a shot travels, the fastest
+	# moving piece drives the slide loop (volume/pitch/LP by
+	# its real speed, pan by its x, mute under 15 px/s).
+	if (phase == "shooting" or phase == "settling") \
+			and not result_shown:
+		var fast := 0.0
+		var fast_x := 360.0
+		for mp in pieces:
+			if not bool(mp["active"]):
+				continue
+			var spd: float = (mp["vel"] as Vector2).length()
+			if spd > fast:
+				fast = spd
+				fast_x = (mp["pos"] as Vector2).x
+		Sfx.striker_slide_update(fast, fast_x)
+		return
 	if phase != "place" or result_shown or _striker == null \
 			or not bool(_striker.get("active", false)):
 		_slide_prev_pos = Vector2.INF
@@ -1707,7 +1723,7 @@ func _tick_slide_sound(delta: float) -> void:
 	# a real stop still silences it within a frame or two.
 	_slide_speed = lerpf(_slide_speed, inst,
 		1.0 - exp(-18.0 * delta)) if inst > 0.0 else 0.0
-	Sfx.striker_slide_update(_slide_speed)
+	Sfx.striker_slide_update(_slide_speed, (_striker["pos"] as Vector2).x)
 
 ## Slide the striker to fraction t (0..1) along the local seat's
 ## baseline — the ONE positioning path, driven ONLY by the slider
@@ -2050,7 +2066,7 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 	for i in range(pieces.size()):
 		_shot_start_pos[i] = pieces[i]["pos"]
 	_prev_striker_vel = _pending_impulse
-	Sfx.click(power)
+	Sfx.click(power, (_striker["pos"] as Vector2).x)
 	if Save.vibration_on:
 		Input.vibrate_handheld(30)
 	if by_local and net:
@@ -2126,19 +2142,23 @@ func _physics_process(delta: float) -> void:
 		# real impact speed, strongest of each kind per step.
 		var strongest := 0.0
 		var strongest_striker := false
+		var strongest_x := 360.0
 		var wall_hit := 0.0
+		var wall_x := 360.0
 		for ev in phys_events:
 			if String(ev["type"]) == "collision":
 				if float(ev["force"]) > strongest:
 					strongest = float(ev["force"])
 					strongest_striker = bool(ev.get("striker", false))
-			else:
-				wall_hit = maxf(wall_hit, float(ev["force"]))
+					strongest_x = float(ev.get("x", 360.0))
+			elif float(ev["force"]) > wall_hit:
+				wall_hit = float(ev["force"])
+				wall_x = float(ev.get("x", 360.0))
 		if strongest > 0.0:
 			Sfx.piece_hit(clampf(strongest / 900.0, 0.05, 1.0),
-				strongest_striker)
+				strongest_striker, strongest_x)
 		if wall_hit > 90.0 and (strongest <= 0.0 or wall_hit > 260.0):
-			Sfx.cushion(clampf(wall_hit / 900.0, 0.05, 1.0))
+			Sfx.cushion(clampf(wall_hit / 900.0, 0.05, 1.0), wall_x)
 		# Fire flash on the first hard impact of this step.
 		if board_view.striker_has_fire():
 			for pp in pieces:
@@ -2179,7 +2199,7 @@ func _on_piece_pocketed(p: Dictionary) -> void:
 	# Dec 15 (user): the piece stays visible small in the pocket,
 	# stacking on the ones already there (queen too).
 	board_view.add_to_pocket(String(p["kind"]), int(p.get("pocket_idx", 0)))
-	Sfx.pocket(String(p["kind"]))
+	Sfx.pocket(String(p["kind"]), (p["pos"] as Vector2).x)
 	if Save.vibration_on:
 		Input.vibrate_handheld(60)
 

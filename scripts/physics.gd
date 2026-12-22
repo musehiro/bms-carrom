@@ -499,7 +499,7 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 			v.x *= tang_w
 		if hit_wall > 40.0:
 			events.append({"type": "wall", "force": hit_wall,
-				"kind": String(p["kind"])})
+				"kind": String(p["kind"]), "x": pos.x})
 		p["pos"] = pos
 		p["vel"] = v
 	# Coin-coin collisions (impulse + positional correction),
@@ -561,7 +561,8 @@ static func _substep(pieces: Array, dt: float, events: Array, pocketed: Array) -
 				if vn < 0.0:
 					if -vn > 25.0:
 						events.append({"type": "collision", "force": -vn,
-							"striker": sstriker[i] == 1 or sstriker[j] == 1})
+							"striker": sstriker[i] == 1 or sstriker[j] == 1,
+							"x": (spos[i].x + spos[j].x) * 0.5})
 					var ma: float = smass[i]
 					var mb: float = smass[j]
 					var impulse := -(1.0 + REST_COIN) * vn / (1.0 / ma + 1.0 / mb)

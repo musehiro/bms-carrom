@@ -62,8 +62,9 @@ func _ready() -> void:
 		OUT = args[0]
 	DirAccess.make_dir_recursive_absolute(OUT)
 
+	# Dec 22 Gemini modes: striker 820, coin 1240, cushion 210.
 	var kinds := {
-		"striker": 980.0, "piece": 1240.0, "wall": 640.0}
+		"striker": 820.0, "piece": 1240.0, "wall": 210.0}
 	for kind in kinds:
 		for force in [0.15, 0.4, 0.7, 1.0]:
 			var stream: AudioStreamWAV = Sfx.make_wood_stream(kind, force, 0)
@@ -74,7 +75,7 @@ func _ready() -> void:
 				peak = maxf(peak, absf(x))
 			_check("%s f=%.2f stream sane" % [kind, force],
 				stream.mix_rate == 44100 and peak > 0.5 and peak <= 0.92
-				and smp.size() > 4000 and smp.size() < 9000,
+				and smp.size() > 2000 and smp.size() < 5000,
 				"sr=%d peak=%.3f n=%d" % [stream.mix_rate, peak, smp.size()])
 		# Spectrum at mid force: fundamental dominates, the old
 		# glass partials (3.5k+) carry almost nothing.
@@ -99,7 +100,7 @@ func _ready() -> void:
 		var hard := _samples(Sfx.make_wood_stream(kind, 1.0, 0))
 		# Brightness probe: contact band for discs, upper frame
 		# mode for the cushion (it must never get glassy).
-		var probe := 1580.0 if kind == "wall" else 3350.0
+		var probe := 980.0 if kind == "wall" else 3350.0
 		# Effective brightness in game = stream probe power
 		# x playback gain (streams are peak-normalised; the
 		# force loudness lives in hit_volume_db). Dec 22
@@ -122,16 +123,17 @@ func _ready() -> void:
 		var peak := 0.0
 		for x in smp:
 			peak = maxf(peak, absf(x))
+		# Gemini: pocket 160 ms double, launch flick only.
 		_check("%s stream sane" % kind, peak > 0.5 and peak <= 0.92
-			and smp.size() > 8000, "peak=%.3f n=%d" % [peak, smp.size()])
+			and smp.size() > 3000, "peak=%.3f n=%d" % [peak, smp.size()])
 	# Pocket landing knock exists after the rim knock (not one
 	# cartoon sink tone): energy returns around 130 ms.
 	var pocket := _samples(Sfx.make_wood_stream("pocket", 0.5, 0))
-	_check("pocket has landing knock ~130ms",
-		_rms_db(pocket, 44100, 125.0, 150.0)
-		> _rms_db(pocket, 44100, 80.0, 105.0) + 6.0,
-		"land=%.1f gap=%.1f" % [_rms_db(pocket, 44100, 125.0, 150.0),
-			_rms_db(pocket, 44100, 80.0, 105.0)])
+	_check("pocket has landing knock ~75ms (160ms double)",
+		_rms_db(pocket, 44100, 75.0, 100.0)
+		> _rms_db(pocket, 44100, 45.0, 70.0) + 6.0,
+		"land=%.1f gap=%.1f" % [_rms_db(pocket, 44100, 75.0, 100.0),
+			_rms_db(pocket, 44100, 45.0, 70.0)])
 
 	# Variants differ; same seed reproduces exactly.
 	var v0: AudioStreamWAV = Sfx.make_wood_stream("piece", 0.7, 0)

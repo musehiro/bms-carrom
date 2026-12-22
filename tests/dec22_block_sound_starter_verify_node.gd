@@ -123,19 +123,25 @@ func _run() -> void:
 		bot_ok, bot_detail)
 
 	# --- (2) slide rub: only while moving, volume follows ---
+	# Dec 22 Gemini: mute under 15 px/s.
 	_check("slide silent at rest / creep",
 		not Sfx.slide_should_play(0.0)
-		and not Sfx.slide_should_play(20.0)
+		and not Sfx.slide_should_play(14.0)
 		and Sfx.slide_should_play(120.0))
 	_check("slide volume+pitch follow speed",
 		Sfx.slide_volume_db(80.0) < Sfx.slide_volume_db(300.0)
 		and Sfx.slide_volume_db(300.0) < Sfx.slide_volume_db(700.0)
 		and Sfx.slide_pitch(80.0) < Sfx.slide_pitch(700.0))
-	# Sample balance: slide far under a hard hit.
-	_check("slide quiet like sample (-42..-26 dB)",
-		Sfx.slide_volume_db(40.0) <= -40.0
-		and Sfx.slide_volume_db(700.0) <= -25.0
-		and Sfx.slide_volume_db(700.0) >= -28.0)
+	# Gemini -42..-10 dB pow curve; placement speeds stay
+	# at the sample's quiet balance, -10 only at shot speed.
+	_check("slide volume -42..-10, quiet at placement speed",
+		Sfx.slide_volume_db(15.0) <= -41.0
+		and Sfx.slide_volume_db(700.0) <= -28.0
+		and Sfx.slide_volume_db(1400.0) >= -10.5
+		and Sfx.slide_pitch(15.0) <= 0.73
+		and Sfx.slide_pitch(1400.0) >= 1.37
+		and Sfx.slide_lp_hz(15.0) <= 950.0
+		and Sfx.slide_lp_hz(1400.0) >= 5150.0)
 	var slide: AudioStreamWAV = Sfx.make_slide_stream()
 	slide.save_to_wav(OUT + "/slide.wav")
 	_check("slide stream loops cleanly (wood rub, no click end)",

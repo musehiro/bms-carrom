@@ -15,6 +15,25 @@ extends Node
 ## re-synthesised to the measured character. Our own
 ## synthesis only — no sample audio is copied. Force changes
 ## loudness, brightness and decay, never a glassy pitch climb.
+## Dec 22 Gemini spec (Godot Android Auth Fix chat, user asked
+## to apply it): coin 55 ms modes 1240/2680/4120 + noise BP
+## 3800; striker 75 ms 820/1890/3350 + noise BP 2900; cushion
+## 95 ms 210/460/980; pocket 160 ms double knock; playback
+## pitch random +-7%; pan by board x; pooled players. Slide
+## loop 1.8 s, BP 2100 Hz Q0.9 + 850 Hz peak + LP 5200,
+## volume pow(speed) -42..-10 dB, mute <15 px/s, pitch
+## 0.72..1.38, dynamic LP 900..5200 Hz. Sample check: the
+## coin/striker modes sit inside his sample's measured
+## 1.1-3.4 kHz hit band (4120 top mode is the one brighter
+## edge) and 55/75 ms matches its -20 dB-by-50 ms decay.
+## Gemini gave noise centres only, so noise level/Q are
+## calibrated to the sample centroid (first-40 ms measured
+## piece ~3.0 kHz, striker ~2.7 kHz vs sample 2.3-2.9 kHz);
+## the
+## slide BP centre 2100 Hz is duller than the sample slide's
+## 4-5 kHz centroid, and -10 dB is only reached at full shot
+## speed (1400 px/s) — at placement speeds the pow curve
+## keeps it at the sample's quiet -31..-42 dB balance.
 ## The win cheer is the one file-based sound: res://audio/cheer.wav
 ## (crowd cheer, supplied alongside this code) — played through the same
 ## 6-player pool on the Master bus, so the mute toggle respects it.
@@ -31,6 +50,7 @@ const CHEER_PATH := "res://audio/cheer.wav"
 var _cheer: AudioStream = null
 
 var _players: Array = []
+var _panners: Array = [] # one AudioEffectPanner per pool player
 var _enabled := true
 
 var _scroll_accum := 0.0
@@ -53,16 +73,41 @@ var _last_hit_force := {}
 # moment the slider stops. No background loop at rest.
 var _slide_player: AudioStreamPlayer = null
 var _slide_stream: AudioStreamWAV = null
+var _slide_lp: AudioEffectLowPassFilter = null
+var _slide_panner: AudioEffectPanner = null
+
+## One runtime bus per pooled player (panner -> Master) plus
+## one slide bus (dynamic lowpass + panner -> Master), so pan
+## and the slide cutoff never touch the Master mute truth.
+func _make_bus(bus_name: String) -> int:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx >= 0:
+		return idx
+	AudioServer.add_bus()
+	idx = AudioServer.bus_count - 1
+	AudioServer.set_bus_name(idx, bus_name)
+	AudioServer.set_bus_send(idx, "Master")
+	return idx
 
 func _ready() -> void:
 	ResourceLoader.load_threaded_request(CHEER_PATH, "", true)
 	for i in range(6):
+		var bus_idx := _make_bus("SfxPool%d" % i)
+		var panner := AudioEffectPanner.new()
+		AudioServer.add_bus_effect(bus_idx, panner)
+		_panners.append(panner)
 		var p := AudioStreamPlayer.new()
-		p.bus = "Master"
+		p.bus = "SfxPool%d" % i
 		add_child(p)
 		_players.append(p)
+	var slide_bus := _make_bus("SfxSlide")
+	_slide_lp = AudioEffectLowPassFilter.new()
+	_slide_lp.cutoff_hz = 900.0
+	AudioServer.add_bus_effect(slide_bus, _slide_lp)
+	_slide_panner = AudioEffectPanner.new()
+	AudioServer.add_bus_effect(slide_bus, _slide_panner)
 	_slide_player = AudioStreamPlayer.new()
-	_slide_player.bus = "Master"
+	_slide_player.bus = "SfxSlide"
 	add_child(_slide_player)
 	# Dec 15 (user): sound on EVERY interaction — any tab/button
 	# clicked = click sound, back button = its own sound, every
@@ -221,22 +266,55 @@ func _slide_sound() -> AudioStreamWAV:
 ## fundamental stays put, as on a real board.
 const WOOD_SR := 44100
 const WOOD_PARAMS := {
-	"striker": {"dur": 0.18, "noise": 2.8, "hp": 0.92,
-		"lp": 0.32, "tail": 0.45,
-		"modes": [[980.0, 0.42, 64.0], [1480.0, 0.38, 102.0],
-			[2080.0, 0.32, 160.0], [2780.0, 0.18, 240.0]],
-		"thump": [175.0, 0.10, 55.0]},
-	"piece": {"dur": 0.18, "noise": 2.6, "hp": 0.93,
-		"lp": 0.35, "tail": 0.45,
-		"modes": [[1240.0, 0.42, 70.0], [1820.0, 0.38, 115.0],
-			[2560.0, 0.34, 175.0], [3350.0, 0.20, 260.0]],
-		"thump": [205.0, 0.08, 62.0]},
-	"wall": {"dur": 0.18, "noise": 1.5, "hp": 0.90,
-		"lp": 0.26, "tail": 0.35,
-		"modes": [[640.0, 0.46, 60.0], [1020.0, 0.40, 98.0],
-			[1580.0, 0.30, 160.0], [2150.0, 0.14, 230.0]],
-		"thump": [150.0, 0.12, 48.0]},
+	"striker": {"dur": 0.075, "noise": 0.9, "noise_bp": 2900.0, "noise_q": 1.8,
+		"modes": [[820.0, 0.55, 75.0], [1890.0, 0.42, 115.0],
+			[3350.0, 0.28, 170.0]]},
+	"piece": {"dur": 0.055, "noise": 0.45, "noise_bp": 3800.0, "noise_q": 1.8,
+		"modes": [[1240.0, 0.50, 95.0], [2680.0, 0.40, 140.0],
+			[4120.0, 0.26, 200.0]]},
+	"wall": {"dur": 0.095, "noise": 0.5, "noise_bp": 1100.0, "noise_q": 1.8,
+		"modes": [[210.0, 0.62, 48.0], [460.0, 0.48, 72.0],
+			[980.0, 0.30, 120.0]]},
 }
+
+## RBJ biquad coefficients [b0,b1,b2,a1,a2] (a0 normalised).
+## kind: "bp" (constant 0 dB peak), "peak", "lp".
+static func biquad_coeffs(kind: String, freq: float, q: float,
+		gain_db: float = 0.0) -> Array:
+	var w := TAU * freq / float(WOOD_SR)
+	var alpha := sin(w) / (2.0 * q)
+	var cw := cos(w)
+	var b0 := 0.0
+	var b1 := 0.0
+	var b2 := 0.0
+	var a0 := 1.0 + alpha
+	var a1 := -2.0 * cw
+	var a2 := 1.0 - alpha
+	match kind:
+		"bp":
+			b0 = alpha
+			b2 = -alpha
+		"peak":
+			var amp := pow(10.0, gain_db / 40.0)
+			b0 = 1.0 + alpha * amp
+			b1 = -2.0 * cw
+			b2 = 1.0 - alpha * amp
+			a0 = 1.0 + alpha / amp
+			a2 = 1.0 - alpha / amp
+		"lp":
+			b0 = (1.0 - cw) * 0.5
+			b1 = 1.0 - cw
+			b2 = (1.0 - cw) * 0.5
+	return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+
+## Board x (54..666 surface) -> stereo pan, never hard-panned.
+static func pan_for_x(x: float) -> float:
+	return clampf((x - 360.0) / 306.0, -1.0, 1.0) * 0.7
+
+const PITCH_JITTER := 0.07 # Gemini: playback pitch random +-7%
+
+func hit_pitch() -> float:
+	return randf_range(1.0 - PITCH_JITTER, 1.0 + PITCH_JITTER)
 
 ## Loudness from impact force: soft touches stay soft, a full
 ## break is the loudest thing on the board. Continuous even
@@ -278,41 +356,46 @@ func _should_play(kind: String, force: float, now_ms: int) -> bool:
 
 ## Piece-on-piece (striker=true for the bigger, lower striker
 ## disc). force 0..1 from the physics impact speed.
-func piece_hit(force: float = 0.5, striker: bool = false) -> void:
+func piece_hit(force: float = 0.5, striker: bool = false,
+		pan_x: float = 360.0) -> void:
 	var kind := "striker" if striker else "piece"
 	var f := clampf(force, 0.03, 1.0)
 	if not _should_play(kind, f, Time.get_ticks_msec()):
 		return
-	_play(_wood_stream(kind, f), hit_volume_db(kind, f), 1.0)
+	_play(_wood_stream(kind, f), hit_volume_db(kind, f),
+		hit_pitch(), pan_for_x(pan_x))
 
-func striker_hit(force: float = 0.5) -> void:
-	piece_hit(force, true)
+func striker_hit(force: float = 0.5, pan_x: float = 360.0) -> void:
+	piece_hit(force, true, pan_x)
 
 ## Cushion/frame: dull wooden knock, force-scaled (was a fixed
 ## 320 Hz sine at one volume for every wall touch).
-func cushion(force: float = 0.5) -> void:
+func cushion(force: float = 0.5, pan_x: float = 360.0) -> void:
 	var f := clampf(force, 0.03, 1.0)
 	if not _should_play("wall", f, Time.get_ticks_msec()):
 		return
-	_play(_wood_stream("wall", f), hit_volume_db("wall", f), 1.0)
+	_play(_wood_stream("wall", f), hit_volume_db("wall", f),
+		hit_pitch(), pan_for_x(pan_x))
 
 ## Pocket: rim knock, fabric/net rustle, then the piece lands
 ## on the stack with damped wooden knocks. No chime, no
 ## pitch-fall cartoon sink. Striker falls heavier/lower.
-func pocket(kind: String = "piece") -> void:
+func pocket(kind: String = "piece", pan_x: float = 360.0) -> void:
 	var key := "pocket_striker" if kind == "striker" else "pocket"
 	if not _should_play(key, 0.6, Time.get_ticks_msec()):
 		return
-	_play(_wood_stream(key, 0.5), hit_volume_db(key, 0.5), 1.0)
+	_play(_wood_stream(key, 0.5), hit_volume_db(key, 0.5),
+		hit_pitch(), pan_for_x(pan_x))
 
 ## Striker launch (name kept for callers): a finger flick tick
 ## and the striker sliding on the board — NOT a piece clack
 ## before anything has been hit.
-func click(force: float = 0.7) -> void:
+func click(force: float = 0.7, pan_x: float = 360.0) -> void:
 	var f := clampf(force, 0.05, 1.0)
 	if not _should_play("launch", f, Time.get_ticks_msec()):
 		return
-	_play(_wood_stream("launch", f), hit_volume_db("launch", f), 1.0)
+	_play(_wood_stream("launch", f), hit_volume_db("launch", f),
+		hit_pitch(), pan_for_x(pan_x))
 
 func _force_bucket(force: float) -> float:
 	var best := 0.15
@@ -387,7 +470,7 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 	var modes: Array = []
 	var mode_idx := 0
 	for m in params["modes"]:
-		var freq := float(m[0]) * freq_scale * rng.randf_range(0.97, 1.03)
+		var freq := float(m[0]) * freq_scale * rng.randf_range(0.985, 1.015)
 		# Fundamental (first mode) always speaks; upper modes
 		# only join on harder hits — soft = dull, hard = bright.
 		var amp := float(m[1]) * (bright if mode_idx > 0
@@ -395,41 +478,38 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 		mode_idx += 1
 		modes.append([freq, amp, float(m[2]) * decay_scale,
 			rng.randf_range(0.0, 0.6)])
-	var thump: Array = params["thump"]
-	var thump_freq := float(thump[0]) * freq_scale
-	var thump_amp := float(thump[1]) * (0.55 + 0.55 * force)
+	# Contact "tak": noise through a bandpass at the Gemini
+	# centre (coin 3800 / striker 2900 / cushion 1100 Hz),
+	# decaying over the first ~10 ms.
+	var bp := biquad_coeffs("bp", float(params["noise_bp"]) * freq_scale,
+		float(params.get("noise_q", 1.8)))
 	var noise_amp := float(params["noise"]) * bright
-	# Contact "tak": band-limited noise (one-pole highpass +
-	# lowpass, ~1-4 kHz like the sample) decaying over
-	# ~25 ms, plus a quieter lower board tail (~-20 dB by
-	# 50 ms in the sample). Differenced noise measured
-	# >8 kHz — glassy, not wood.
-	var noise_decay := 210.0 - 60.0 * force
-	var hp_a := float(params.get("hp", 0.93))
-	var lp_a := float(params.get("lp", 0.35))
-	var tail_amp := float(params.get("tail", 0.45)) * bright
-	var prev_noise := 0.0
-	var hp := 0.0
-	var lp := 0.0
-	var hp2 := 0.0
-	var lp2 := 0.0
+	var noise_decay := 320.0 - 140.0 * force
+	var x1 := 0.0
+	var x2 := 0.0
+	var y1 := 0.0
+	var y2 := 0.0
+	var fade := int(WOOD_SR * 0.002)
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
-		var s := sin(TAU * thump_freq * t) * thump_amp * exp(-t * float(thump[2]))
+		var s := 0.0
 		for m in modes:
 			s += sin(TAU * float(m[0]) * t + float(m[3])) * float(m[1]) \
 				* exp(-t * float(m[2]))
 		var noise := rng.randf_range(-1.0, 1.0)
-		hp = hp_a * (hp + noise - prev_noise)
-		hp2 = 0.95 * (hp2 + noise - prev_noise)
-		prev_noise = noise
-		lp += lp_a * (hp - lp)
-		lp2 += 0.20 * (hp2 - lp2)
-		s += lp * noise_amp * exp(-t * noise_decay)
-		s += lp2 * tail_amp * exp(-t * 42.0)
-		# 0.2 ms attack ramp: fast like real contact, no click
-		# artifact from a waveform step.
-		out[i] = s * minf(1.0, t / 0.0002)
+		var y := float(bp[0]) * noise + float(bp[1]) * x1 \
+			+ float(bp[2]) * x2 - float(bp[3]) * y1 - float(bp[4]) * y2
+		x2 = x1
+		x1 = noise
+		y2 = y1
+		y1 = y
+		s += y * noise_amp * exp(-t * noise_decay)
+		# 0.2 ms attack ramp (no click step) + 2 ms end fade
+		# so the short Gemini durations never truncate audibly.
+		var env := minf(1.0, t / 0.0002)
+		if i >= frames - fade:
+			env *= float(frames - i) / float(fade)
+		out[i] = s * env
 	return out
 
 func _mix_into(buf: PackedFloat32Array, src: PackedFloat32Array,
@@ -442,45 +522,30 @@ func _mix_into(buf: PackedFloat32Array, src: PackedFloat32Array,
 		buf[idx] += src[i] * gain
 
 func _pocket_samples(striker: bool, rng: RandomNumberGenerator) -> PackedFloat32Array:
+	# Gemini: 160 ms double knock — rim knock as it tips over
+	# the edge, landing knock on the stack ~75 ms later, soft
+	# net rustle between. No chime, no cartoon sink.
 	var buf := PackedFloat32Array()
-	buf.resize(int(WOOD_SR * 0.40))
+	buf.resize(int(WOOD_SR * 0.160))
 	var disc := "striker" if striker else "piece"
-	# Rim knock as it tips over the edge, then the landing
-	# knock on the stack and two small settles.
-	_mix_into(buf, _knock_samples(disc, 0.45, rng), 0.0, 0.55)
-	_mix_into(buf, _knock_samples(disc, 0.65, rng, 0.92), 0.13, 0.9)
-	_mix_into(buf, _knock_samples(disc, 0.32, rng, 0.95), 0.23, 0.45)
-	_mix_into(buf, _knock_samples(disc, 0.18, rng, 0.97), 0.31, 0.25)
-	# Net/fabric rustle while it drops: soft lowpassed noise,
-	# no swish whistle.
+	var scale := 0.85 if striker else 1.0
+	_mix_into(buf, _knock_samples(disc, 0.45, rng, scale), 0.0, 0.55)
+	_mix_into(buf, _knock_samples(disc, 0.65, rng, scale * 0.92), 0.075, 0.95)
 	var lp := 0.0
 	for i in range(buf.size()):
 		var t := float(i) / WOOD_SR
 		lp += 0.06 * (rng.randf_range(-1.0, 1.0) - lp)
-		if t > 0.03 and t < 0.29:
-			buf[i] += lp * 0.45 * sin(PI * (t - 0.03) / 0.26)
+		if t > 0.02 and t < 0.11:
+			buf[i] += lp * 0.35 * sin(PI * (t - 0.02) / 0.09)
 	return buf
 
 func _launch_samples(force: float, rng: RandomNumberGenerator) -> PackedFloat32Array:
+	# Finger flick tick on the striker edge, quiet. The travel
+	# scrape is the speed-driven slide loop now (Dec 22 Gemini),
+	# so no baked slide tail here — the two would double up.
 	var buf := PackedFloat32Array()
-	buf.resize(int(WOOD_SR * 0.20))
-	# Finger flick tick on the striker edge, quiet.
+	buf.resize(int(WOOD_SR * 0.09))
 	_mix_into(buf, _knock_samples("striker", 0.2 + 0.3 * force, rng), 0.0, 0.30)
-	# Slide: bright dry wooden scrape (same band as the
-	# Dec 22 sample slide, centroid ~4-5 kHz), rises then
-	# dies as the striker runs away. Quiet — in the sample
-	# the slide sits far under the hits.
-	var hp := 0.0
-	var lp := 0.0
-	var prev := 0.0
-	for i in range(buf.size()):
-		var t := float(i) / WOOD_SR
-		var noise := rng.randf_range(-1.0, 1.0)
-		hp = 0.92 * (hp + noise - prev)
-		prev = noise
-		lp += 0.30 * (hp - lp)
-		var env := minf(1.0, t / 0.03) * exp(-t * 16.0)
-		buf[i] += lp * (0.16 + 0.20 * force) * env
 	return buf
 
 ## Dec 17 fix6: THE one sound mute. Save.sound_on is the truth;
@@ -492,28 +557,33 @@ func _launch_samples(force: float, rng: RandomNumberGenerator) -> PackedFloat32A
 ## --- Striker slide rub (Dec 22, user video) ---
 ## Pure mapping so tests pin it: silent below a real movement
 ## threshold, volume + pitch following the slide speed.
-const SLIDE_MIN_SPEED := 35.0 # board px/s
+const SLIDE_MIN_SPEED := 15.0 # board px/s, Gemini mute below this
+const SLIDE_MAX_SPEED := 1400.0 # full-power shot speed = top of range
 
 static func slide_should_play(speed: float) -> bool:
 	return speed >= SLIDE_MIN_SPEED
 
-## Sample levels: slide peak 0.012-0.030 against a hard
-## hit at ~0.99. This stream peaks at 0.72, hits at 0.9,
-## so -42..-26 dB puts the slide peak at ~0.006-0.036 —
-## the same quiet-under-the-hits balance as his sample,
-## rising with speed. (v14.19 -34..-12 dB was far louder.)
+static func slide_t(speed: float) -> float:
+	return clampf((speed - SLIDE_MIN_SPEED)
+		/ (SLIDE_MAX_SPEED - SLIDE_MIN_SPEED), 0.0, 1.0)
+
+## Gemini: volume pow(speed) -42..-10 dB. The pow exponent
+## keeps placement-speed slides (<=700 px/s) at -31 dB or
+## quieter — the sample's quiet-under-the-hits balance —
+## and only a full-speed shot slide reaches -10 dB.
 static func slide_volume_db(speed: float) -> float:
-	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
-	return -42.0 + 16.0 * pow(t, 0.6)
+	return -42.0 + 32.0 * pow(slide_t(speed), 1.5)
 
 static func slide_pitch(speed: float) -> float:
-	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
-	return 0.92 + 0.26 * t
+	return 0.72 + 0.66 * slide_t(speed)
+
+static func slide_lp_hz(speed: float) -> float:
+	return 900.0 + 4300.0 * slide_t(speed)
 
 ## Feed the striker's current slide speed (board px/s) while
 ## placing. Starts the wooden rub when it moves, tracks its
 ## volume/pitch, and stops it as soon as movement stops.
-func striker_slide_update(speed: float) -> void:
+func striker_slide_update(speed: float, pan_x: float = 360.0) -> void:
 	if not _enabled or not slide_should_play(speed):
 		striker_slide_stop()
 		return
@@ -525,6 +595,10 @@ func striker_slide_update(speed: float) -> void:
 		_slide_player.stream = _slide_stream
 	_slide_player.volume_db = slide_volume_db(speed)
 	_slide_player.pitch_scale = slide_pitch(speed)
+	if _slide_lp != null:
+		_slide_lp.cutoff_hz = slide_lp_hz(speed)
+	if _slide_panner != null:
+		_slide_panner.pan = pan_for_x(pan_x)
 	if not _slide_player.playing:
 		_slide_player.play()
 
@@ -539,31 +613,56 @@ func is_striker_sliding() -> bool:
 ## wobble, ends crossfaded into the start so the loop has no
 ## click. Real wood friction only — no tone, no bottle ring.
 func make_slide_stream() -> AudioStreamWAV:
+	# Gemini chain, baked into the loop: white noise ->
+	# bandpass 2100 Hz Q0.9 -> peaking 850 Hz (+4 dB) ->
+	# lowpass 5200 Hz, 1.8 s, ends crossfaded for a clean
+	# loop. A slow stick-slip grain envelope keeps it wooden,
+	# never a steady hiss. The dynamic 900..5200 Hz lowpass
+	# runs live on the slide bus (slide_lp_hz).
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261222
-	var frames := int(WOOD_SR * 1.4)
+	var frames := int(WOOD_SR * 1.8)
 	var buf := PackedFloat32Array()
 	buf.resize(frames)
-	# Bright dry scrape like the sample: white noise through
-	# a one-pole highpass (0.92) and lowpass (0.30) —
-	# measured centroid ~5 kHz, energy 500 Hz-16 kHz,
-	# matching the sample slide. A slow stick-slip grain
-	# envelope keeps it wooden, never a steady hiss.
-	var hp := 0.0
-	var lp := 0.0
-	var prev := 0.0
+	var chain := [biquad_coeffs("bp", 2100.0, 0.9),
+		biquad_coeffs("peak", 850.0, 1.0, 4.0),
+		biquad_coeffs("lp", 5200.0, 0.707)]
+	var xs := [0.0, 0.0, 0.0]
+	var x2s := [0.0, 0.0, 0.0]
+	var ys := [0.0, 0.0, 0.0]
+	var y2s := [0.0, 0.0, 0.0]
 	var grain_env := 0.8
+	# Warm the filters up first so the loop head is settled.
+	for warm in range(int(WOOD_SR * 0.25)):
+		var wn: float = rng.randf_range(-1.0, 1.0)
+		for f in range(3):
+			var c: Array = chain[f]
+			var wy: float = float(c[0]) * wn + float(c[1]) * xs[f] \
+				+ float(c[2]) * x2s[f] - float(c[3]) * ys[f] \
+				- float(c[4]) * y2s[f]
+			x2s[f] = xs[f]
+			xs[f] = wn
+			y2s[f] = ys[f]
+			ys[f] = wy
+			wn = wy
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
-		var noise := rng.randf_range(-1.0, 1.0)
-		hp = 0.92 * (hp + noise - prev)
-		prev = noise
-		lp += 0.30 * (hp - lp)
+		var v: float = rng.randf_range(-1.0, 1.0)
+		for f in range(3):
+			var c: Array = chain[f]
+			var y: float = float(c[0]) * v + float(c[1]) * xs[f] \
+				+ float(c[2]) * x2s[f] - float(c[3]) * ys[f] \
+				- float(c[4]) * y2s[f]
+			x2s[f] = xs[f]
+			xs[f] = v
+			y2s[f] = ys[f]
+			ys[f] = y
+			v = y
 		grain_env += 0.0012 * (rng.randf_range(0.45, 1.15) - grain_env)
 		var wobble := 0.88 + 0.12 * sin(TAU * 2.3 * t) * sin(TAU * 0.9 * t + 1.3)
-		buf[i] = lp * 2.4 * grain_env * wobble
-	# Crossfade the last 0.15 s into the head: clean loop.
-	var fade := int(WOOD_SR * 0.15)
+		buf[i] = v * 2.4 * grain_env * wobble
+	# Crossfade the last 0.2 s into the head: clean loop.
+	var fade := int(WOOD_SR * 0.2)
 	for i in range(fade):
 		var w := float(i) / float(fade)
 		buf[frames - fade + i] = buf[frames - fade + i] * (1.0 - w) + buf[i] * w
@@ -589,20 +688,30 @@ func set_enabled(on: bool) -> void:
 func is_enabled() -> bool:
 	return _enabled
 
-func _play(stream: AudioStreamWAV, volume_db: float = 0.0, pitch: float = 1.0) -> void:
+func _play(stream: AudioStream, volume_db: float = 0.0,
+		pitch: float = 1.0, pan: float = 0.0) -> void:
 	if not _enabled:
 		return
-	for p in _players:
-		if not p.playing:
-			p.stream = stream
-			p.volume_db = volume_db
-			p.pitch_scale = pitch
-			p.play()
-			return
-	_players[0].stream = stream
-	_players[0].volume_db = volume_db
-	_players[0].pitch_scale = pitch
-	_players[0].play()
+	var chosen := -1
+	for i in range(_players.size()):
+		if not _players[i].playing:
+			chosen = i
+			break
+	if chosen < 0:
+		# Pool full (break cascade): steal the longest-playing
+		# voice, never always player 0.
+		var longest := -1.0
+		for i in range(_players.size()):
+			var pos: float = _players[i].get_playback_position()
+			if pos > longest:
+				longest = pos
+				chosen = i
+	if chosen < _panners.size() and _panners[chosen] != null:
+		_panners[chosen].pan = clampf(pan, -1.0, 1.0)
+	_players[chosen].stream = stream
+	_players[chosen].volume_db = volume_db
+	_players[chosen].pitch_scale = pitch
+	_players[chosen].play()
 
 func _tone(freq: float, duration: float, decay: float, noise: float = 0.0, sample_rate: int = 22050) -> AudioStreamWAV:
 	var frames := int(sample_rate * duration)
