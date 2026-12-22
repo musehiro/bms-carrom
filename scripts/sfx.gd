@@ -2,12 +2,19 @@ extends Node
 
 ## Sfx — autoload. Procedural sounds (no audio files needed).
 ## Dec 17 (user: hit sounds like bottles/glass): board hits are
-## now a physical wooden knock, not ringing sine partials — a
-## 2-4 ms band-limited contact transient, heavily damped low
-## body modes of the disc (striker lower than a coin, cushion
-## lowest) and a short board thump. Force changes loudness,
-## brightness (transient + upper modes) and decay, never a
-## glassy pitch climb. See make_wood_stream.
+## a physical wooden knock, not ringing sine partials.
+## Dec 22 (user sample video, analysed): his reference hit
+## is a BRIGHT wooden "tak" — dominant modes ~1.1-3.4 kHz,
+## first-40 ms centroid 2.3-2.9 kHz, almost no energy below
+## 500 Hz, decay ~-20 dB by 50 ms — and his striker slide is
+## a very quiet bright dry wooden scrape (centroid ~4-5 kHz,
+## peak -35..-45 dB under a hard hit), only while it moves.
+## Our Dec 17 knock (modes 560-1850 Hz + thump, centroid
+## ~0.9 kHz) and v14.19 slide (lowpassed rumble) were far
+## too dull/low next to that sample, so both are
+## re-synthesised to the measured character. Our own
+## synthesis only — no sample audio is copied. Force changes
+## loudness, brightness and decay, never a glassy pitch climb.
 ## The win cheer is the one file-based sound: res://audio/cheer.wav
 ## (crowd cheer, supplied alongside this code) — played through the same
 ## 6-player pool on the Master bus, so the mute toggle respects it.
@@ -214,18 +221,21 @@ func _slide_sound() -> AudioStreamWAV:
 ## fundamental stays put, as on a real board.
 const WOOD_SR := 44100
 const WOOD_PARAMS := {
-	"striker": {"dur": 0.16, "noise": 1.85,
-		"modes": [[560.0, 0.55, 62.0], [860.0, 0.40, 105.0],
-			[1280.0, 0.22, 175.0], [1850.0, 0.09, 300.0]],
-		"thump": [170.0, 0.26, 55.0]},
-	"piece": {"dur": 0.13, "noise": 1.75,
-		"modes": [[820.0, 0.55, 82.0], [1240.0, 0.38, 140.0],
-			[1780.0, 0.20, 235.0], [2450.0, 0.07, 390.0]],
-		"thump": [215.0, 0.15, 70.0]},
-	"wall": {"dur": 0.18, "noise": 0.80,
-		"modes": [[340.0, 0.55, 60.0], [560.0, 0.52, 100.0],
-			[840.0, 0.28, 165.0]],
-		"thump": [145.0, 0.24, 52.0]},
+	"striker": {"dur": 0.18, "noise": 2.8, "hp": 0.92,
+		"lp": 0.32, "tail": 0.45,
+		"modes": [[980.0, 0.42, 64.0], [1480.0, 0.38, 102.0],
+			[2080.0, 0.32, 160.0], [2780.0, 0.18, 240.0]],
+		"thump": [175.0, 0.10, 55.0]},
+	"piece": {"dur": 0.18, "noise": 2.6, "hp": 0.93,
+		"lp": 0.35, "tail": 0.45,
+		"modes": [[1240.0, 0.42, 70.0], [1820.0, 0.38, 115.0],
+			[2560.0, 0.34, 175.0], [3350.0, 0.20, 260.0]],
+		"thump": [205.0, 0.08, 62.0]},
+	"wall": {"dur": 0.18, "noise": 1.5, "hp": 0.90,
+		"lp": 0.26, "tail": 0.35,
+		"modes": [[640.0, 0.46, 60.0], [1020.0, 0.40, 98.0],
+			[1580.0, 0.30, 160.0], [2150.0, 0.14, 230.0]],
+		"thump": [150.0, 0.12, 48.0]},
 }
 
 ## Loudness from impact force: soft touches stay soft, a full
@@ -389,21 +399,34 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 	var thump_freq := float(thump[0]) * freq_scale
 	var thump_amp := float(thump[1]) * (0.55 + 0.55 * force)
 	var noise_amp := float(params["noise"]) * bright
-	var noise_decay := 720.0 - 300.0 * force
+	# Contact "tak": band-limited noise (one-pole highpass +
+	# lowpass, ~1-4 kHz like the sample) decaying over
+	# ~25 ms, plus a quieter lower board tail (~-20 dB by
+	# 50 ms in the sample). Differenced noise measured
+	# >8 kHz — glassy, not wood.
+	var noise_decay := 210.0 - 60.0 * force
+	var hp_a := float(params.get("hp", 0.93))
+	var lp_a := float(params.get("lp", 0.35))
+	var tail_amp := float(params.get("tail", 0.45)) * bright
 	var prev_noise := 0.0
+	var hp := 0.0
 	var lp := 0.0
+	var hp2 := 0.0
+	var lp2 := 0.0
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
 		var s := sin(TAU * thump_freq * t) * thump_amp * exp(-t * float(thump[2]))
 		for m in modes:
-			s += sin(TAU * float(m[0]) * t + float(m[3])) * float(m[1]) 				* exp(-t * float(m[2]))
-		# Contact transient: differenced noise through a one-pole
-		# lowpass = band-limited "tak", gone in ~3 ms. This is
-		# the wood edge; there is no sustained high partial.
+			s += sin(TAU * float(m[0]) * t + float(m[3])) * float(m[1]) \
+				* exp(-t * float(m[2]))
 		var noise := rng.randf_range(-1.0, 1.0)
-		lp += 0.38 * ((noise - prev_noise) - lp)
+		hp = hp_a * (hp + noise - prev_noise)
+		hp2 = 0.95 * (hp2 + noise - prev_noise)
 		prev_noise = noise
+		lp += lp_a * (hp - lp)
+		lp2 += 0.20 * (hp2 - lp2)
 		s += lp * noise_amp * exp(-t * noise_decay)
+		s += lp2 * tail_amp * exp(-t * 42.0)
 		# 0.2 ms attack ramp: fast like real contact, no click
 		# artifact from a waveform step.
 		out[i] = s * minf(1.0, t / 0.0002)
@@ -443,17 +466,21 @@ func _launch_samples(force: float, rng: RandomNumberGenerator) -> PackedFloat32A
 	buf.resize(int(WOOD_SR * 0.20))
 	# Finger flick tick on the striker edge, quiet.
 	_mix_into(buf, _knock_samples("striker", 0.2 + 0.3 * force, rng), 0.0, 0.30)
-	# Slide: lowpassed board noise, rises then dies as the
-	# striker runs away from the finger.
+	# Slide: bright dry wooden scrape (same band as the
+	# Dec 22 sample slide, centroid ~4-5 kHz), rises then
+	# dies as the striker runs away. Quiet — in the sample
+	# the slide sits far under the hits.
+	var hp := 0.0
 	var lp := 0.0
+	var prev := 0.0
 	for i in range(buf.size()):
 		var t := float(i) / WOOD_SR
-		# Plain noise through a low one-pole: board slide, not
-		# sandpaper hiss (differenced noise measured 4.9 kHz
-		# centroid — brighter than the hit itself).
-		lp += 0.08 * (rng.randf_range(-1.0, 1.0) - lp)
+		var noise := rng.randf_range(-1.0, 1.0)
+		hp = 0.92 * (hp + noise - prev)
+		prev = noise
+		lp += 0.30 * (hp - lp)
 		var env := minf(1.0, t / 0.03) * exp(-t * 16.0)
-		buf[i] += lp * (0.30 + 0.35 * force) * env
+		buf[i] += lp * (0.16 + 0.20 * force) * env
 	return buf
 
 ## Dec 17 fix6: THE one sound mute. Save.sound_on is the truth;
@@ -470,13 +497,18 @@ const SLIDE_MIN_SPEED := 35.0 # board px/s
 static func slide_should_play(speed: float) -> bool:
 	return speed >= SLIDE_MIN_SPEED
 
+## Sample levels: slide peak 0.012-0.030 against a hard
+## hit at ~0.99. This stream peaks at 0.72, hits at 0.9,
+## so -42..-26 dB puts the slide peak at ~0.006-0.036 —
+## the same quiet-under-the-hits balance as his sample,
+## rising with speed. (v14.19 -34..-12 dB was far louder.)
 static func slide_volume_db(speed: float) -> float:
 	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
-	return -34.0 + 22.0 * pow(t, 0.6)
+	return -42.0 + 16.0 * pow(t, 0.6)
 
 static func slide_pitch(speed: float) -> float:
 	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
-	return 0.90 + 0.25 * t
+	return 0.92 + 0.26 * t
 
 ## Feed the striker's current slide speed (board px/s) while
 ## placing. Starts the wooden rub when it moves, tracks its
@@ -512,21 +544,29 @@ func make_slide_stream() -> AudioStreamWAV:
 	var frames := int(WOOD_SR * 1.4)
 	var buf := PackedFloat32Array()
 	buf.resize(frames)
+	# Bright dry scrape like the sample: white noise through
+	# a one-pole highpass (0.92) and lowpass (0.30) —
+	# measured centroid ~5 kHz, energy 500 Hz-16 kHz,
+	# matching the sample slide. A slow stick-slip grain
+	# envelope keeps it wooden, never a steady hiss.
+	var hp := 0.0
 	var lp := 0.0
-	var lp2 := 0.0
+	var prev := 0.0
+	var grain_env := 0.8
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
-		lp += 0.055 * (rng.randf_range(-1.0, 1.0) - lp)
-		lp2 += 0.012 * (lp - lp2)
-		var grain := 0.78 + 0.22 * sin(TAU * 2.3 * t) \
-			* sin(TAU * 0.9 * t + 1.3)
-		buf[i] = (lp * 2.6 + lp2 * 1.8) * grain
-	# Crossfade the last 0.15 s into the head for a clean loop.
+		var noise := rng.randf_range(-1.0, 1.0)
+		hp = 0.92 * (hp + noise - prev)
+		prev = noise
+		lp += 0.30 * (hp - lp)
+		grain_env += 0.0012 * (rng.randf_range(0.45, 1.15) - grain_env)
+		var wobble := 0.88 + 0.12 * sin(TAU * 2.3 * t) * sin(TAU * 0.9 * t + 1.3)
+		buf[i] = lp * 2.4 * grain_env * wobble
+	# Crossfade the last 0.15 s into the head: clean loop.
 	var fade := int(WOOD_SR * 0.15)
 	for i in range(fade):
 		var w := float(i) / float(fade)
-		buf[frames - fade + i] = buf[frames - fade + i] * (1.0 - w) \
-			+ buf[i] * w
+		buf[frames - fade + i] = buf[frames - fade + i] * (1.0 - w) + buf[i] * w
 	var peak := 0.0
 	for x in buf:
 		peak = maxf(peak, absf(x))

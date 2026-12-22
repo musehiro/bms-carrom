@@ -1,12 +1,15 @@
 extends Node
-## Dec 22 verify (user video 07:49): (1) striker placement
-## block — red ring, no shot from a spot overlapping/nearly
-## touching a piece, every side; bot never chooses a blocked
-## spot; (2) striker slide = wooden rub only while moving,
-## volume follows speed, stops when the slider stops; wooden
-## hits stay force-scaled; (3) free starter = plain white, no
-## tail/aura/glow/effect, no bounce/force boost, 5 dots; paid
-## discs keep tail + scaled stats.
+## Dec 22 verify (user video 07:49 + screenshots 09:17-09:19):
+## (1) RED ONLY ON ACTUAL OVERLAP — striker overlapping a
+## piece even slightly (centre dist < 22+16=38) = red ring,
+## no shot; near with any clear gap (incl. exactly touching
+## at 38.0 and the old v14.19 margin zone 38-44) = no red,
+## shot allowed, every side; bot never chooses an overlap
+## spot and is not blocked by a merely-near piece;
+## (2) sounds match his sample: slide = quiet bright wooden
+## scrape only while moving, volume/pitch follow speed,
+## stops when the slider stops; wooden hits bright tak,
+## force-scaled; (3) free starter plain (v14.19 kept).
 ## xvfb-run godot --resolution 720x1280 --path . \
 ##   res://tests/dec22_block_sound_starter_verify.tscn -- <outdir>
 var OUT := "/tmp/blockstarter"
@@ -61,17 +64,19 @@ func _run() -> void:
 			_check("nearest clear seat %d pc %d" % [seat, pc],
 				not CarromPhysics.placement_blocked(near, fixed)
 				and fixed != base)
-	# Margin boundary: radii 22+16+6 = 44 centre distance.
+	# Overlap boundary: radii 22+16 = 38 centre distance.
+	# Slight overlap blocks; exactly touching and any clear
+	# gap (incl. old margin zone) never blocks.
 	var b0 := CarromPhysics.baseline_pos(0, 2)
-	for d in [20.0, 38.0, 43.0]:
+	for d in [20.0, 30.0, 37.0, 37.9]:
 		var ps := [CarromPhysics.make_piece("queen",
 			b0 + Vector2(d, 0))]
-		_check("blocked at centre dist %.0f" % d,
+		_check("overlap blocked at centre dist %.1f" % d,
 			CarromPhysics.placement_blocked(ps, b0))
-	for d in [45.0, 60.0]:
+	for d in [38.0, 38.5, 39.0, 41.0, 44.0, 60.0]:
 		var ps2 := [CarromPhysics.make_piece("white",
 			b0 + Vector2(d, 0))]
-		_check("clear at centre dist %.0f" % d,
+		_check("clear gap NOT blocked at centre dist %.1f" % d,
 			not CarromPhysics.placement_blocked(ps2, b0))
 	var gone := CarromPhysics.make_piece("black", b0)
 	gone["active"] = false
@@ -126,7 +131,13 @@ func _run() -> void:
 		Sfx.slide_volume_db(80.0) < Sfx.slide_volume_db(300.0)
 		and Sfx.slide_volume_db(300.0) < Sfx.slide_volume_db(700.0)
 		and Sfx.slide_pitch(80.0) < Sfx.slide_pitch(700.0))
+	# Sample balance: slide far under a hard hit.
+	_check("slide quiet like sample (-42..-26 dB)",
+		Sfx.slide_volume_db(40.0) <= -40.0
+		and Sfx.slide_volume_db(700.0) <= -25.0
+		and Sfx.slide_volume_db(700.0) >= -28.0)
 	var slide: AudioStreamWAV = Sfx.make_slide_stream()
+	slide.save_to_wav(OUT + "/slide.wav")
 	_check("slide stream loops cleanly (wood rub, no click end)",
 		slide.loop_mode == AudioStreamWAV.LOOP_FORWARD
 		and slide.loop_end > slide.loop_begin
@@ -177,7 +188,9 @@ func _run() -> void:
 		int(ShopData.striker_by_id("striker01")["price"]) == 0
 		and int(BoardView.tail_profile("classic")["strands"]) == 0)
 
-	# --- live board: screenshots (a) blocked (b) clear ---
+	# --- live board screenshots FIRST ---
+	# (a) near piece, clear gap: NO red, aim shows, can shoot.
+	# (b) slight overlap: red ring, blocked.
 	var bv := BoardView.new()
 	add_child(bv)
 	bv.your_turn = true
@@ -189,7 +202,8 @@ func _run() -> void:
 		{"kind": "striker", "pos": striker_pos,
 			"r": CarromPhysics.STRIKER_R, "active": true,
 			"vel": Vector2.ZERO},
-		{"kind": "black", "pos": striker_pos + Vector2(34, -6),
+		# centre dist ~41: 3 px clear gap, inside old margin
+		{"kind": "black", "pos": striker_pos + Vector2(40, -8),
 			"r": CarromPhysics.COIN_R, "active": true,
 			"vel": Vector2.ZERO},
 		{"kind": "white", "pos": centre + Vector2(90, -40),
@@ -204,10 +218,22 @@ func _run() -> void:
 	]
 	bv.placement_blocked = CarromPhysics.placement_blocked(
 		bv.pieces, striker_pos)
-	_check("live blocked flag from real pieces",
+	bv.aim_visible = true
+	bv.aim_from = striker_pos
+	bv.aim_dir = Vector2(0.25, -1.0).normalized()
+	bv.aim_power = 0.62
+	_check("near clear gap: no red, can shoot",
+		not bv.placement_blocked)
+	await _shot("a-near-clear-gap-no-red.png")
+	# Slide into slight overlap (centre dist ~34 < 38): red.
+	bv.pieces[1]["pos"] = striker_pos + Vector2(33, -7)
+	bv.placement_blocked = CarromPhysics.placement_blocked(
+		bv.pieces, striker_pos)
+	bv.aim_visible = false
+	_check("slight overlap: red ring blocked",
 		bv.placement_blocked and not bv.disc_is_bought())
-	await _shot("a-blocked-red-ring.png")
-	# Slide clear: red gone, aim arrow + 5 dots show.
+	await _shot("b-slight-overlap-red-ring.png")
+	# Slide clear again: red gone, aim arrow + 5 dots show.
 	striker_pos = Vector2(centre.x + 130.0,
 		CarromPhysics.baseline_y(0))
 	bv.pieces[0]["pos"] = striker_pos
@@ -219,7 +245,7 @@ func _run() -> void:
 	bv.aim_power = 0.62
 	_check("live clear after sliding away",
 		not bv.placement_blocked)
-	await _shot("b-clear-aim.png")
+	await _shot("c-clear-aim.png")
 	# Starter moving: no trail spawns. Paid moving: trail spawns.
 	bv.aim_visible = false
 	bv.pieces[0]["vel"] = Vector2(500, -500)

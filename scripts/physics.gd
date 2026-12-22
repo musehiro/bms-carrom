@@ -209,22 +209,25 @@ static func baseline_pos(seat: int, player_count: int = 2) -> Vector2:
 static func baseline_axis(seat: int, player_count: int = 2) -> String:
 	return "y" if seat_side(seat, player_count) in ["left", "right"] else "x"
 
-## Dec 22 (user video): striker placement block. A piece sitting
-## on/near the striker's baseline spot so the striker overlaps it
-## or nearly touches it (edge gap under the margin) makes that
-## spot BLOCKED — red ring on the striker, shooting disabled
-## until the player slides to a clear spot. Clearance is the real
-## radii (striker 22 + coin 16) plus a small 6 px margin, so a
-## coin merely near the lane with a visible gap never blocks.
-const PLACEMENT_MARGIN := 6.0
-
+## Dec 22 (user screenshots 09:17-09:18, correcting v14.19):
+## RED ONLY ON ACTUAL OVERLAP. The striker spot is BLOCKED
+## (faint red ring, shooting disabled) only when the striker
+## disc actually overlaps/cuts into a piece, even slightly:
+## centre distance < striker radius + piece radius
+## (22 + 16 = 38 px with the current sizes). A piece merely
+## NEAR the striker with any clear visible gap — even 1 px —
+## never shows red and never blocks the shot; the v14.19
+## +6 px margin (blocked out to 44 px) is removed. Exactly
+## touching (distance == 38, edges meeting, no overlap) is
+## NOT blocked: only a real overlap blocks. Same rule for
+## the player, bots and online replay, every side/mode —
+## all of them gate on this one function.
 static func placement_blocked(pieces: Array, striker_pos: Vector2) -> bool:
 	for p in pieces:
 		if not bool(p.get("active", false)) \
 				or String(p.get("kind", "")) == "striker":
 			continue
-		var need := STRIKER_R + float(p.get("r", COIN_R)) \
-			+ PLACEMENT_MARGIN
+		var need := STRIKER_R + float(p.get("r", COIN_R))
 		if striker_pos.distance_to(p["pos"]) < need:
 			return true
 	return false
