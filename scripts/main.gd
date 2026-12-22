@@ -1264,8 +1264,9 @@ func _on_match_exit_to_home() -> void:
 		# Dec 16 (user): "extra"/"small" = optional rewarded ad on
 		# the Win/Lose window (credit handled in _on_rewarded_earned,
 		# exactly the shown amount, never the ladder on top).
-		# "exit" = X/HOME/CONTINUE: ALWAYS the long interstitial,
-		# leave only after it finishes; failure still leaves.
+		# "exit" = HOME (only exit, Dec 22): ALWAYS TWO long ads
+		# back-to-back (second starts as the first ends), leave
+		# home only after both; failure still leaves.
 		if kind == "exit":
 			var leave := func() -> void:
 				if is_instance_valid(flow):
@@ -1279,7 +1280,7 @@ func _on_match_exit_to_home() -> void:
 			Ads.interstitial_started.connect(func() -> void:
 				if is_instance_valid(flow):
 					flow.on_exit_ad_started(), CONNECT_ONE_SHOT)
-			Ads.show_interstitial_always()
+			Ads.show_interstitial_always(2)
 			return
 		if kind == "extra" or kind == "small":
 			# Dec 17 (user stuck on Lose page, X dead): handlers

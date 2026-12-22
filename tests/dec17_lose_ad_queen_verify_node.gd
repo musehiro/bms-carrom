@@ -157,11 +157,11 @@ func _run() -> void:
 		not f._ad_busy and not f._ad_button.disabled
 		and "no reward" in f._ad_label.text, f._ad_label.text)
 	_check("flow: failed ad credits nothing", Save.coins == 500000, str(Save.coins))
-	# Stuck busy (no start ever): X still exits via long-ad request
+	# Stuck busy (no start ever): HOME still exits via long-ad request
 	f._ad_button.pressed.emit()
 	_check("flow: retry requests again", kinds == ["small", "small"], str(kinds))
-	f._x_button.pressed.emit()
-	_check("flow: X works while optional ad stuck busy",
+	f._exit_buttons[0].pressed.emit()
+	_check("flow: HOME works while optional ad stuck busy",
 		kinds == ["small", "small", "exit"] and f._exit_busy, str(kinds))
 	f.exit_after_interstitial(true)
 	f.queue_free()

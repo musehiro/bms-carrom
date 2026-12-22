@@ -144,7 +144,6 @@ func _run() -> void:
 	var tap := f._ad_label
 	var ad := f._ad_button
 	var home: Button = f._exit_buttons[0]
-	var cont: Button = f._exit_buttons[1]
 	var panel_bottom := panel.position.y + panel.size.y
 	var tap_c := tap.position.y + tap.size.y * 0.5
 	var btn_bottom := home.position.y + home.size.y
@@ -152,16 +151,17 @@ func _run() -> void:
 		% [str(s), u, panel.position.y, panel_bottom, tap_c,
 			ad.position.y, ad.position.y + ad.size.y,
 			home.position.y, btn_bottom, s.y - btn_bottom])
-	_check("win: bottom set order panel<TAP<WATCH<HOME/CONTINUE, no overlap",
+	_check("win: bottom set order panel<TAP<WATCH<HOME, no overlap",
 		panel_bottom < tap_c and tap_c < ad.position.y
 		and ad.position.y + ad.size.y < home.position.y
-		and absf(home.position.y - cont.position.y) < 1.0)
+		and f._exit_buttons.size() == 1)
 	_check("win: clear space below buttons (>=60, was ~20)",
 		s.y - btn_bottom >= 60.0 and s.y - btn_bottom <= 130.0,
 		"margin %.0f" % (s.y - btn_bottom))
-	_check("win: HOME left / CONTINUE right, fully on screen",
-		home.position.x < cont.position.x and home.position.x >= 0.0
-		and cont.position.x + cont.size.x <= s.x and btn_bottom <= s.y)
+	_check("win: HOME only centred, fully on screen (Dec 22)",
+		absf(home.position.x + home.size.x * 0.5 - s.x * 0.5) < 2.0
+		and home.position.x >= 0.0
+		and home.position.x + home.size.x <= s.x and btn_bottom <= s.y)
 	_check("win: pulsing trophy clear of rewards panel",
 		trophy.position.y + trophy.size.y + 10.0 < panel.position.y,
 		"tro_bottom %.0f panel %.0f" % [trophy.position.y + trophy.size.y, panel.position.y])
@@ -182,7 +182,6 @@ func _run() -> void:
 	var ltap := f3._ad_label
 	var lad := f3._ad_button
 	var lhome: Button = f3._exit_buttons[0]
-	var lcont: Button = f3._exit_buttons[1]
 	var info := _label_starting(f3, "Mode:")
 	var lpanel_bottom := lpanel.position.y + lpanel.size.y
 	var ltap_c := ltap.position.y + ltap.size.y * 0.5
@@ -197,16 +196,18 @@ func _run() -> void:
 		absf(lpanel.position.y - (s.y * 0.42 - 30.0 * u2)) < 2.0
 		and absf(lhome.position.y - (s.y * 0.83 - 30.0 * u2)) < 2.0,
 		"panel %.0f btn %.0f" % [lpanel.position.y, lhome.position.y])
-	_check("lose: order panel<TAP<WATCH<mode<HOME/CONTINUE, no overlap",
+	_check("lose: order panel<TAP<WATCH<mode<HOME, no overlap",
 		lpanel_bottom < ltap_c and ltap_c < lad.position.y
 		and lad.position.y + lad.size.y < info.position.y + info.size.y * 0.5
 		and info.position.y + info.size.y * 0.5 < lhome.position.y)
 	_check("lose: frame clear below grey stars",
 		lpanel.position.y > lstars.position.y + lstars.size.y,
 		"gap %.0f" % (lpanel.position.y - lstars.position.y - lstars.size.y))
-	_check("lose: HOME left / CONTINUE right, fully on screen, clear below",
-		lhome.position.x < lcont.position.x and lhome.position.x >= 0.0
-		and lcont.position.x + lcont.size.x <= s.x
+	_check("lose: HOME only centred, fully on screen, clear below (Dec 22)",
+		f3._exit_buttons.size() == 1
+		and absf(lhome.position.x + lhome.size.x * 0.5 - s.x * 0.5) < 2.0
+		and lhome.position.x >= 0.0
+		and lhome.position.x + lhome.size.x <= s.x
 		and s.y - lbtn_bottom >= 60.0,
 		"margin %.0f" % (s.y - lbtn_bottom))
 	f3.queue_free()

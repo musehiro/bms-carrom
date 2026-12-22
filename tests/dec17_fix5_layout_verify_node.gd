@@ -1,7 +1,7 @@
 extends Node
 ## Dec 17 fix 5/6 visual/layout only: championship plaque inside
 ## screen + lock + COMING SOON, boards bottom prices inside frame,
-## Win/Lose HOME left + CONTINUE right on both, match counts/points
+## Win/Lose HOME only centred (Dec 22: no X/CONTINUE), match counts/points
 ## agree (9 coins, legend PTS), shop SPECIAL OFFERS inside frame,
 ## no grey scrollbars, profile board = equipped board, pass strip
 ## inside frame, USING ornate emerald/gold, powers note inside
@@ -271,15 +271,13 @@ func _run() -> void:
 		var home_btn := _button_with(flow, "HOME")
 		var cont_btn := _button_with(flow, "CONTINUE")
 		var tag := "win" if won else "lose"
-		_check(tag + " HOME left, CONTINUE right",
-			home_btn != null and cont_btn != null \
-			and home_btn.get_global_rect().position.x < cont_btn.get_global_rect().position.x,
+		_check(tag + " HOME only, no CONTINUE",
+			home_btn != null and cont_btn == null,
 			"home=%s cont=%s" % [home_btn.get_global_rect() if home_btn else Rect2(),
 				cont_btn.get_global_rect() if cont_btn else Rect2()])
-		_check(tag + " HOME/CONTINUE fully inside viewport",
-			home_btn != null and cont_btn != null \
-			and _inside(home_btn.get_global_rect(), vp, 2.0) \
-			and _inside(cont_btn.get_global_rect(), vp, 2.0),
+		_check(tag + " HOME fully inside viewport",
+			home_btn != null \
+			and _inside(home_btn.get_global_rect(), vp, 2.0),
 			"home=%s cont=%s vp=%s" % [home_btn.get_global_rect() if home_btn else Rect2(),
 				cont_btn.get_global_rect() if cont_btn else Rect2(), vp])
 		flow.queue_free()

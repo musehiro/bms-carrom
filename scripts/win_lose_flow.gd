@@ -51,8 +51,9 @@ var _ped_buttons: Array = [] # transparent claim buttons, same order
 var _ped_images: Array = [] # pedestal images, same order
 # Dec 16 (user) win/lose ad flow: optional WATCH AD on the window
 # itself (win: middle reward extra; lose: small amount), credited
-# once, button then disabled. X/HOME/CONTINUE NEVER close free:
-# a long interstitial plays first, exit only after it finishes
+# once, button then disabled. Dec 22 (user): NO X, NO CONTINUE
+# on the result page — only HOME, centred. HOME never closes
+# free: TWO long ads back-to-back first, exit only after both
 # (ad failure/timeout exits honestly instead of trapping forever).
 var _ad_amount := 0
 var _ad_amount_is_ladder := false
@@ -114,7 +115,7 @@ func request_optional_ad() -> void:
 	# callbacks settle it.
 	get_tree().create_timer(20.0).timeout.connect(func() -> void:
 		if is_instance_valid(self) and _ad_busy and not _ad_started and not _ad_claimed:
-			on_optional_ad_failed("Ad didn't load — no reward. Tap to try again, or close with ✕"))
+			on_optional_ad_failed("Ad didn't load — no reward. Tap to try again, or tap HOME"))
 
 ## The optional ad earned: credit EXACTLY the shown amount, once,
 ## stay on the same window, ad button disabled from here on.
@@ -159,8 +160,10 @@ func on_optional_ad_failed(msg := "Ad didn't finish — no reward. Tap to try ag
 	_refresh_controls()
 	_set_ad_label(msg)
 
-## X / HOME / CONTINUE: NEVER close free. Claim any unclaimed win
-## rewards first, play the long interstitial, exit only after it.
+## HOME (the only exit, Dec 22): NEVER closes free. Claim any
+## unclaimed win rewards first, play TWO long ads back-to-back
+## (Main: show_interstitial_always(2); the second starts the
+## moment the first ends), exit home only after both.
 func request_exit() -> void:
 	if _exit_busy or _finished_sent:
 		return
@@ -301,20 +304,6 @@ func _add_ad_button(rect: Rect2) -> void:
 		_sparkles(b.position + b.size * 0.5, Vector2(b.size.x * 0.38, b.size.y * 0.5)))
 	_refresh_ad_button()
 
-func _add_x_button() -> void:
-	var s := get_viewport_rect().size
-	# Dec 19 responsive: X scales with the viewport and always
-	# sits fully inside the right edge with a safe margin.
-	var xw := clampf(s.x * 0.117, 48.0, 84.0)
-	var x := _button("✕", Rect2(s.x - xw - 16.0, 26 + RoyalUi.SAFE_TOP,
-			xw, xw * 72.0 / 84.0),
-		func() -> void: request_exit(),
-		load("res://art/lose_user/btn_red.png"), Color(1.0, 0.90, 0.58),
-		14.0, int(xw * 0.40))
-	x.name = "ExitX"
-	x.z_index = 70
-	_x_button = x
-
 ## Gems for a staked win (user Dec 15, Economy Rev 7: gems scarce,
 ## ~15-20/month free, 1 gem = 50,000 coins in the shop). Small and
 ## pot-based: under a 50,000 pot no gems, 50,000+ pays 1, a huge
@@ -378,7 +367,7 @@ func claim_chest() -> bool:
 	_refresh_pedestals()
 	return true
 
-## Leaving the banner (CONTINUE/HOME) claims everything first, so a
+## Leaving the banner (HOME) claims everything first, so a
 ## reward is never lost by not tapping — and never paid twice.
 func claim_all_rewards() -> void:
 	claim_coins()
@@ -697,27 +686,24 @@ func show_banner() -> void:
 	var btn_w := minf(290.0 * u, (avail_w - gap) * 0.5)
 	var btn_h := btn_w * 114.0 / 309.0
 	var btn_y := s.y * 0.83 - lift
-	# Dec 17 fix5: HOME left / CONTINUE right — same sides as Win.
+	# Dec 22 (user): only HOME, centred — no CONTINUE, no X.
+	var home_w := minf(btn_w * 1.25, avail_w)
 	var home := _button("HOME",
-		Rect2(s.x * 0.5 - btn_w - gap * 0.5, btn_y, btn_w, btn_h),
+		Rect2(s.x * 0.5 - home_w * 0.5, btn_y, home_w, btn_h),
 		func() -> void: _banner_home(),
 		load("res://art/lose_user/btn_red.png"), Color(1.0, 0.90, 0.58),
 		14.0, int(34.0 * u) + 4)
-	var cont := _button("CONTINUE",
-		Rect2(s.x * 0.5 + gap * 0.5, btn_y, btn_w, btn_h),
-		func() -> void: _banner_continue(),
-		load("res://art/pass_user/claim.png"), Color(0.30, 0.14, 0.02),
-		14.0, int(29.0 * u) + 4)
-	PolishFx.gold_shimmer(cont, 3.5) # primary CTA only (Dec 18)
-	for b in [cont, home]:
+	home.name = "HomeButton"
+	PolishFx.gold_shimmer(home, 3.5) # primary CTA only (Dec 18)
+	for b in [home]:
 		b.modulate.a = 0.0
 		var btw := create_tween().bind_node(b)
 		btw.tween_interval(0.75)
 		btw.tween_property(b, "modulate:a", 1.0, 0.35)
-	_exit_buttons = [home, cont]
+	_exit_buttons = [home]
 	# Dec 16 (user): WATCH AD on the Lose window for the small
 	# amount; after it credits we return to THIS window with the
-	# button disabled, and X still plays the long interstitial.
+	# button disabled, and HOME still plays the two long ads.
 	# No auto-advance any more — the window waits for the player.
 	var ad_w := minf(370.0 * u, avail_w * 0.92)
 	var ad_h := ad_w * 720.0 / 1600.0
@@ -729,7 +715,6 @@ func show_banner() -> void:
 	if result_info != "":
 		_text(result_info, Vector2(s.x * 0.5, ad_y + 16.0 * u + ad_h + 34.0 * u),
 			int(21.0 * u) + 3, Color(0.98, 0.94, 0.86), s.x * 0.88)
-	_add_x_button()
 	_play("lose")
 
 ## Dec 15 15:25 (user design 6137_14_ot79 + elements 6148-6155):
@@ -987,34 +972,30 @@ func _show_win_banner() -> void:
 		Vector2(s.x * 0.5, ad_y - 12.0 * u), int(24.0 * u) + 3,
 		Color(1, 0.86, 0.30), s.x * 0.88)
 	_add_ad_button(Rect2(s.x * 0.5 - ad_w * 0.5, ad_y + 8.0 * u, ad_w, ad_h))
-	_add_x_button()
-	# Buttons: red HOME left, gold CONTINUE right (his elements).
-	# Both exit through the long interstitial, exactly like X.
+	# Dec 22 (user): only HOME, centred — no CONTINUE, no X.
+	# HOME exits through TWO long ads back-to-back, then home.
 	# Pair + gap hard-capped to viewport minus margins (Dec 19:
 	# HOME/CONTINUE were cut at both edges in screenshot 6529).
 	var gap := clampf(24.0 * u, 10.0, 24.0)
 	var btn_w := minf(300.0 * u, (avail_w - gap) * 0.5)
 	var btn_h := btn_w * 114.0 / 310.0
 	var btn_y := ad_y + 8.0 * u + ad_h + 6.0 * u
+	var home_w := minf(btn_w * 1.25, avail_w)
 	var home := _button("HOME",
-		Rect2(s.x * 0.5 - btn_w - gap * 0.5, btn_y, btn_w, btn_h),
+		Rect2(s.x * 0.5 - home_w * 0.5, btn_y, home_w, btn_h),
 		func() -> void: _banner_home(),
 		load("res://art/lose_user/btn_red.png"), Color(1.0, 0.90, 0.58),
 		14.0, int(34.0 * u) + 4)
-	var cont := _button("CONTINUE",
-		Rect2(s.x * 0.5 + gap * 0.5, btn_y, btn_w, btn_h),
-		func() -> void: _banner_continue(),
-		load("res://art/win_user/btn_gold.png"), Color(0.30, 0.14, 0.02),
-		14.0, int(30.0 * u) + 4)
-	PolishFx.gold_shimmer(cont, 3.5) # primary CTA only (Dec 18)
-	_exit_buttons = [home, cont]
+	home.name = "HomeButton"
+	PolishFx.gold_shimmer(home, 3.5) # primary CTA only (Dec 18)
+	_exit_buttons = [home]
 	_confetti()
 	_sparkles(Vector2(s.x * 0.5, s.y * 0.22), Vector2(280, 240))
 	_sparkles(Vector2(s.x * 0.5, panel_y + panel_h * 0.5), Vector2(panel_w * 0.4, panel_h * 0.35))
 	_play("cheer")
 	_refresh_pedestals()
 	# No auto-advance on a win: he taps the rewards to claim them,
-	# then CONTINUE/HOME (leaving claims anything unclaimed).
+	# then HOME (leaving claims anything unclaimed).
 
 func _fmt(n: int) -> String:
 	var txt := str(n)
@@ -1024,13 +1005,9 @@ func _fmt(n: int) -> String:
 		txt = txt.left(txt.length() - 3)
 	return txt + out
 
-## Dec 16 (user): CONTINUE/HOME/X all leave the same way — long
-## interstitial first, exit only after it finishes. The old Coin
-## Rewards spinner page is no longer in this path (the optional
-## ad now lives on the Win/Lose window itself).
-func _banner_continue() -> void:
-	request_exit()
-
+## Dec 22 (user): HOME is the ONLY exit — two long ads
+## back-to-back first (second starts as the first ends), then
+## home. The old Coin Rewards spinner page is not in this path.
 func _banner_home() -> void:
 	request_exit()
 

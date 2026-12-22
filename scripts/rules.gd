@@ -141,8 +141,17 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 	var opp_pocketed := 0
 	var queen_pocketed := false
 	if is_freestyle(state):
-		# Any piece counts for the shooter, queen included.
-		own_pocketed = pocketed_kinds.size()
+		# Any piece counts for the shooter, queen included — but
+		# NEVER the striker itself. Dec 22 (user screenshot: match
+		# ended with 3 pieces still on the board): match.gd passes
+		# every pocketed kind INCLUDING "striker", and counting it
+		# inflated pocketed[team] by 1 on every disc foul while a
+		# real piece returned to the board, so the count hit 19
+		# with pieces remaining. Classic/Disc Pool never counted
+		# it (it matches neither colour); Freestyle must not either.
+		for k in pocketed_kinds:
+			if k != "striker":
+				own_pocketed += 1
 		queen_pocketed = pocketed_kinds.has("queen")
 	else:
 		for k in pocketed_kinds:

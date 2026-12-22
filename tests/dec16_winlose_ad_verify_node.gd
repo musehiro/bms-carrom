@@ -91,7 +91,7 @@ func _run() -> void:
 	await _frames(90)
 	var win_img := await _shot("win.png")
 	_check("win: WATCH AD button present + enabled", f._ad_button != null and not f._ad_button.disabled)
-	_check("win: X present", f._x_button != null)
+	_check("win: no X, HOME only (Dec 22)", f._x_button == null and f._exit_buttons.size() == 1)
 	_check("win: extra amount frozen 60000", f._ad_amount == 60000, str(f._ad_amount))
 	# ad button close-up + stars close-up from the live render
 	if f._ad_button != null:
@@ -105,17 +105,17 @@ func _run() -> void:
 	_check("win: middle tap claims gems, no ad (v14.13)", kinds == [], str(kinds))
 	f._ad_button.pressed.emit()
 	f.on_optional_ad_started() # ad really on screen now
-	f._x_button.pressed.emit() # X during a PLAYING ad must not exit
+	f._exit_buttons[0].pressed.emit() # HOME during a PLAYING ad must not exit
 	# Dec 17: X blocked only while an ad is really playing; a
 	# stuck-busy request (nothing started) must never kill X.
-	_check("win: X blocked during playing optional ad", kinds == ["extra"] and finished.is_empty())
+	_check("win: HOME blocked during playing optional ad", kinds == ["extra"] and finished.is_empty())
 	var paid := f.on_optional_ad_earned()
 	_check("win: extra credited exactly once", paid == 60000 and Save.coins == 620000 and f.on_optional_ad_earned() == 0 and Save.coins == 620000)
 	_check("win: ad button disabled after credit", f._ad_button.disabled)
 	await _shot("win-after-ad.png")
-	f._x_button.pressed.emit()
-	f._x_button.pressed.emit()
-	_check("win: X after ad still interstitial first", kinds == ["extra", "exit"] and finished.is_empty(), str(kinds))
+	f._exit_buttons[0].pressed.emit()
+	f._exit_buttons[0].pressed.emit()
+	_check("win: HOME after ad still two ads first", kinds == ["extra", "exit"] and finished.is_empty(), str(kinds))
 	f.exit_after_interstitial()
 	f.exit_after_interstitial()
 	_check("win: exit only after interstitial, once", finished.size() == 1 and finished[0][0] == true, str(finished))
@@ -132,8 +132,8 @@ func _run() -> void:
 	await _frames(3)
 	f2.show_banner()
 	await _frames(10)
-	f2._x_button.pressed.emit()
-	_check("win no-watch: X interstitial first, no free close", kinds == ["exit"] and finished.is_empty())
+	f2._exit_buttons[0].pressed.emit()
+	_check("win no-watch: HOME ads first, no free close", kinds == ["exit"] and finished.is_empty())
 	_check("win no-watch: unclaimed pot claimed on exit path", Save.coins == 500200, str(Save.coins))
 	f2.exit_after_interstitial(true) # ad failed: must not trap
 	_check("win no-watch: ad fail still exits", finished.size() == 1)
@@ -161,8 +161,8 @@ func _run() -> void:
 	_check("lose: small credited exactly once, same window", paid3 == 3000 and Save.coins == 503000 and f3.on_optional_ad_earned() == 0)
 	_check("lose: ad button disabled after credit", f3._ad_button.disabled)
 	await _shot("lose-after-ad.png")
-	f3._x_button.pressed.emit()
-	_check("lose: X after ad still interstitial first", kinds == ["small", "small", "exit"] and finished.is_empty(), str(kinds))
+	f3._exit_buttons[0].pressed.emit()
+	_check("lose: HOME after ad still two ads first", kinds == ["small", "small", "exit"] and finished.is_empty(), str(kinds))
 	f3.exit_after_interstitial()
 	_check("lose: exit only after interstitial", finished.size() == 1 and finished[0][0] == false)
 	f3.queue_free()

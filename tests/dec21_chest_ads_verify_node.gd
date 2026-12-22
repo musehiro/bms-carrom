@@ -250,10 +250,10 @@ func _run() -> void:
 	f._ad_button.pressed.emit()
 	f._ad_button.pressed.emit() # double-tap
 	_check("watch ad requested once", w[0] == ["extra"], str(w[0]))
-	_check("pedestals+exit+x disabled while ad playing",
+	_check("pedestals+HOME disabled while ad playing (no X, Dec 22)",
 		f._ped_buttons[0].disabled and f._ped_buttons[1].disabled
-		and f._ped_buttons[2].disabled and f._x_button.disabled
-		and f._exit_buttons[0].disabled and f._exit_buttons[1].disabled)
+		and f._ped_buttons[2].disabled and f._x_button == null
+		and f._exit_buttons.size() == 1 and f._exit_buttons[0].disabled) # Dec 22 HOME only
 	f._ped_buttons[1].pressed.emit() # bypass attempt while busy
 	_check("pedestal tap during ad claims nothing", Save.gems == 10)
 	var earned_ok: bool = await _wait_until(
@@ -261,13 +261,13 @@ func _run() -> void:
 	_check("two ad slots credit extra once (+60000)",
 		earned_ok and Save.coins == 560000, str(Save.coins))
 	_check("controls re-enabled, ad button spent",
-		not f._ped_buttons[1].disabled and not f._x_button.disabled
+		not f._ped_buttons[1].disabled and f._x_button == null
 		and f._ad_button.disabled)
 	f._ad_button.pressed.emit()
 	_check("watch ad cannot re-run after credit", w[0] == ["extra"])
 	# Exit: claim-all first, two interstitials, finished once.
-	f._x_button.pressed.emit()
-	f._x_button.pressed.emit()
+	f._exit_buttons[0].pressed.emit()
+	f._exit_buttons[0].pressed.emit()
 	_check("exit claims gems+coins before ads",
 		Save.gems == 11 and Save.coins == 620000,
 		"gems=%d coins=%d" % [Save.gems, Save.coins])
@@ -438,7 +438,7 @@ func _run() -> void:
 	f._ad_button.pressed.emit() # rewarded loading, never starts
 	await _frames(5)
 	_check("optional ad loading, controls disabled",
-		f._ad_busy and not f._ad_started and f._x_button.disabled
+		f._ad_busy and not f._ad_started and f._x_button == null
 		and Ads._rewarded_loading)
 	f.request_exit() # programmatic: must cancel + exit via ads
 	await _frames(5)

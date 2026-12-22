@@ -9,7 +9,7 @@ extends Node
 ## This suite renders win/lose in SubViewports at his size and
 ## narrower/shorter sizes and checks EVERY control rect (except
 ## the decorative PanelShimmer sweep) sits inside the viewport,
-## HOME left / CONTINUE right, single exact amount label in the
+## HOME only centred (Dec 22), single exact amount label in the
 ## bay at +100/+60,000/+200,000, credit exactly once.
 ## xvfb-run godot --resolution 720x1640 --path . \
 ##   res://tests/dec19_watchad_winfix_verify.tscn -- <outdir>
@@ -112,11 +112,11 @@ func _check_inside(f: WinLoseFlow, size: Vector2i, tag: String) -> void:
 			home = c
 		if c is Button and c.text == "CONTINUE":
 			cont = c
-	_check(tag + ": HOME left / CONTINUE right, pair inside",
-		home != null and cont != null
+	_check(tag + ": HOME only centred inside, no CONTINUE",
+		home != null and cont == null
 		and home.get_global_rect().position.x >= 0.0
-		and home.get_global_rect().end.x < cont.get_global_rect().position.x
-		and cont.get_global_rect().end.x <= float(size.x),
+		and absf(home.get_global_rect().get_center().x - float(size.x) * 0.5) < 2.0
+		and home.get_global_rect().end.x <= float(size.x),
 		"home=%s cont=%s" % [str(home.get_global_rect()) if home else "none",
 			str(cont.get_global_rect()) if cont else "none"])
 	var panel: Control = f.get_node_or_null("WinRewardsPanel")
