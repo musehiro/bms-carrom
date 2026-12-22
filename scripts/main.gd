@@ -342,6 +342,7 @@ func _launch_background() -> void:
 			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
 	Friends.start_listening()
 	_log_launch("background sign-in done")
+	_log_memory("after login") # Dec 22 v14.24 Gemini checkpoint
 
 func _continue_launch() -> void:
 	if not Accounts.has_identity():
@@ -419,17 +420,11 @@ func _release_preload_for_match() -> void:
 ## as board_view.quality_tier_for_ram (minimal <= 2.6 GB — a
 ## 1 GB phone lands here; low <= 3.6 GB; 0 = unknown/desktop).
 func _ram_tier() -> String:
+	# Dec 22 v14.24: Quality autoload is the one tier authority
+	# (decided at boot, before any screen builds).
 	if _ram_tier_cache != "":
 		return _ram_tier_cache
-	var physical := int(OS.get_memory_info().get("physical", 0))
-	if physical <= 0:
-		_ram_tier_cache = "full"
-	elif physical <= 2600 * 1024 * 1024:
-		_ram_tier_cache = "minimal"
-	elif physical <= 3600 * 1024 * 1024:
-		_ram_tier_cache = "low"
-	else:
-		_ram_tier_cache = "full"
+	_ram_tier_cache = QualityManager.tier
 	return _ram_tier_cache
 
 ## Dec 22: one memory line into startup-log.txt at home / entry /
@@ -501,7 +496,10 @@ func _process(delta: float) -> void:
 					_preload.release_except([])
 		elif _preload_released_for_login:
 			_preload_released_for_login = false
+			# Dec 22 v14.24 (Gemini: stop preloading after
+			# login on 1 GB): minimal never re-warms page art.
 			if _preload != null and _entry == null \
+					and _ram_tier() != "minimal" \
 					and _home != null and is_instance_valid(_home):
 				_preload.request(PAGE_PRELOAD)
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with

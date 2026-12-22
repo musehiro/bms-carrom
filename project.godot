@@ -14,7 +14,7 @@ config_version=5
 ; a 90/120 Hz phone redrew the full-screen layered UI at panel
 ; rate forever (menus included) — heat + battery + memory pressure
 ; exactly when the Google sheet opens. Gameplay physics is the
-; fixed 120 Hz solver, untouched.
+; fixed-step solver, untouched.
 run/max_fps=60
 
 config/name="BMS Carrom"
@@ -28,6 +28,7 @@ boot_splash/minimum_display_time=0.0
 
 [autoload]
 
+Quality="*res://scripts/quality_manager.gd"
 Save="*res://scripts/save_data.gd"
 Ads="*res://scripts/ads.gd"
 Sfx="*res://scripts/sfx.gd"
@@ -62,10 +63,19 @@ pointing/emulate_touch_from_mouse=true
 
 [physics]
 
-common/physics_ticks_per_second=120
+# Dec 22 v14.24 (Gemini): 60 ticks/s, max 4 catch-up steps.
+# The custom solver still steps at fixed 1/120 s (accumulator in
+# match.gd runs 2 solver steps per tick) — determinism and shot
+# feel unchanged, half the physics callbacks on weak cores.
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=4
 
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
+# Dec 22 v14.24 (Gemini): no desktop S3TC/BPTC variants, MSAA off
+# (baked premium art; MSAA only costs framebuffer RAM on 1 GB).
+textures/vram_compression/import_s3tc_bptc=false
+anti_aliasing/quality/msaa_2d=0

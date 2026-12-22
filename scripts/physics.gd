@@ -83,8 +83,9 @@ const BASELINE_HALF_LEN := 194.0
 # to the equivalent here; rules and online determinism unchanged:
 # every value below is a pure function of the piece state, no
 # randomness, no wall-clock, so both phones replay a shot identically).
-# - 120 physics ticks/s: FIXED_DT here + physics_ticks_per_second=120
-#   in project.godot, so _physics_process runs the solver at 120 Hz.
+# - Solver steps at fixed 120 Hz: FIXED_DT here; project ticks at
+#   60/s (v14.24 Gemini RAM/power) and match.gd's accumulator runs
+#   2 solver steps per tick, so shots replay identically.
 # - Solver iterations 8-12: SOLVER_ITERATIONS pair-resolution passes
 #   per substep (early-out when nothing overlaps).
 # - Interpolation: prev_pos snapshot per step; BoardView lerps

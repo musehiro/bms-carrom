@@ -509,7 +509,7 @@ static func bob(node: Control, amp: float = 5.0, period: float = 1.6) -> void:
 static func sparkle(parent: Node, centre: Vector2, spread: Vector2, col: Color = Color(1, 0.85, 0.3), amount: int = 26) -> CPUParticles2D:
 	var p := CPUParticles2D.new()
 	p.position = centre
-	p.amount = mini(amount, 24) # Dec 16 freeze cap: ambient sparkle <= 24
+	p.amount = mini(QualityManager.particle_amount(amount), 24) # Dec 16 cap 24, v14.24 tier scale
 	p.lifetime = 1.4
 	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	p.emission_rect_extents = spread

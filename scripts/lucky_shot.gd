@@ -375,7 +375,7 @@ func _celebrate() -> void:
 	for side in [0.08, 0.92]:
 		var p := CPUParticles2D.new()
 		p.position = Vector2(s.x*side, s.y*0.95)
-		p.amount = 90
+		p.amount = QualityManager.particle_amount(90) # v14.24 tier scale
 		p.lifetime = 2.2
 		p.one_shot = true
 		p.explosiveness = 0.9

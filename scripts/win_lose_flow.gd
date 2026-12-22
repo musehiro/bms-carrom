@@ -1015,7 +1015,7 @@ func _confetti() -> void:
 	var p := CPUParticles2D.new()
 	var s := get_viewport_rect().size
 	p.position = Vector2(s.x * 0.5, -20)
-	p.amount = 110 # Dec 16 freeze cap (was 160)
+	p.amount = QualityManager.particle_amount(110) # Dec 16 cap, v14.24 tier scale
 	p.lifetime = 2.4
 	p.one_shot = true
 	p.explosiveness = 0.9
@@ -1051,7 +1051,7 @@ var _sparkle_budget_used := 0
 const SPARKLE_BUDGET := 80
 
 func _sparkles(centre: Vector2, spread: Vector2) -> void:
-	var amount := mini(28, SPARKLE_BUDGET - _sparkle_budget_used)
+	var amount := mini(QualityManager.particle_amount(28), SPARKLE_BUDGET - _sparkle_budget_used)
 	if amount < 8:
 		return # budget spent — no stacked emitters
 	_sparkle_budget_used += amount
