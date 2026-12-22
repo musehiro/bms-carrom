@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b62e6a4jqdqfx"
-path="res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.ctex"
+path.s3tc="res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.s3tc.ctex"
+path.etc2="res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/profile_user/tab_gold.png"
-dest_files=["res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.ctex"]
+dest_files=["res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.s3tc.ctex", "res://.godot/imported/tab_gold.png-c7324caf2f2396d6b2c990ad9467c2ac.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

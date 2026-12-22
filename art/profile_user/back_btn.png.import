@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dhde4otjdsoc1"
-path="res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.ctex"
+path.s3tc="res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.s3tc.ctex"
+path.etc2="res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/profile_user/back_btn.png"
-dest_files=["res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.ctex"]
+dest_files=["res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.s3tc.ctex", "res://.godot/imported/back_btn.png-b01dcd53445e1d2305c2e57418bc9377.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

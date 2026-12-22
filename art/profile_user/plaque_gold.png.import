@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b6oyn6r5bo7a6"
-path="res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.ctex"
+path.s3tc="res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.s3tc.ctex"
+path.etc2="res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/profile_user/plaque_gold.png"
-dest_files=["res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.ctex"]
+dest_files=["res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.s3tc.ctex", "res://.godot/imported/plaque_gold.png-55c246b8540e6c71dc25fca0f313079a.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

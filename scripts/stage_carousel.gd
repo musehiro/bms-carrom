@@ -407,9 +407,13 @@ func _layout(animate: bool) -> void:
 		var scene: TextureRect = _scenes[i]
 		if abs(off) <= 1:
 			if scene.texture == null:
+				# Dec 22: REUSE, not IGNORE — IGNORE re-decoded
+				# the card art on every slide back; the resource
+				# cache is weak, so far cards still free when
+				# their texture is nulled below.
 				scene.texture = ResourceLoader.load(
 					ART + String(_data[i][4]) + ".jpg", "",
-					ResourceLoader.CACHE_MODE_IGNORE)
+					ResourceLoader.CACHE_MODE_REUSE)
 		elif scene.texture != null and not animate:
 			scene.texture = null
 	if animate:

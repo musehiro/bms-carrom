@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bvliq06dk1gya"
-path="res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.ctex"
+path.s3tc="res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.s3tc.ctex"
+path.etc2="res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/royal/title_red.png"
-dest_files=["res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.ctex"]
+dest_files=["res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.s3tc.ctex", "res://.godot/imported/title_red.png-e34c740ce5d16b1298b5b2d34100ec59.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.92
 compress/hdr_compression=1

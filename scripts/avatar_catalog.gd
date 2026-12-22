@@ -115,6 +115,11 @@ static func texture_at(index: int) -> Texture2D:
 	var p := path_at(index)
 	if not _tex_cache.has(p):
 		_tex_cache[p] = load(p)
+		# Dec 22 RAM audit: cap the cache (80 avatars pinned
+		# forever was ~26 MiB); evict oldest first. Screens
+		# holding a texture keep it alive via their own ref.
+		while _tex_cache.size() > 16:
+			_tex_cache.erase(_tex_cache.keys()[0])
 	return _tex_cache[p]
 
 static func texture_of(avatar_id: String) -> Texture2D:

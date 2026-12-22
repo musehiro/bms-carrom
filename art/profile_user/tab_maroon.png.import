@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ciw2bylp345v1"
-path="res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.ctex"
+path.s3tc="res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.s3tc.ctex"
+path.etc2="res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/profile_user/tab_maroon.png"
-dest_files=["res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.ctex"]
+dest_files=["res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.s3tc.ctex", "res://.godot/imported/tab_maroon.png-b52a862c9a5ceed2db76a8fd6c9abc0b.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

@@ -130,8 +130,12 @@ func _ready() -> void:
 		_wood_prewarm.append(["pocket", 0.5, variant])
 		_wood_prewarm.append(["pocket_striker", 0.5, variant])
 		_wood_prewarm.append(["launch", 0.7, variant])
+	# Dec 22: the 1.8 s slide loop was synthesized lazily on the
+	# first in-match slide (a main-thread hitch mid-match);
+	# prewarm it last, still 1 job/frame.
+	_wood_prewarm.append(["slide_loop", 0.0, 0])
 
-var _prewarm_delay := 5.0 # Dec 21: synthesis waits past splash + home settle, then 1/frame
+var _prewarm_delay := 10.0 # Dec 22: synthesis waits past splash + home settle + first tap window, then 1/frame
 
 func _process(delta: float) -> void:
 	if _prewarm_delay > 0.0:
@@ -144,7 +148,11 @@ func _process(delta: float) -> void:
 		if _wood_prewarm.is_empty():
 			break
 		var job: Array = _wood_prewarm.pop_front()
-		_wood_stream(String(job[0]), float(job[1]), int(job[2]))
+		if String(job[0]) == "slide_loop":
+			if _slide_stream == null:
+				_slide_stream = make_slide_stream()
+		else:
+			_wood_stream(String(job[0]), float(job[1]), int(job[2]))
 
 func _on_node_added(node: Node) -> void:
 	if node is BaseButton:
@@ -220,8 +228,15 @@ func ui_scroll() -> void:
 ## Stage cards sliding left/right (user Dec 15 11:34): same
 ## family as the scroll sound — a short rolling tick-tick-tick
 ## as the card travels, not a single click.
+var _ui_slide_stream: AudioStreamWAV = null
+
 func ui_slide() -> void:
-	_play(_slide_sound(), -17.0, 0.95 + randf() * 0.1)
+	# Dec 22 RAM/CPU audit: this synthesized a fresh stream on
+	# every stage-card slide — allocation churn on the exact
+	# 2P entry path. Synthesize once, reuse.
+	if _ui_slide_stream == null:
+		_ui_slide_stream = _slide_sound()
+	_play(_ui_slide_stream, -17.0, 0.95 + randf() * 0.1)
 
 func _slide_sound() -> AudioStreamWAV:
 	var sample_rate := 22050

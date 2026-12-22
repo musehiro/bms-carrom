@@ -50,12 +50,11 @@ const PAGE_PRELOAD := [
 	"res://art/shop_mine/coins_small.png",
 	"res://art/shop_mine/gems_small.png",
 	"res://art/home_user/chest.png",
-	"res://art/strikers20c/striker01.png",
-	"res://art/strikers20c/striker03.png",
-	"res://art/pucks20c/set03.png",
 	"res://art/royal/powers/time.png",
-	"res://art/royal/card_frame.png",
-	"res://art/royal/panel_tall.png",
+	# Dec 22 crash/RAM audit: card_frame/panel_tall are already
+	# resident as royal_ui consts, and striker/puck art loads
+	# lazily on the equipment page / match entry (ETC2 now) —
+	# pinning copies here only held RAM for the whole session.
 	# Dec 19 lag/crash fix: match-entry art. The gameplay
 	# backdrop was preload()ed inside MatchScreen._ready and the
 	# 1440px board load()ed synchronously there — decode on the
@@ -67,6 +66,8 @@ const PAGE_PRELOAD := [
 var _preload = null
 var _preload_released_for_match := false # Dec 19 night crash-again
 var _preload_released_for_login := false # Dec 21 Gmail-exit fix
+var _screen_gen := 0 # Dec 22: bumped by _clear; async entry builds abort if a newer transition took over
+var _ram_tier_cache := "" # Dec 22: minimal/low/full by physical RAM (board_view thresholds)
 
 var _home: Control = null  # Dec 12 home (home_dec11.gd)
 var _profile: ProfileScreen = null # v9-home: the profile overlay — null when not showing
@@ -411,6 +412,37 @@ func _release_preload_for_match() -> void:
 	if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
 		keep.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
 	_preload.release_except(keep)
+	Engine.max_fps = 60 # Dec 22: menus cap at 30 on minimal tier; a match always gets 60
+	_log_memory("match entry")
+
+## Dec 22 crash/RAM audit: physical-RAM tier, same thresholds
+## as board_view.quality_tier_for_ram (minimal <= 2.6 GB — a
+## 1 GB phone lands here; low <= 3.6 GB; 0 = unknown/desktop).
+func _ram_tier() -> String:
+	if _ram_tier_cache != "":
+		return _ram_tier_cache
+	var physical := int(OS.get_memory_info().get("physical", 0))
+	if physical <= 0:
+		_ram_tier_cache = "full"
+	elif physical <= 2600 * 1024 * 1024:
+		_ram_tier_cache = "minimal"
+	elif physical <= 3600 * 1024 * 1024:
+		_ram_tier_cache = "low"
+	else:
+		_ram_tier_cache = "full"
+	return _ram_tier_cache
+
+## Dec 22: one memory line into startup-log.txt at home / entry /
+## match, so if the phone ever kills the game again the log
+## shows the footprint it died at instead of leaving us guessing.
+func _log_memory(tag: String) -> void:
+	var info := OS.get_memory_info()
+	_log_launch("mem %s tier=%s physical=%dMB free=%dMB tex=%dMB objects=%d" % [
+		tag, _ram_tier(),
+		int(info.get("physical", 0)) / 1048576,
+		int(info.get("free", 0)) / 1048576,
+		int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)) / 1048576,
+		int(Performance.get_monitor(Performance.OBJECT_COUNT))])
 
 ## Dec 20: pause home's whole subtree (its _process, looping
 ## tweens, sparkle particles) while a visible full-screen overlay
@@ -654,6 +686,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _clear() -> void:
+	_screen_gen += 1
 	_nav_lock_until_msec = Time.get_ticks_msec() + NAV_LOCK_MS
 	# Dec 18 transition veil: only when a real screen is being
 	# replaced (not the first boot build). The veil itself is
@@ -846,6 +879,14 @@ func _dismiss_entry_overlay() -> void:
 	if _home != null and is_instance_valid(_home):
 		_home.visible = true
 		_home.process_mode = Node.PROCESS_MODE_INHERIT
+	_release_launch_art()
+
+## Dec 22: entry is done — the login art pinned by
+## LAUNCH_PRELOAD (logo/buttons) is never shown again this
+## session; drop the pins so home/entry peaks stay low.
+func _release_launch_art() -> void:
+	if _preload != null:
+		_preload.release_except(PAGE_PRELOAD)
 
 ## Google sign-in completed (native chooser — the screen
 ## owns that pair; Accounts already claimed/restored the cloud
@@ -876,6 +917,25 @@ func _finish_entry_to_home() -> void:
 	_name_sheet_entry_flow = false
 	Save.entry_choice_made = true
 	Save.save()
+	_release_launch_art()
+	# Dec 22 crash audit: home was already built under the entry
+	# overlay — rebuilding it here stacked a second home build
+	# (and its texture decodes) seconds after Gmail login, right
+	# before the player's first tap. Reuse it: refresh the
+	# numbers, show it, and run the same deferred warm-ups
+	# _show_home would have scheduled.
+	if _home != null and is_instance_valid(_home):
+		_home.visible = true
+		_home.process_mode = Node.PROCESS_MODE_INHERIT
+		_home.refresh()
+		Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
+		if not _ads_preload_scheduled:
+			_ads_preload_scheduled = true
+			_schedule_ads_preload()
+		if _preload != null:
+			_schedule_page_preload(_home)
+		_log_memory("home after entry (reused)")
+		return
 	_show_home()
 
 
@@ -1432,19 +1492,34 @@ func _on_chest_popup_closed() -> void:
 ## ads still never load before registration, exactly as the v9
 ## gate always said.
 func _schedule_ads_preload() -> void:
-	get_tree().create_timer(4.0).timeout.connect(func() -> void:
-		if _entry != null:
+	# Dec 22 crash audit: +4 s put MobileAds init + two native
+	# ad loads (WebView-class memory, held all session) right
+	# after Gmail login, stacked on the page-art decodes — the
+	# exact window the game exited in. Now: 30 s of settled
+	# home first, and on minimal-RAM phones no preload at all
+	# (show_rewarded/show_interstitial init + load on demand).
+	if _ram_tier() == "minimal":
+		return
+	get_tree().create_timer(30.0).timeout.connect(func() -> void:
+		if _entry != null or _match != null:
 			_schedule_ads_preload()
 			return
 		if _home != null and is_instance_valid(_home):
 			Ads.preload_ads())
 
 func _schedule_page_preload(home_ref: Control) -> void:
-	get_tree().create_timer(1.0).timeout.connect(func() -> void:
+	# Dec 22 crash audit: +1 s fired ~15 MiB of loader-thread
+	# decodes while the player was already reaching for 2P.
+	# Now 8 s of settled home, and never on minimal-RAM phones
+	# (pages load their own art on open there — a small hitch
+	# beats a low-memory kill).
+	if _ram_tier() == "minimal":
+		return
+	get_tree().create_timer(8.0).timeout.connect(func() -> void:
 		if _entry != null:
 			_schedule_page_preload(home_ref)
 			return
-		if _preload != null and _home == home_ref and is_instance_valid(home_ref):
+		if _preload != null and _match == null and _home == home_ref and is_instance_valid(home_ref):
 			_preload.request(PAGE_PRELOAD))
 
 func _show_home() -> void:
@@ -1527,22 +1602,19 @@ func _show_home() -> void:
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:
-		# Dec 20: page-art warming waits 1 s so loader threads do
-		# not compete with home's first frames / a fast match tap.
+		# Dec 22: page-art warming waits 8 s of settled home
+		# (see _schedule_page_preload). The equipped board/striker
+		# are NO longer warmed on every home show — that pinned
+		# the 1440px board in RAM from launch; matchmaking warms
+		# them during the 10 s search instead, and solo loads the
+		# ETC2 board (1.3 MiB) directly.
 		var home_ref := _home
 		_schedule_page_preload(home_ref)
-		# Dec 19: also warm THIS player's equipped board + striker
-		# art (the exact textures MatchScreen loads on entry), so
-		# entering a match never decodes them on the main thread.
-		# Display set can still be the opponent's higher board —
-		# that one load remains, but the common case is warm.
-		var warm: Array = []
-		if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
-			warm.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
-		if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
-			warm.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
-		if not warm.is_empty():
-			_preload.request(warm)
+	# Dec 22: minimal-RAM phones render menus at 30 fps (half
+	# the GPU/power draw); matches restore 60 in
+	# _release_preload_for_match.
+	Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
+	_log_memory("home")
 	# v10.5 lazy Ads init (Dec 7): NO Ads init on home, ever. The
 	# old deferred warm_up still ran MobileAds.initialize() — a
 	# synchronous Play Services bind — right after home's first
@@ -2047,10 +2119,19 @@ func _show_bot_choice() -> void:
 	choice.hard_chosen.connect(func() -> void: _start_solo(3, "classic", true))
 
 func _start_solo(difficulty: int, game_mode: String = "classic", keep_difficulty: bool = false) -> void:
+	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_clear()
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
 	# F2 layer 1: configure BEFORE add_child — _ready() reads
 	# player_count/mode/_breaker_override, so setup() must run first.
-	_release_preload_for_match() # Dec 20: free page art before the match build peaks
 	_match = MatchScreen.new()
 	# Dec 15 v126: Bot mode plainly shows BOT. Difficulty 3+ is
 	# the Hard choice's real strength — still labelled BOT (Hard).
@@ -2105,6 +2186,15 @@ func _open_mode_choice() -> void:
 ## Dec 12 stage carousel: mode tap -> swipe cards -> entry fee is stake.
 func _show_stage_carousel(mode: String, players: int = 2) -> void:
 	_clear()
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
 	var car = preload("res://scripts/stage_carousel.gd").new()
 	car.mode_name = "Disc Pool" if mode == "discpool" else ("Freestyle" if mode == "freestyle" else "Carrom")
 	car.pieces = 6 if mode == "discpool" else 9
@@ -2268,9 +2358,18 @@ func _start_tour_random(stake: int, stage_id: String = "") -> void:
 ## while the stage badge + tour-win recording stay. Stake locked
 ## at match start; the bot mirrors it, pot = 2x the fee.
 func _start_tour_board(bot: Dictionary, stake: int, stage_id: String = "") -> void:
-	_clear()
-	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_release_preload_for_match() # Dec 20: free page art before the match build peaks
+	_clear()
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
+	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_match = MatchScreen.new()
 	var opp_stake := WorldTour.mirror_stake(stake)
 	var level := int(bot.get("level", 1))
@@ -2752,6 +2851,17 @@ func _start_matchmaking_inner(stake: int, host_ip: String = "", players: int = 2
 		_show_not_enough_coins(stake)
 		return
 	_search_stake = stake
+	# Dec 22: warm the equipped board/striker on loader threads
+	# during the search (they are no longer pinned from home),
+	# so match entry never decodes them on the tap frame.
+	if _preload != null:
+		var warm: Array = []
+		if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
+			warm.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
+		if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
+			warm.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
+		if not warm.is_empty():
+			_preload.request(warm)
 	_search_players = players
 	_search_table = Stakes.band_for_stake(stake)
 	_search_elapsed = 0.0
@@ -3292,8 +3402,17 @@ func _start_bot_fallback_match(debug_skip_claim: bool = false) -> void:
 			"skill": int(identities[0]["difficulty"]),
 			"level": int(identities[0]["level"])}, stake, tour_stage)
 		return
-	_clear()
 	_release_preload_for_match() # Dec 20: free page art before the match build peaks
+	_clear()
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
 	_match = MatchScreen.new()
 	if players == 4:
 		var roster4: Array = [{"id": "me", "name": Save.player_name,
@@ -3550,6 +3669,17 @@ func _build_match_screen(data: Dictionary, pot: int) -> void:
 	# §11 presence: a match is starting — I am "in_match" now.
 	Friends.set_presence_status("in_match")
 	_release_preload_for_match() # Dec 20: free page art before the match build peaks
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
+	if _match != null:
+		return # a match already built (double matched signal)
 	_match = MatchScreen.new()
 	if String(data.get("mode", "2p")) == "4p" and data.has("players"):
 		# 4p doubles: the server sends the full seat-ordered roster,
@@ -3684,9 +3814,18 @@ func _on_play_bot_from_search() -> void:
 	# Practice: free, zero coins (solo pays nothing in v5).
 	_searching_active = false
 	Net.disconnect_client()
-	_clear()
-	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_release_preload_for_match() # Dec 20: free page art before the match build peaks
+	_clear()
+	# Dec 22 crash audit: _clear() only queue_free()s the old
+	# screen — building the next one in the same call peaked at
+	# old screen + new screen textures together, every entry.
+	# One frame lets the old screen actually free first; the
+	# veil covers the gap. Abort if a newer transition won.
+	var gen := _screen_gen
+	await get_tree().process_frame
+	if gen != _screen_gen or not is_inside_tree():
+		return
+	# F2 layer 1: configure BEFORE add_child (see _start_solo).
 	_match = MatchScreen.new()
 	# v10 Disc Pool: a bot fallback from a Disc Pool search plays
 	# Disc Pool; from a Classic search it plays Classic.

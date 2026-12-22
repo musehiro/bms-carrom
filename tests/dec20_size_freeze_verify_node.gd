@@ -45,8 +45,8 @@ func _ready() -> void:
 
 	# --- 1: size pins in export preset + gitignore.
 	var preset := FileAccess.get_file_as_string("res://export_presets.cfg")
-	_check("version 14.10 / code 150",
-		preset.contains("version/name=\"14.10\"") and preset.contains("version/code=150"))
+	_check("version 14.23 / code 163",
+		preset.contains("version/name=\"14.23\"") and preset.contains("version/code=163"))
 	_check("both ABIs kept (32-bit support stays)",
 		preset.contains("architectures/armeabi-v7a=true")
 		and preset.contains("architectures/arm64-v8a=true"))

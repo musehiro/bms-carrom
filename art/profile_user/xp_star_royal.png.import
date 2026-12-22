@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dx7knma0pywh8"
-path="res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.ctex"
+path.s3tc="res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.s3tc.ctex"
+path.etc2="res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/profile_user/xp_star_royal.png"
-dest_files=["res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.ctex"]
+dest_files=["res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.s3tc.ctex", "res://.godot/imported/xp_star_royal.png-d020a264823965111bfacd6b4c5810af.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/hdr_compression=1

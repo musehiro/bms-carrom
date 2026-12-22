@@ -75,7 +75,12 @@ func _ready() -> void:
 		and (CarromPhysics.pocket_centers()[0] as Vector2) == Vector2(78, 308))
 
 	# --- Sfx: every wood variant prewarmed (no first-hit synthesis).
-	await _frames(70)
+	# Dec 22: prewarm delay is 10 s now; skip the wait, drain queue.
+	Sfx._prewarm_delay = 0.0
+	for i in range(200):
+		if Sfx._wood_prewarm.is_empty():
+			break
+		await _frames(1)
 	var missing := []
 	for kind in ["striker", "piece", "wall"]:
 		for bucket in [0.15, 0.4, 0.7, 1.0]:

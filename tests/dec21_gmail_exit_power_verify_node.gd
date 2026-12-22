@@ -103,7 +103,7 @@ func _run() -> void:
 		main_src.contains("_home.visible = true"))
 	_check("main: ads preload waits while entry up",
 		main_src.contains("func _schedule_ads_preload()")
-		and main_src.contains("if _entry != null:\n\t\t\t_schedule_ads_preload()"))
+		and main_src.contains("if _entry != null or _match != null:"))
 	_check("main: page preload waits while entry up",
 		main_src.contains("func _schedule_page_preload(home_ref: Control)"))
 	_check("main: preload cache released during login sheet",
@@ -130,9 +130,9 @@ func _run() -> void:
 
 	# ---- Version bump ----
 	var preset := _src("res://export_presets.cfg")
-	_check("version: 14.14 / code 154",
-		preset.contains('version/name="14.14"')
-		and preset.contains("version/code=154"))
+	_check("version: 14.23 / code 163",
+		preset.contains('version/name="14.23"')
+		and preset.contains("version/code=163"))
 
 	# ---- Guest still works from the entry screen ----
 	var entry = load("res://scripts/entry_screen.gd").new()

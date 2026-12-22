@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cvjxcthnr64xw"
-path="res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.ctex"
+path.s3tc="res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.s3tc.ctex"
+path.etc2="res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/royal/panel_tall.png"
-dest_files=["res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.ctex"]
+dest_files=["res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.s3tc.ctex", "res://.godot/imported/panel_tall.png-298340726650ddfdfb78c7c19bc0d6a8.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.92
 compress/hdr_compression=1

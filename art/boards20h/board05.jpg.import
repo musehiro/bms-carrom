@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://hwg72whksebb"
-path="res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.ctex"
+path.s3tc="res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.s3tc.ctex"
+path.etc2="res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/boards20h/board05.jpg"
-dest_files=["res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.ctex"]
+dest_files=["res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.s3tc.ctex", "res://.godot/imported/board05.jpg-3d906824623c6030471eb624bd61de0c.etc2.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.92
 compress/hdr_compression=1
