@@ -209,6 +209,51 @@ static func baseline_pos(seat: int, player_count: int = 2) -> Vector2:
 static func baseline_axis(seat: int, player_count: int = 2) -> String:
 	return "y" if seat_side(seat, player_count) in ["left", "right"] else "x"
 
+## Dec 22 (user video): striker placement block. A piece sitting
+## on/near the striker's baseline spot so the striker overlaps it
+## or nearly touches it (edge gap under the margin) makes that
+## spot BLOCKED — red ring on the striker, shooting disabled
+## until the player slides to a clear spot. Clearance is the real
+## radii (striker 22 + coin 16) plus a small 6 px margin, so a
+## coin merely near the lane with a visible gap never blocks.
+const PLACEMENT_MARGIN := 6.0
+
+static func placement_blocked(pieces: Array, striker_pos: Vector2) -> bool:
+	for p in pieces:
+		if not bool(p.get("active", false)) \
+				or String(p.get("kind", "")) == "striker":
+			continue
+		var need := STRIKER_R + float(p.get("r", COIN_R)) \
+			+ PLACEMENT_MARGIN
+		if striker_pos.distance_to(p["pos"]) < need:
+			return true
+	return false
+
+## Nearest clear spot to `pos` sliding along `axis` ("x"/"y")
+## inside the baseline span, searching outward in 2 px steps.
+## Returns `pos` itself when already clear (or when the whole
+## baseline is blocked, the least-bad end — callers still gate
+## the shot on placement_blocked, so nothing fires from there).
+static func nearest_clear_baseline_pos(pieces: Array,
+		pos: Vector2, axis: String) -> Vector2:
+	if not placement_blocked(pieces, pos):
+		return pos
+	var centre := BOARD_CENTER.x if axis == "x" else BOARD_CENTER.y
+	for step in range(1, int(BASELINE_HALF_LEN) + 1, 2):
+		for sign in [1.0, -1.0]:
+			var cand := pos
+			if axis == "x":
+				cand.x = clampf(pos.x + sign * float(step),
+					centre - BASELINE_HALF_LEN,
+					centre + BASELINE_HALF_LEN)
+			else:
+				cand.y = clampf(pos.y + sign * float(step),
+					centre - BASELINE_HALF_LEN,
+					centre + BASELINE_HALF_LEN)
+			if not placement_blocked(pieces, cand):
+				return cand
+	return pos
+
 static func make_piece(kind: String, pos: Vector2) -> Dictionary:
 	var r := COIN_R
 	var mass := 1.0

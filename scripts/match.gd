@@ -432,6 +432,10 @@ var _remote_shot_in_flight := false # a remote shot arrived, its
 	# settle snapshot has not landed yet — the (display) timer
 	# must not expire the shooter meanwhile
 var _last_shot_by_local := false # _shoot's by_local for the stroke
+# Dec 22 (user video): placement block + slide-rub tracking.
+var _blocked_msg_shown := false # one hint per blocked spot
+var _slide_prev_pos := Vector2.INF # striker pos last frame (place)
+var _slide_speed := 0.0 # smoothed slide speed, board px/s
 	# now resolving — only the shooter broadcasts the end-of-shot
 	# snapshot (v8.5: the receiver's mirrored replay diverges).
 var _pending_turn_message: Dictionary = {} # Dec 21: authority
@@ -1658,6 +1662,53 @@ func _place_striker_for_turn(smooth: bool = false) -> void:
 	# remote state, re-derives).
 	_refresh_slider_state()
 
+## Dec 22 (user video): is the striker's current baseline spot
+## blocked by a piece overlapping/nearly touching it? One rule
+## for every side/mode — local, bot and online replay alike.
+func _placement_blocked_now() -> bool:
+	return _striker != null and phase == "place" \
+		and CarromPhysics.placement_blocked(pieces, _striker["pos"])
+
+func _refresh_placement_block() -> void:
+	var blocked := _placement_blocked_now()
+	if board_view != null:
+		board_view.placement_blocked = blocked
+	if not blocked:
+		_blocked_msg_shown = false
+
+## Slide-rub sound + blocked ring, fed from _process: the rub
+## plays only while the striker actually slides in "place"
+## (local slider, bot search slide, opponent's live slide),
+## volume following the real movement speed; it stops the
+## frame the slider stops. Teleports (placement/resync) and
+## the settle glide are not slides and stay silent.
+func _tick_slide_sound(delta: float) -> void:
+	_refresh_placement_block()
+	if phase != "place" or result_shown or _striker == null \
+			or not bool(_striker.get("active", false)):
+		_slide_prev_pos = Vector2.INF
+		_slide_speed = 0.0
+		Sfx.striker_slide_stop()
+		return
+	var pos: Vector2 = _striker["pos"]
+	if _slide_prev_pos == Vector2.INF or delta <= 0.0:
+		_slide_prev_pos = pos
+		return
+	var moved := pos.distance_to(_slide_prev_pos)
+	_slide_prev_pos = pos
+	var gliding := _striker_glide_settle \
+		or not _striker_glide_shot.is_empty()
+	if moved > 120.0 or gliding:
+		_slide_speed = 0.0
+		Sfx.striker_slide_stop()
+		return
+	var inst := moved / delta
+	# Light smoothing so finger jitter does not pump the volume;
+	# a real stop still silences it within a frame or two.
+	_slide_speed = lerpf(_slide_speed, inst,
+		1.0 - exp(-18.0 * delta)) if inst > 0.0 else 0.0
+	Sfx.striker_slide_update(_slide_speed)
+
 ## Slide the striker to fraction t (0..1) along the local seat's
 ## baseline — the ONE positioning path, driven ONLY by the slider
 ## below the board (Dec 18: no board drag positioning).
@@ -1817,6 +1868,18 @@ func _handle_drag(pos: Vector2) -> void:
 			return
 		_drag_mode = "aim"
 	if _drag_mode == "aim":
+		# Dec 22 (user video): blocked spot — no aim guide, no
+		# power, no shot. Slide to a clear spot first (the red
+		# ring clears and aiming re-enables by itself).
+		if _placement_blocked_now():
+			_aim_power = 0.0
+			board_view.aim_visible = false
+			board_view.pocket_glow = -1
+			_reset_power_bar()
+			if not _blocked_msg_shown:
+				_blocked_msg_shown = true
+				_show_message("Striker blocked — slide to a clear spot", 1.8)
+			return
 		var pull: Vector2 = _striker["pos"] - pos
 		if pull.length() < 12.0:
 			# Cancelled pull: reset power too, or releasing now
@@ -1884,6 +1947,20 @@ func _lined_up_pocket(dir: Vector2) -> int:
 func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = -1.0, spin_override: float = -1.0) -> void:
 	if phase != "place":
 		return
+	# Dec 22 (user video): NEVER shoot from a blocked spot —
+	# local, bot and online replay all pass through here. No
+	# auto-move, no auto-shot: the turn stays in "place" until
+	# the striker is slid to a clear spot (bot/remote paths
+	# slide first; a blocked remote shot is ignored and the
+	# turn clock decides).
+	if CarromPhysics.placement_blocked(pieces, _striker["pos"]):
+		_refresh_placement_block()
+		Sfx.striker_slide_stop()
+		if by_local and not _blocked_msg_shown:
+			_blocked_msg_shown = true
+			_show_message("Striker blocked — slide to a clear spot", 1.8)
+		return
+	Sfx.striker_slide_stop()
 	# v9-match: the first-match tutorial teaches aiming but never
 	# lets a shot go — a local stroke while it is up just cancels
 	# the aim (the release handler hides the guide).
@@ -2614,6 +2691,14 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 		return
 	# v9-match: the shot owns the striker now — the live-aim ease
 	# stands down (its target is this same spot anyway).
+	# Dec 22: a blocked-spot remote shot is ignored (never
+	# replayed); freeing _remote_shot_in_flight lets the turn
+	# clock expire that turn instead of hanging the match.
+	if CarromPhysics.placement_blocked(pieces, target):
+		_remote_shot_in_flight = false
+		_striker["pos"] = target
+		_refresh_placement_block()
+		return
 	_remote_aim_active = false
 	_striker["pos"] = target
 	# v8.5: the shot replaces the live aim picture — the guide goes
@@ -3137,6 +3222,7 @@ func _process(delta: float) -> void:
 	# v9-match: the opponent's live aim eases toward its target here
 	# too (never a snap on receipt).
 	_tick_remote_aim(delta)
+	_tick_slide_sound(delta) # Dec 22: blocked ring + slide rub
 	# Held press on the striker arms aim (gesture reconciliation):
 	# once armed, any drag — even a purely sideways one — is an aim
 	# pull in any direction. A drag started before the hold resolves
@@ -3448,6 +3534,14 @@ func _run_ai(delta: float) -> void:
 		_striker["pos"] = ai_unframe_point(_ai_seat,
 			Vector2(float(_ai_shot["striker_x"]), CarromPhysics.baseline_y(1)), player_count) \
 			if _ai_frame_side(_ai_seat, player_count) != "top" else Vector2(float(_ai_shot["striker_x"]), _striker["pos"].y)
+		# Dec 22: the bot obeys the placement block too — if its
+		# chosen spot is blocked it slides to the nearest clear
+		# spot on its own baseline first, never shoots blocked.
+		if CarromPhysics.placement_blocked(pieces, _striker["pos"]):
+			_striker["pos"] = CarromPhysics.nearest_clear_baseline_pos(
+				pieces, _striker["pos"],
+				CarromPhysics.baseline_axis(_ai_seat, player_count))
+			_refresh_placement_block()
 		_shoot(ai_unframe_dir(_ai_seat, _ai_shot["dir"], player_count), _ai_shot["power"], false)
 
 # -------------------------------------------------------------------- result

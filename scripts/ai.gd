@@ -171,9 +171,14 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 			# NEVER blast the centre cluster — a hard break could pocket
 			# the 9th coin and lose the board on the spot. Soft nudge
 			# straight down the middle instead.
-			return _apply_error({"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.3, "complexity": 0.8}, cfg)
+			var guard_x := CarromPhysics.nearest_clear_baseline_pos(
+				pieces, Vector2(CarromPhysics.BOARD_CENTER.x, baseline_y), "x").x
+			return _apply_error({"striker_x": guard_x, "dir": Vector2.DOWN, "power": 0.3, "complexity": 0.8}, cfg)
 		# Break: aim at the centre cluster with near-full power.
 		var sx := CarromPhysics.BOARD_CENTER.x + _gauss(30.0)
+		# Dec 22: never break from a blocked spot.
+		sx = CarromPhysics.nearest_clear_baseline_pos(
+			pieces, Vector2(sx, baseline_y), "x").x
 		var from := Vector2(sx, baseline_y)
 		var dir := (CarromPhysics.BOARD_CENTER - from).normalized()
 		return _apply_error({"striker_x": sx, "dir": dir, "power": 0.95, "complexity": 0.5}, cfg)
@@ -219,6 +224,10 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 					continue
 				tried.append(sx)
 				var from := Vector2(sx, baseline_y)
+				# Dec 22 (user video): a blocked baseline spot
+				# is not a shot the bot may take — slide clear.
+				if CarromPhysics.placement_blocked(pieces, from):
+					continue
 				if not CarromPhysics.path_clear(pieces, from, ghost, target):
 					continue
 				var to_ghost := ghost - from
@@ -270,8 +279,11 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 				nearest_d = d
 				nearest = target
 		if nearest == null:
-			return {"striker_x": CarromPhysics.BOARD_CENTER.x, "dir": Vector2.DOWN, "power": 0.4, "complexity": 0.4}
+			var clear_x := CarromPhysics.nearest_clear_baseline_pos(
+				pieces, Vector2(CarromPhysics.BOARD_CENTER.x, baseline_y), "x").x
+			return {"striker_x": clear_x, "dir": Vector2.DOWN, "power": 0.4, "complexity": 0.4}
 		var from := Vector2(clampf(nearest["pos"].x, CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN, CarromPhysics.BOARD_CENTER.x + CarromPhysics.BASELINE_HALF_LEN), baseline_y)
+		from = CarromPhysics.nearest_clear_baseline_pos(pieces, from, "x")
 		best = {"striker_x": from.x, "dir": (nearest["pos"] - from).normalized(), "power": 0.45, "complexity": 0.6}
 	return _apply_error(best, cfg)
 
@@ -469,6 +481,8 @@ static func _find_bank_shot(pieces: Array, targets: Array, pockets: Array, basel
 	for sx_i in range(9):
 		var sx := CarromPhysics.BOARD_CENTER.x - CarromPhysics.BASELINE_HALF_LEN + float(sx_i) * (2.0 * CarromPhysics.BASELINE_HALF_LEN / 8.0)
 		var from := Vector2(sx, baseline_y)
+		if CarromPhysics.placement_blocked(pieces, from):
+			continue # Dec 22: no bank from a blocked spot either
 		for target in targets:
 			var shot: Dictionary = bank_shot_for(pieces, from, target, pockets)
 			if shot.is_empty():

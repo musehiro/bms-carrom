@@ -199,13 +199,13 @@ func _run() -> void:
 	_check("t6: set_value_no_signal moves the handle only", _approx(slider.value, 0.3) and _approx(float(m._striker["pos"].x), x_now), "v=%s x=%s (was %s)" % [str(slider.value), str(m._striker["pos"].x), str(x_now)])
 	# ---- T7: 4p side seat (vertical baseline) ----
 	var m4 := MatchScreen.new()
-	m4.setup_4p(_roster(), 2, 0, null)
+	m4.setup_4p(_roster(), 3, 0, null)
 	add_child(m4)
 	await _frames(2)
 	var slider4 = m4.get("_striker_slider")
 	_check("t7: slider exists on the 4p screen too", slider4 != null)
 	if slider4 != null:
-		m4.rules_state["turn"] = 2
+		m4.rules_state["turn"] = 3
 		m4.phase = "place"
 		m4._place_striker_for_turn()
 		m4._refresh_slider_state()
@@ -304,7 +304,7 @@ func _run() -> void:
 	m._unhandled_input(_touch(m._to_screen_pos(spos), false))
 	# 4p side seat through the real handler as well.
 	if slider4 != null:
-		m4.rules_state["turn"] = 2
+		m4.rules_state["turn"] = 3
 		m4.phase = "place"
 		m4._place_striker_for_turn()
 		m4._refresh_slider_state()

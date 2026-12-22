@@ -1,0 +1,236 @@
+extends Node
+## Dec 22 verify (user video 07:49): (1) striker placement
+## block — red ring, no shot from a spot overlapping/nearly
+## touching a piece, every side; bot never chooses a blocked
+## spot; (2) striker slide = wooden rub only while moving,
+## volume follows speed, stops when the slider stops; wooden
+## hits stay force-scaled; (3) free starter = plain white, no
+## tail/aura/glow/effect, no bounce/force boost, 5 dots; paid
+## discs keep tail + scaled stats.
+## xvfb-run godot --resolution 720x1280 --path . \
+##   res://tests/dec22_block_sound_starter_verify.tscn -- <outdir>
+var OUT := "/tmp/blockstarter"
+var _pass := 0
+var _fail := 0
+
+func _check(nm: String, ok: bool, detail: String = "") -> void:
+	if ok:
+		_pass += 1
+		print("PASS: ", nm)
+	else:
+		_fail += 1
+		print("FAIL: ", nm, " ", detail)
+
+func _frames(n: int) -> void:
+	for i in range(n):
+		await get_tree().process_frame
+
+func _shot(nm: String) -> void:
+	await _frames(4)
+	var img := get_viewport().get_texture().get_image()
+	img.save_png(OUT + "/" + nm)
+	print("SHOT: ", nm, " ", img.get_size())
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 1:
+		OUT = args[0]
+	DirAccess.make_dir_recursive_absolute(OUT)
+	_run()
+
+func _run() -> void:
+	seed(20261222)
+	# --- (1) placement block, every side (2P + 4P seats) ---
+	for pc in [2, 4]:
+		for seat in range(pc):
+			var base := CarromPhysics.baseline_pos(seat, pc)
+			var axis := CarromPhysics.baseline_axis(seat, pc)
+			var along := Vector2.RIGHT if axis == "x" else Vector2.DOWN
+			var near := [CarromPhysics.make_piece("black",
+				base + along * 30.0),
+				CarromPhysics.make_piece("striker", base)]
+			_check("blocked seat %d pc %d (overlap)" % [seat, pc],
+				CarromPhysics.placement_blocked(near, base))
+			var clear := [CarromPhysics.make_piece("black",
+				base + along * 90.0),
+				CarromPhysics.make_piece("striker", base)]
+			_check("clear seat %d pc %d" % [seat, pc],
+				not CarromPhysics.placement_blocked(clear, base))
+			var fixed := CarromPhysics.nearest_clear_baseline_pos(
+				near, base, axis)
+			_check("nearest clear seat %d pc %d" % [seat, pc],
+				not CarromPhysics.placement_blocked(near, fixed)
+				and fixed != base)
+	# Margin boundary: radii 22+16+6 = 44 centre distance.
+	var b0 := CarromPhysics.baseline_pos(0, 2)
+	for d in [20.0, 38.0, 43.0]:
+		var ps := [CarromPhysics.make_piece("queen",
+			b0 + Vector2(d, 0))]
+		_check("blocked at centre dist %.0f" % d,
+			CarromPhysics.placement_blocked(ps, b0))
+	for d in [45.0, 60.0]:
+		var ps2 := [CarromPhysics.make_piece("white",
+			b0 + Vector2(d, 0))]
+		_check("clear at centre dist %.0f" % d,
+			not CarromPhysics.placement_blocked(ps2, b0))
+	var gone := CarromPhysics.make_piece("black", b0)
+	gone["active"] = false
+	_check("pocketed piece never blocks",
+		not CarromPhysics.placement_blocked([gone], b0))
+
+	# --- bot never chooses a blocked spot ---
+	# Top baseline crowded with pieces; only gaps are clear.
+	var bot_ok := true
+	var bot_detail := ""
+	for rep in range(40):
+		var pieces: Array = []
+		for i in range(4):
+			pieces.append(CarromPhysics.make_piece("black",
+				Vector2(190.0 + float(i) * 100.0,
+					CarromPhysics.baseline_y(1))))
+		pieces.append(CarromPhysics.make_piece("black",
+			Vector2(360, 560)))
+		pieces.append(CarromPhysics.make_piece("white",
+			Vector2(200, 700)))
+		var q := CarromPhysics.make_piece("queen", Vector2(600, 850))
+		q["active"] = false
+		pieces.append(q)
+		pieces.append(CarromPhysics.make_piece("striker",
+			Vector2(360, CarromPhysics.baseline_y(1))))
+		var state := CarromRules.fresh_state(1)
+		(state["pocketed"] as Array)[1] = 2
+		state["queen"] = "covered"
+		state["queen_owner"] = 1
+		var mode := rep % 3
+		if mode == 1:
+			state = CarromRules.fresh_state(1, 2, "freestyle")
+		elif mode == 2:
+			state = CarromRules.fresh_state(1, 4)
+		var shot := CarromAI.choose_shot(pieces, "black",
+			rep % 6, state, rep == 0, 1, 10, 5, false)
+		var spot := Vector2(float(shot["striker_x"]),
+			CarromPhysics.baseline_y(1))
+		if CarromPhysics.placement_blocked(pieces, spot):
+			bot_ok = false
+			bot_detail = "rep %d spot %s" % [rep, spot]
+			break
+	_check("bot shot spot never blocked (40 boards/modes)",
+		bot_ok, bot_detail)
+
+	# --- (2) slide rub: only while moving, volume follows ---
+	_check("slide silent at rest / creep",
+		not Sfx.slide_should_play(0.0)
+		and not Sfx.slide_should_play(20.0)
+		and Sfx.slide_should_play(120.0))
+	_check("slide volume+pitch follow speed",
+		Sfx.slide_volume_db(80.0) < Sfx.slide_volume_db(300.0)
+		and Sfx.slide_volume_db(300.0) < Sfx.slide_volume_db(700.0)
+		and Sfx.slide_pitch(80.0) < Sfx.slide_pitch(700.0))
+	var slide: AudioStreamWAV = Sfx.make_slide_stream()
+	_check("slide stream loops cleanly (wood rub, no click end)",
+		slide.loop_mode == AudioStreamWAV.LOOP_FORWARD
+		and slide.loop_end > slide.loop_begin
+		and slide.data.size() > 40000)
+	Sfx.striker_slide_update(0.0)
+	_check("slide player stopped at rest",
+		not Sfx.is_striker_sliding())
+	Sfx.striker_slide_update(320.0)
+	_check("slide player plays while moving",
+		Sfx.is_striker_sliding())
+	Sfx.striker_slide_update(0.0)
+	_check("slide player stops when slider stops",
+		not Sfx.is_striker_sliding())
+	# Wooden hits still force-scaled (real wood, Dec 17 kept).
+	_check("wooden hit volume scales with impact",
+		Sfx.hit_volume_db("striker", 0.1)
+			< Sfx.hit_volume_db("striker", 0.6)
+		and Sfx.hit_volume_db("striker", 0.6)
+			< Sfx.hit_volume_db("striker", 1.0)
+		and Sfx.hit_volume_db("piece", 0.1)
+			< Sfx.hit_volume_db("piece", 1.0))
+
+	# --- (3) starter plain, paid keeps effect/power ---
+	var free := BoardView.tail_profile("striker01")
+	_check("starter tail removed (0 strands/length/sparkles)",
+		int(free["strands"]) == 0
+		and float(free["base_len"]) == 0.0
+		and int(free["sparkles"]) == 0)
+	var paid := BoardView.tail_profile("striker10")
+	_check("paid disc keeps its tail",
+		int(paid["strands"]) >= 1 and float(paid["base_len"]) > 40.0)
+	_check("starter aim = 5 dots, paid more",
+		int(BoardView.aim_profile("striker01")["dot_count"]) == 5
+		and int(BoardView.aim_profile("striker10")["dot_count"]) > 5)
+	_check("starter no force/spin boost (baseline only)",
+		ShopData.max_speed("striker01") <= CarromPhysics.MAX_SPEED
+		and ShopData.spin_factor("striker01") <= 1.0
+		and CarromPhysics.wall_restitution(
+			ShopData.spin_factor("striker01"))
+			<= CarromPhysics.REST_WALL)
+	_check("paid disc keeps scaled force/spin",
+		ShopData.max_speed("striker20") > CarromPhysics.MAX_SPEED
+		and ShopData.spin_factor("striker20") > 1.0
+		and CarromPhysics.wall_restitution(
+			ShopData.spin_factor("striker20"))
+			> CarromPhysics.REST_WALL)
+	_check("starter price 0 / classic is starter too",
+		int(ShopData.striker_by_id("striker01")["price"]) == 0
+		and int(BoardView.tail_profile("classic")["strands"]) == 0)
+
+	# --- live board: screenshots (a) blocked (b) clear ---
+	var bv := BoardView.new()
+	add_child(bv)
+	bv.your_turn = true
+	bv.striker_id = "striker01"
+	var centre := CarromPhysics.BOARD_CENTER
+	var striker_pos := Vector2(centre.x - 60.0,
+		CarromPhysics.baseline_y(0))
+	bv.pieces = [
+		{"kind": "striker", "pos": striker_pos,
+			"r": CarromPhysics.STRIKER_R, "active": true,
+			"vel": Vector2.ZERO},
+		{"kind": "black", "pos": striker_pos + Vector2(34, -6),
+			"r": CarromPhysics.COIN_R, "active": true,
+			"vel": Vector2.ZERO},
+		{"kind": "white", "pos": centre + Vector2(90, -40),
+			"r": CarromPhysics.COIN_R, "active": true,
+			"vel": Vector2.ZERO},
+		{"kind": "white", "pos": centre + Vector2(-120, 60),
+			"r": CarromPhysics.COIN_R, "active": true,
+			"vel": Vector2.ZERO},
+		{"kind": "queen", "pos": centre,
+			"r": CarromPhysics.COIN_R, "active": true,
+			"vel": Vector2.ZERO},
+	]
+	bv.placement_blocked = CarromPhysics.placement_blocked(
+		bv.pieces, striker_pos)
+	_check("live blocked flag from real pieces",
+		bv.placement_blocked and not bv.disc_is_bought())
+	await _shot("a-blocked-red-ring.png")
+	# Slide clear: red gone, aim arrow + 5 dots show.
+	striker_pos = Vector2(centre.x + 130.0,
+		CarromPhysics.baseline_y(0))
+	bv.pieces[0]["pos"] = striker_pos
+	bv.placement_blocked = CarromPhysics.placement_blocked(
+		bv.pieces, striker_pos)
+	bv.aim_visible = true
+	bv.aim_from = striker_pos
+	bv.aim_dir = Vector2(-0.25, -1.0).normalized()
+	bv.aim_power = 0.62
+	_check("live clear after sliding away",
+		not bv.placement_blocked)
+	await _shot("b-clear-aim.png")
+	# Starter moving: no trail spawns. Paid moving: trail spawns.
+	bv.aim_visible = false
+	bv.pieces[0]["vel"] = Vector2(500, -500)
+	await get_tree().create_timer(0.35).timeout
+	_check("starter leaves no trail/effect moving",
+		bv._trail.is_empty())
+	bv.striker_id = "striker10"
+	await get_tree().create_timer(0.35).timeout
+	_check("paid disc trail still spawns moving",
+		not bv._trail.is_empty() and bv.disc_is_bought())
+	bv.queue_free()
+	await _frames(3)
+	print("RESULT: %d/%d PASS" % [_pass, _pass + _fail])
+	get_tree().quit(0 if _fail == 0 else 1)

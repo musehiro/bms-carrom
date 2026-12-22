@@ -53,9 +53,11 @@ func _run() -> void:
 		"distinct=%d styles=%d" % [seen.size(), styles.size()])
 	var free := BoardView.tail_profile("striker01")
 	var top := BoardView.tail_profile("striker20")
-	_check("free disc short plain tail, top disc longer/richer",
-		float(free["base_len"]) < float(top["base_len"]) - 30.0
-		and int(free["strands"]) == 1,
+	# Dec 22 (user video): free starter has NO tail at all now.
+	_check("free disc no tail, top disc longer/richer",
+		float(free["base_len"]) == 0.0
+		and int(free["strands"]) == 0
+		and float(top["base_len"]) > 30.0,
 		"free=%s top=%s" % [free["base_len"], top["base_len"]])
 	var fire := BoardView.tail_profile("striker03")
 	_check("fire disc tail is flame orange->yellow",

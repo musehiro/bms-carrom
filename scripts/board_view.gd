@@ -203,14 +203,14 @@ static func disc_effect_state(aiming: bool, speed: float) -> String:
 	return "idle"
 
 ## A bought disc type (price > 0) wears its own richer tail;
-## the free white starter keeps a short plain tail.
+## the free white starter wears NO tail/effect (Dec 22).
 func disc_is_bought() -> bool:
 	return _striker_price() > 0
 
 ## Dec 18 (user): every disc gets its OWN tail — its own style,
 ## colour pair, strand count, length, width, sway speed/depth,
 ## curl and idle rotation (direction alternates per disc). The
-## free disc keeps a short plain gold tail; bought discs grow
+## free disc has no tail at all (Dec 22); bought discs grow
 ## longer/richer tails. Pure, so tests pin all 20 distinct.
 static func tail_profile(id: String) -> Dictionary:
 	var idx := 0
@@ -229,6 +229,17 @@ static func tail_profile(id: String) -> Dictionary:
 	if idx == 2: # Crimson Flame: orange root to yellow tip
 		col = Color(1.0, 0.42, 0.08)
 		col2 = Color(1.0, 0.85, 0.25)
+	# Dec 22 (user video): the free white starter is a NORMAL
+	# plain disc — NO tail/aura/glow/effect at all (its short
+	# plain gold tail is removed). Paid discs keep their tails.
+	if idx == 0:
+		return {
+			"index": 0, "style": styles[0] + "-tail",
+			"colour": col, "colour2": col2,
+			"strands": 0, "base_len": 0.0, "width": 0.0,
+			"sway_amp": 0.0, "sway_freq": 0.0, "wave": 0.0,
+			"curl": 0.0, "idle_spin": 0.0, "sparkles": 0,
+		}
 	return {
 		"index": idx, "style": styles[idx] + "-tail",
 		"colour": col, "colour2": col2,
@@ -501,6 +512,11 @@ static func base_circle_centers() -> Array:
 
 # Aim guide state (set by the match controller each frame while aiming).
 var aim_visible := false
+# Dec 22 (user video): true while the striker sits on a blocked
+# baseline spot (a piece overlapping/nearly touching it) — the
+# match sets this every frame in "place"; _draw paints the faint
+# red ring around the striker and shooting stays disabled.
+var placement_blocked := false
 var aim_from := Vector2.ZERO
 var aim_dir := Vector2.UP
 var aim_power := 0.0
@@ -880,7 +896,7 @@ func _process(delta: float) -> void:
 			# bunched/stretched with the frame rate and sat ahead of
 			# the interpolated disc. Distance pacing is identical
 			# at every refresh rate and speed.
-			if spd > 60.0:
+			if spd > 60.0 and disc_is_bought():
 				var rp := render_pos(p)
 				if _trail.is_empty() or rp.distance_to(_trail[_trail.size() - 1]["pos"]) >= 15.0:
 					var ecol := striker_effect_colour()
@@ -918,6 +934,8 @@ const IDLE_REDRAW_SECONDS := 0.083 # ~12 fps idle glow pulse
 ## aim guide up (marching dots + drag), pocket glow, or any
 ## fading effect alive. Pure read of current state.
 func _needs_full_rate_redraw() -> bool:
+	if placement_blocked:
+		return true
 	if aim_visible and aim_mode != "off":
 		return true
 	if pocket_glow >= 0:
@@ -1022,7 +1040,7 @@ func _draw() -> void:
 	# colour motes for every other disc, each in its own colour.
 	# An equipped trail colour still tints it when one is chosen.
 	# Trail points spawn in _process (distance-paced, Dec 18).
-	for tp in _trail:
+	for tp in (_trail if disc_is_bought() else []):
 		var k := float(tp["life"]) / float(tp["max"])
 		var tpos: Vector2 = tp["pos"]
 		# Dec 18 (user): NO rings anywhere in the disc effect —
@@ -1087,6 +1105,18 @@ func _draw() -> void:
 		_draw_piece_shadow(p)
 	for p in visible:
 		_draw_piece(p)
+	# Dec 22 (user video): blocked placement — faint red
+	# highlight + small red ring tight around the striker, like
+	# the video. Drawn over the pieces so it is never hidden;
+	# gone the moment the striker slides to a clear spot.
+	if placement_blocked:
+		for p in visible:
+			if String(p["kind"]) == "striker":
+				var bp: Vector2 = render_pos(p)
+				var br: float = p["r"]
+				draw_circle(bp, br + 5.0, Color(1.0, 0.12, 0.08, 0.16), true, -1.0, true)
+				draw_arc(bp, br + 4.0, 0, TAU, 48, Color(0.95, 0.10, 0.06, 0.90), 3.0, true)
+				break
 	# Dec 15 (user): puck sets 3-20 sparkle in play, colour-matched
 	# to the set; sets 1-2 stay plain. Twinkling 4-point stars ride
 	# each coin, phase-shifted per piece so they never blink together.
@@ -1586,8 +1616,8 @@ func _draw_crown(c: Vector2, w: float, h: float, col: Color) -> void:
 ## Drawn under the pieces, over the board, so it reads as a
 ## tail behind the disc and never hides a coin it is hitting.
 func _draw_disc_tail() -> void:
-	if aim_visible:
-		return
+	if aim_visible or not disc_is_bought():
+		return # starter: no tail/effect at all (Dec 22)
 	for p in pieces:
 		if String(p["kind"]) != "striker" or not bool(p["active"]):
 			continue
@@ -1683,6 +1713,8 @@ func _draw_piece_shadow(p: Dictionary) -> void:
 ## rule); aiming effect stays off apart from this ring + guide,
 ## no red ring, disc tail unchanged while travelling.
 func _draw_active_disc_glow(visible: Array) -> void:
+	if not disc_is_bought():
+		return # starter: no glow/aura (Dec 22)
 	for p in visible:
 		if String(p["kind"]) != "striker":
 			continue
@@ -1789,8 +1821,9 @@ func _draw_piece(p: Dictionary) -> void:
 			# Dec 19 Gemini overlay (fixed light, never spins):
 			# brass/gold rim, carved grooves, glossy top-left
 			# specular — the art keeps its shop look underneath.
-			draw_arc(pos, r - 1.0, 0, TAU, 48, Color(0.85, 0.62, 0.22, 0.85), 2.0, true)
-			_draw_piece_grooves(pos, r, base, 0.55)
+			if disc_is_bought():
+				draw_arc(pos, r - 1.0, 0, TAU, 48, Color(0.85, 0.62, 0.22, 0.85), 2.0, true)
+				_draw_piece_grooves(pos, r, base, 0.55)
 			draw_circle(pos + Vector2(-r * 0.34, -r * 0.38), r * 0.20,
 				Color(1, 1, 1, 0.28), true, -1.0, true)
 			draw_circle(pos + Vector2(-r * 0.42, -r * 0.46), r * 0.09,

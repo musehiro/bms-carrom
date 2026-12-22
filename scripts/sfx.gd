@@ -38,6 +38,15 @@ var _wood_prewarm: Array = []
 var _last_hit_ms := {}
 var _last_hit_force := {}
 
+# Dec 22 (user video): striker sliding side-to-side on the
+# baseline = a wooden rubbing sound ONLY while it actually
+# moves. One dedicated looping player (never the hit pool, so
+# it can never steal a knock); the match feeds it the striker's
+# real slide speed every frame in "place" and it stops the
+# moment the slider stops. No background loop at rest.
+var _slide_player: AudioStreamPlayer = null
+var _slide_stream: AudioStreamWAV = null
+
 func _ready() -> void:
 	ResourceLoader.load_threaded_request(CHEER_PATH, "", true)
 	for i in range(6):
@@ -45,6 +54,9 @@ func _ready() -> void:
 		p.bus = "Master"
 		add_child(p)
 		_players.append(p)
+	_slide_player = AudioStreamPlayer.new()
+	_slide_player.bus = "Master"
+	add_child(_slide_player)
 	# Dec 15 (user): sound on EVERY interaction — any tab/button
 	# clicked = click sound, back button = its own sound, every
 	# scroll = soft rolling/ticking. Wired globally here so no
@@ -450,8 +462,88 @@ func _launch_samples(force: float, rng: RandomNumberGenerator) -> PackedFloat32A
 ## can never disagree again (before: Settings muted only the bus,
 ## match/startup only this gate — OFF in Settings, restart, ON in
 ## Settings stayed silent until the next restart).
+## --- Striker slide rub (Dec 22, user video) ---
+## Pure mapping so tests pin it: silent below a real movement
+## threshold, volume + pitch following the slide speed.
+const SLIDE_MIN_SPEED := 35.0 # board px/s
+
+static func slide_should_play(speed: float) -> bool:
+	return speed >= SLIDE_MIN_SPEED
+
+static func slide_volume_db(speed: float) -> float:
+	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
+	return -34.0 + 22.0 * pow(t, 0.6)
+
+static func slide_pitch(speed: float) -> float:
+	var t := clampf((speed - SLIDE_MIN_SPEED) / 665.0, 0.0, 1.0)
+	return 0.90 + 0.25 * t
+
+## Feed the striker's current slide speed (board px/s) while
+## placing. Starts the wooden rub when it moves, tracks its
+## volume/pitch, and stops it as soon as movement stops.
+func striker_slide_update(speed: float) -> void:
+	if not _enabled or not slide_should_play(speed):
+		striker_slide_stop()
+		return
+	if _slide_player == null:
+		return
+	if _slide_stream == null:
+		_slide_stream = make_slide_stream()
+	if _slide_player.stream != _slide_stream:
+		_slide_player.stream = _slide_stream
+	_slide_player.volume_db = slide_volume_db(speed)
+	_slide_player.pitch_scale = slide_pitch(speed)
+	if not _slide_player.playing:
+		_slide_player.play()
+
+func striker_slide_stop() -> void:
+	if _slide_player != null and _slide_player.playing:
+		_slide_player.stop()
+
+func is_striker_sliding() -> bool:
+	return _slide_player != null and _slide_player.playing
+
+## Looping wooden rub: lowpassed board noise with a slow grain
+## wobble, ends crossfaded into the start so the loop has no
+## click. Real wood friction only — no tone, no bottle ring.
+func make_slide_stream() -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261222
+	var frames := int(WOOD_SR * 1.4)
+	var buf := PackedFloat32Array()
+	buf.resize(frames)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in range(frames):
+		var t := float(i) / WOOD_SR
+		lp += 0.055 * (rng.randf_range(-1.0, 1.0) - lp)
+		lp2 += 0.012 * (lp - lp2)
+		var grain := 0.78 + 0.22 * sin(TAU * 2.3 * t) \
+			* sin(TAU * 0.9 * t + 1.3)
+		buf[i] = (lp * 2.6 + lp2 * 1.8) * grain
+	# Crossfade the last 0.15 s into the head for a clean loop.
+	var fade := int(WOOD_SR * 0.15)
+	for i in range(fade):
+		var w := float(i) / float(fade)
+		buf[frames - fade + i] = buf[frames - fade + i] * (1.0 - w) \
+			+ buf[i] * w
+	var peak := 0.0
+	for x in buf:
+		peak = maxf(peak, absf(x))
+	if peak > 0.0:
+		var g := 0.72 / peak
+		for i in range(buf.size()):
+			buf[i] *= g
+	var stream := _encode(buf)
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = frames
+	return stream
+
 func set_enabled(on: bool) -> void:
 	_enabled = on
+	if not on:
+		striker_slide_stop()
 	AudioServer.set_bus_mute(0, not on)
 
 func is_enabled() -> bool:
