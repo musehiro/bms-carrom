@@ -17,6 +17,11 @@ extends RefCounted
 
 var _pending: Array = [] # paths requested, not yet collected
 var _cache: Dictionary = {} # path -> Resource (kept alive)
+# Dec 23 v14.25: pending loads released by release_except (match
+# entry) are marked ignored — the loader thread cannot be
+# cancelled, but poll() discards the result instead of caching
+# (pinning) it into the match. Re-requesting a path un-ignores it.
+var _ignored: Dictionary = {} # path -> true
 var _requested := 0
 var _settled := 0
 
@@ -25,6 +30,7 @@ var _settled := 0
 func request(paths: Array) -> void:
 	for p in paths:
 		var path := String(p)
+		_ignored.erase(path) # wanted again: cache it when it lands
 		if path == "" or _cache.has(path) or _pending.has(path):
 			continue
 		if ResourceLoader.has_cached(path):
@@ -46,10 +52,15 @@ func poll() -> void:
 	for path in _pending:
 		var status := ResourceLoader.load_threaded_get_status(path)
 		if status == ResourceLoader.THREAD_LOAD_LOADED:
-			_cache[path] = ResourceLoader.load_threaded_get(path)
+			var res: Resource = ResourceLoader.load_threaded_get(path)
+			if _ignored.has(path):
+				_ignored.erase(path) # released for match: discard
+			else:
+				_cache[path] = res
 			_settled += 1
 		elif status == ResourceLoader.THREAD_LOAD_FAILED \
 				or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			_ignored.erase(path)
 			_settled += 1 # dropped; load() fallback at use time
 		else:
 			still.append(path)
@@ -66,7 +77,16 @@ func release_except(keep: Array) -> int:
 		if not keep.has(path):
 			_cache.erase(path)
 			dropped += 1
+	# Dec 23: also stop pending non-keep loads from landing in
+	# the cache mid-match (requested just before the tap).
+	for path in _pending:
+		if not keep.has(path):
+			_ignored[path] = true
 	return dropped
+
+## Test observability: pending loads marked discard-on-land.
+func ignored_count() -> int:
+	return _ignored.size()
 
 func is_done() -> bool:
 	return _pending.is_empty()

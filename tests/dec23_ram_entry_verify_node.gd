@@ -36,8 +36,11 @@ func _run() -> void:
 	var page_block := main_src.get_slice("const PAGE_PRELOAD", 1).get_slice("]", 0)
 	_check("PAGE_PRELOAD no royal dupes", not page_block.contains("royal/card_frame.png") and not page_block.contains("royal/panel_tall.png"))
 	_check("PAGE_PRELOAD no striker/puck pins", not page_block.contains("strikers20c") and not page_block.contains("pucks20c"))
-	_check("ads preload 30s + minimal skip", main_src.contains("create_timer(30.0)") and main_src.contains("no preload at all"))
-	_check("page preload 8s + minimal skip", main_src.contains("create_timer(8.0)") and main_src.contains("never on minimal-RAM"))
+	# Dec 23 v14.25 TikTok-style preload supersedes the Dec 22
+	# minimal-skip: ads warm on idle menu on every tier (minimal
+	# 6 s / other 3 s), page art minimal next-match-only at 10 s.
+	_check("ads preload idle-menu all tiers", main_src.contains("6.0 if _ram_tier() == \"minimal\" else 3.0") and not main_src.contains("create_timer(30.0)"))
+	_check("page preload idle-menu all tiers", main_src.contains("10.0 if _ram_tier() == \"minimal\" else 5.0") and not main_src.contains("never on minimal-RAM"))
 	_check("free-before-build guards >=6", main_src.count("gen != _screen_gen") >= 6, str(main_src.count("gen != _screen_gen")))
 	_check("home reused after entry", main_src.contains("home after entry (reused)"))
 	_check("no board warm on home", not main_src.contains("also warm THIS player's equipped"))

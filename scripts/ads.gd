@@ -137,6 +137,65 @@ var _preload_attempted := {"rewarded": false, "interstitial": false}
 # loaders themselves no-op off Android.
 var _preload_load_starts := {"rewarded": 0, "interstitial": 0}
 var _force_plugin_live_for_test := false
+# Dec 23 v14.25 TikTok-style preload (user): ads + next-match art
+# are warmed while the MENU is idle, never heavy-loaded mid-match.
+# Policy: minimal-RAM (1 GB) phones preload too (before: never, so
+# WATCH AD / result HOME always download-waited), but at match
+# start the cached interstitial is destroyed to free RAM for the
+# board — the rewarded stays for the result WATCH AD, and the
+# interstitial reloads when the result settles. Non-minimal keeps
+# both. A preload requested during a match defers to match end.
+# Cached ads expire: AdMob ads go stale after ~1 h, so a preload
+# older than 50 min is dropped and reloaded instead of shown.
+const PRELOAD_MAX_AGE_MSEC := 50 * 60 * 1000
+var _preload_minimal := false
+var _match_active := false
+var _preloaded_rewarded_at_msec := 0
+var _preloaded_interstitial_at_msec := 0
+
+## Pure freshness check (unit-tested): a preload is usable only
+## inside the max-age window; 0/negative = never loaded = stale.
+static func preload_is_fresh(loaded_at_msec: int, now_msec: int) -> bool:
+	return loaded_at_msec > 0 and now_msec >= loaded_at_msec \
+		and now_msec - loaded_at_msec <= PRELOAD_MAX_AGE_MSEC
+
+## Dec 23: main sets this from its RAM tier before scheduling.
+func set_preload_policy(minimal: bool) -> void:
+	_preload_minimal = minimal
+
+## Dec 23: match entry (idempotent — called at every MatchScreen
+## creation site + the _process fallback). Blocks new preload
+## loads for the whole match; on minimal phones frees the cached
+## interstitial's RAM for the board (rewarded kept for result).
+func on_match_started() -> void:
+	_match_active = true
+	if _preload_minimal and _preloaded_interstitial != null:
+		_preloaded_interstitial.destroy()
+		_preloaded_interstitial = null
+		_preloaded_interstitial_at_msec = 0
+
+## Dec 23: match over (result window). Unblocks preloads and
+## flushes anything deferred during the match.
+func on_match_ended() -> void:
+	_match_active = false
+	if _preload_deferred:
+		_preload_deferred = false
+		preload_ads()
+
+## Drop cached preloads past the max age (destroy + forget), so
+## the next round reloads fresh instead of showing a stale ad.
+func _drop_stale_preloads() -> void:
+	var now := Time.get_ticks_msec()
+	if _preloaded_rewarded != null \
+			and not preload_is_fresh(_preloaded_rewarded_at_msec, now):
+		_preloaded_rewarded.destroy()
+		_preloaded_rewarded = null
+		_preloaded_rewarded_at_msec = 0
+	if _preloaded_interstitial != null \
+			and not preload_is_fresh(_preloaded_interstitial_at_msec, now):
+		_preloaded_interstitial.destroy()
+		_preloaded_interstitial = null
+		_preloaded_interstitial_at_msec = 0
 
 ## F9: initialise the AdMob SDK. Safe to call repeatedly (second call
 ## is a no-op); no-op on non-Android builds. Called from main after
@@ -198,12 +257,23 @@ func warm_up() -> void:
 ## the Win/Lose window or the shop opens — never on the startup
 ## path. No-op off Android. Safe to call repeatedly.
 func preload_ads() -> void:
+	# Dec 23: never heavy-load a native ad mid-match (slot-settle
+	# / shop paths could reach here during play) — defer; match
+	# end flushes it. Only what is visible runs.
+	if _match_active:
+		_preload_deferred = true
+		return
+	_drop_stale_preloads()
 	_preload_attempted = {"rewarded": false, "interstitial": false}
 	_preload_ads_round()
 
 func _preload_ads_round() -> void:
+	if _match_active:
+		_preload_deferred = true
+		return
 	if not _is_plugin_live():
 		return
+	_drop_stale_preloads()
 	initialize_sdk()
 	# Fix 7: never load behind a showing full-screen ad, and
 	# never run two native full-screen loads at once. Defer;
@@ -262,7 +332,8 @@ func _kick_pending() -> void:
 		_interstitial_show_pending = false
 		_start_interstitial_slot(true)
 		return
-	if _preload_deferred:
+	if _preload_deferred and not _match_active:
+		_preload_deferred = false
 		preload_ads()
 
 func _on_preload_rewarded_loaded(ad: RewardedAd, token: int) -> void:
@@ -274,6 +345,7 @@ func _on_preload_rewarded_loaded(ad: RewardedAd, token: int) -> void:
 		ad.destroy() # keep the one already held; drop the late twin
 	else:
 		_preloaded_rewarded = ad
+		_preloaded_rewarded_at_msec = Time.get_ticks_msec()
 	# A tap waiting on this load shows it now; else chain preload.
 	if _rewarded_active and _rewarded_show_pending:
 		_kick_pending()
@@ -299,6 +371,7 @@ func _on_preload_interstitial_loaded(ad: InterstitialAd, token: int) -> void:
 		ad.destroy()
 	else:
 		_preloaded_interstitial = ad
+		_preloaded_interstitial_at_msec = Time.get_ticks_msec()
 	if _interstitial_in_flight and _interstitial_show_pending:
 		_kick_pending()
 	else:
@@ -572,12 +645,14 @@ func _start_rewarded_slot() -> void:
 		return
 	_rewarded_earned_this_show = false
 	_rewarded_settled = false
+	_drop_stale_preloads()
 	if _preloaded_rewarded != null:
 		# Preloaded real test ad: show at once. Fix 7: NO load
 		# behind the showing ad — the next slot loads after
 		# this one dismisses (deferred preload flushes then).
 		_rewarded_ad = _preloaded_rewarded
 		_preloaded_rewarded = null
+		_preloaded_rewarded_at_msec = 0
 		_show_rewarded_ad(_rewarded_ad, _rewarded_gen)
 		return
 	if _any_load_in_flight():
@@ -742,6 +817,7 @@ func _on_rewarded_loaded(ad: RewardedAd, gen: int = -1) -> void:
 		# slot is free — never show it over a later screen.
 		if _preloaded_rewarded == null:
 			_preloaded_rewarded = ad
+			_preloaded_rewarded_at_msec = Time.get_ticks_msec()
 		else:
 			ad.destroy()
 		_kick_pending()
@@ -897,9 +973,11 @@ func _start_interstitial_slot(force: bool = true) -> void:
 		print("[Ads] Simulated interstitial (editor/desktop).")
 		_simulate_interstitial(3.0 if force else 1.0)
 		return
+	_drop_stale_preloads()
 	if _preloaded_interstitial != null:
 		_interstitial_ad = _preloaded_interstitial
 		_preloaded_interstitial = null
+		_preloaded_interstitial_at_msec = 0
 		_show_interstitial_ad(_interstitial_ad, _interstitial_gen)
 		return
 	if _interstitial_ad:
@@ -997,6 +1075,7 @@ func _on_interstitial_loaded(ad: InterstitialAd, gen: int = -1) -> void:
 		# Stale load: keep as preload, never show over a later screen.
 		if _preloaded_interstitial == null:
 			_preloaded_interstitial = ad
+			_preloaded_interstitial_at_msec = Time.get_ticks_msec()
 		else:
 			ad.destroy()
 		_kick_pending()

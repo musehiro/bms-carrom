@@ -202,7 +202,12 @@ var _launch_watchdog_fired := false
 const LAUNCH_WATCHDOG_MS := 20000
 
 var _core_init_done := false
-var _ads_preload_scheduled := false
+# Dec 23 v14.25: in-flight timer guards (NOT once-per-session):
+# every home show re-checks the ad/art warm-up, so a no-fill
+# failure retries on the next home instead of never. The guard
+# only stops duplicate timers stacking while one is pending.
+var _ads_preload_timer_pending := false
+var _page_preload_timer_pending := false
 
 ## Dec 21 (user, v14.11 phone): tapping the app felt stuck/hitchy
 ## BEFORE the splash video. Everything non-visible now waits
@@ -401,18 +406,31 @@ func _continue_launch() -> void:
 ## _process check above stays as a fallback. Only the match's own
 ## backdrop/board/striker stay warm; home re-requests the rest on
 ## its next show, as it already did.
+## Dec 23 v14.25: the next-match art set — gameplay backdrop +
+## equipped board/striker (same path rules everywhere). Warmed
+## while the menu is idle so solo/bot/online entry never decodes
+## synchronously on the tap; also the keep-list at match entry.
+func _next_match_preload_paths() -> Array:
+	var paths: Array = ["res://art/royal/gameplay_bg.jpg"]
+	if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
+		paths.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
+	if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
+		paths.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
+	return paths
+
 func _release_preload_for_match() -> void:
+	# Dec 23: match-active ad gate on EVERY entry path (all
+	# MatchScreen creation sites + _process fallback call here;
+	# Ads.on_match_started is idempotent). Minimal phones also
+	# free the cached interstitial here (see ads.gd).
+	Ads.set_preload_policy(_ram_tier() == "minimal")
+	Ads.on_match_started()
 	if _preload_released_for_match:
 		return
 	_preload_released_for_match = true
 	if _preload == null:
 		return
-	var keep: Array = ["res://art/royal/gameplay_bg.jpg"]
-	if Save.equipped_board.begins_with("board") and Save.equipped_board.length() == 7:
-		keep.append("res://art/boards20h/%s.jpg" % Save.equipped_board)
-	if Save.equipped_striker.begins_with("striker") and Save.equipped_striker.length() == 9:
-		keep.append("res://art/strikers20c/%s.png" % Save.equipped_striker)
-	_preload.release_except(keep)
+	_preload.release_except(_next_match_preload_paths())
 	Engine.max_fps = 60 # Dec 22: menus cap at 30 on minimal tier; a match always gets 60
 	_log_memory("match entry")
 
@@ -496,12 +514,17 @@ func _process(delta: float) -> void:
 					_preload.release_except([])
 		elif _preload_released_for_login:
 			_preload_released_for_login = false
-			# Dec 22 v14.24 (Gemini: stop preloading after
-			# login on 1 GB): minimal never re-warms page art.
-			if _preload != null and _entry == null \
-					and _ram_tier() != "minimal" \
+			# Dec 23 v14.25: after login, minimal re-warms ONLY
+			# the next-match set (never the full page art on
+			# 1 GB); other tiers re-warm pages + next match.
+			if _preload != null and _entry == null and _match == null \
 					and _home != null and is_instance_valid(_home):
-				_preload.request(PAGE_PRELOAD)
+				if _ram_tier() == "minimal":
+					_preload.request(_next_match_preload_paths())
+				else:
+					var warm: Array = PAGE_PRELOAD.duplicate()
+					warm.append_array(_next_match_preload_paths())
+					_preload.request(warm)
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
 	# showing entry screen is a VALID screen (the player is
@@ -927,9 +950,7 @@ func _finish_entry_to_home() -> void:
 		_home.process_mode = Node.PROCESS_MODE_INHERIT
 		_home.refresh()
 		Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
-		if not _ads_preload_scheduled:
-			_ads_preload_scheduled = true
-			_schedule_ads_preload()
+		_schedule_ads_preload() # Dec 23: every home re-checks
 		if _preload != null:
 			_schedule_page_preload(_home)
 		_log_memory("home after entry (reused)")
@@ -1281,6 +1302,9 @@ func _release_claimed_bot() -> void:
 		Supabase.release_bot_identity(int(idx))
 
 func _on_match_exit_to_home() -> void:
+	# Dec 23: match over — unblock ad preloads (flushes any
+	# deferred during the match) before the result window.
+	Ads.on_match_ended()
 	_release_claimed_bot()
 	# Dec 12 win/lose flow (user videos): banner+sound -> Coin Rewards
 	# bonus/refund -> Ads Break -> ad -> chest -> Winner VS, both ways.
@@ -1318,6 +1342,16 @@ func _on_match_exit_to_home() -> void:
 	flow.player_name = Save.player_name
 	flow.opponent_name = opp
 	add_child(flow)
+	# Dec 23 v14.25: warm the result ads ~2.5 s after the result
+	# window is up (NOT the same stack as match teardown / win
+	# art — Dec 21 freeze lesson), so WATCH AD and the HOME
+	# interstitial are instant from cache. Guarded: only while
+	# this result flow is still the live one and no new match
+	# has started. preload_ads dedupes cached/loading formats.
+	get_tree().create_timer(2.5).timeout.connect(func() -> void:
+		if _match == null and _winlose_flow == flow \
+				and is_instance_valid(flow):
+			Ads.preload_ads())
 	flow.ad_requested.connect(func(kind: String) -> void:
 		# Dec 16 (user): "extra"/"small" = optional rewarded ad on
 		# the Win/Lose window (credit handled in _on_rewarded_earned,
@@ -1489,36 +1523,56 @@ func _on_chest_popup_closed() -> void:
 ## 5 s, until the entry overlay is gone (guest/Google done) —
 ## ads still never load before registration, exactly as the v9
 ## gate always said.
-func _schedule_ads_preload() -> void:
-	# Dec 22 crash audit: +4 s put MobileAds init + two native
-	# ad loads (WebView-class memory, held all session) right
-	# after Gmail login, stacked on the page-art decodes — the
-	# exact window the game exited in. Now: 30 s of settled
-	# home first, and on minimal-RAM phones no preload at all
-	# (show_rewarded/show_interstitial init + load on demand).
-	if _ram_tier() == "minimal":
+func _schedule_ads_preload(retry: bool = false) -> void:
+	# Dec 23 v14.25 TikTok-style preload (user): warm 1 rewarded
+	# + 1 interstitial while the MENU is idle so WATCH AD and
+	# result HOME play instantly — on minimal-RAM phones too
+	# (Dec 22 skipped them, so 1 GB always download-waited).
+	# Still never stacked on login/entry: a few seconds of
+	# settled home first (minimal 6 s, other tiers 3 s), and
+	# while entry / a match / a pending native login blocks,
+	# retry every ~5 s. Every home show re-checks (in-flight
+	# guard only): preload_ads dedupes cached/loading formats,
+	# and a no-fill failure retries on the next home.
+	if _ads_preload_timer_pending:
 		return
-	get_tree().create_timer(30.0).timeout.connect(func() -> void:
-		if _entry != null or _match != null:
-			_schedule_ads_preload()
+	_ads_preload_timer_pending = true
+	Ads.set_preload_policy(_ram_tier() == "minimal")
+	var delay := 5.0 if retry else (6.0 if _ram_tier() == "minimal" else 3.0)
+	get_tree().create_timer(delay).timeout.connect(func() -> void:
+		_ads_preload_timer_pending = false
+		if _entry != null or _match != null or Accounts.is_login_pending():
+			_schedule_ads_preload(true)
 			return
 		if _home != null and is_instance_valid(_home):
 			Ads.preload_ads())
 
-func _schedule_page_preload(home_ref: Control) -> void:
-	# Dec 22 crash audit: +1 s fired ~15 MiB of loader-thread
-	# decodes while the player was already reaching for 2P.
-	# Now 8 s of settled home, and never on minimal-RAM phones
-	# (pages load their own art on open there — a small hitch
-	# beats a low-memory kill).
-	if _ram_tier() == "minimal":
+func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
+	# Dec 23 v14.25: next-screen art warmed on loader threads
+	# while the menu is idle. Minimal (1 GB): ONLY the
+	# next-match set (gameplay bg + equipped board/striker)
+	# after ~10 s idle — never the full page art. Other tiers:
+	# PAGE_PRELOAD + equipped board/striker after ~5 s. Guarded
+	# at fire time: entry/login-pending retry ~5 s; a match or
+	# a replaced home drops it (next home show re-schedules).
+	if _page_preload_timer_pending:
 		return
-	get_tree().create_timer(8.0).timeout.connect(func() -> void:
-		if _entry != null:
-			_schedule_page_preload(home_ref)
+	_page_preload_timer_pending = true
+	var delay := 5.0 if retry else (10.0 if _ram_tier() == "minimal" else 5.0)
+	get_tree().create_timer(delay).timeout.connect(func() -> void:
+		_page_preload_timer_pending = false
+		if _entry != null or Accounts.is_login_pending():
+			_schedule_page_preload(home_ref, true)
 			return
-		if _preload != null and _match == null and _home == home_ref and is_instance_valid(home_ref):
-			_preload.request(PAGE_PRELOAD))
+		if _preload == null or _match != null \
+				or _home != home_ref or not is_instance_valid(home_ref):
+			return
+		if _ram_tier() == "minimal":
+			_preload.request(_next_match_preload_paths())
+		else:
+			var warm: Array = PAGE_PRELOAD.duplicate()
+			warm.append_array(_next_match_preload_paths())
+			_preload.request(warm))
 
 func _show_home() -> void:
 	# v12.8 ROOT CAUSE of "hangs and suddenly exits when going
@@ -1592,20 +1646,18 @@ func _show_home() -> void:
 	_home.invite_send_chosen.connect(_on_invite_send_chosen)
 	_home.group_invite_send_chosen.connect(_on_group_invite_send_chosen)
 	_home.refresh()
-	# Dec 21: ads SDK init + preload only AFTER home is visible
-	# and settled (4 s idle), never on the startup path.
-	if not _ads_preload_scheduled:
-		_ads_preload_scheduled = true
-		_schedule_ads_preload()
+	# Dec 23 v14.25: EVERY home show re-checks the ad warm-up
+	# (settled-home delay + guards in _schedule_ads_preload;
+	# cached/loading formats dedupe inside Ads).
+	_schedule_ads_preload()
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:
-		# Dec 22: page-art warming waits 8 s of settled home
-		# (see _schedule_page_preload). The equipped board/striker
-		# are NO longer warmed on every home show — that pinned
-		# the 1440px board in RAM from launch; matchmaking warms
-		# them during the 10 s search instead, and solo loads the
-		# ETC2 board (1.3 MiB) directly.
+		# Dec 23 v14.25: idle-menu warming (see
+		# _schedule_page_preload) — minimal warms only the
+		# next-match set after ~10 s, other tiers pages +
+		# equipped board/striker after ~5 s. Delayed + guarded,
+		# never on the tap frame, never during entry/login.
 		var home_ref := _home
 		_schedule_page_preload(home_ref)
 	# Dec 22: minimal-RAM phones render menus at 30 fps (half
