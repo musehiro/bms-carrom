@@ -466,6 +466,27 @@ func _id_token_exchange(provider: String, body: Dictionary, auth: bool) -> Dicti
 	print("[BMS_AUTH] %s exchange result=%s status=%d code=%d" % [
 		provider, "ok" if bool(res["ok"]) else "fail",
 		int(res.get("status", 0)), int(res.get("result", 0))])
+	if not bool(res["ok"]):
+		# Dec 23 v14.26: the player sees the REAL reason + code,
+		# never a bare generic. GoTrue answers {code, error_code,
+		# msg}; _http keeps msg — append error_code/HTTP status
+		# (or the transport result) so the phone itself reports
+		# exactly which layer refused.
+		var detail := ""
+		var data: Variant = res.get("data")
+		if data is Dictionary and String(data.get("error_code", "")) != "":
+			detail = String(data.get("error_code"))
+		var status := int(res.get("status", 0))
+		if status > 0:
+			detail = (detail + ", " if detail != "" else "") + "HTTP %d" % status
+		elif int(res.get("result", 0)) != 0:
+			detail = (detail + ", " if detail != "" else "") + \
+				"transport %d" % int(res.get("result", 0))
+		var base := String(res.get("error", "")).strip_edges()
+		if base == "":
+			base = "%s sign-in failed." % provider.capitalize()
+		res["error"] = base + (" (%s)" % detail if detail != "" else "")
+		push_error("[BMS_AUTH] %s exchange failed: %s" % [provider, res["error"]])
 	return res
 
 ## Native token exchange: a Google ID token (Credential Manager

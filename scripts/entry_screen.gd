@@ -483,10 +483,14 @@ func _on_facebook_finished(ok: bool, message: String) -> void:
 	_apply_login_lock()
 	_facebook_button.text = "Continue with Facebook"
 	if ok:
+		_set_message(_error_label, "")
 		_set_message(_info_label, "Facebook sign-in successful.")
 		google_signed_in.emit()
 		return
-	_set_message(_error_label, message if message != "" else "Facebook sign-in failed. Please try again.")
+	# Dec 23 v14.26: failure must be VISIBLE and stay — clear the
+	# stale "Connecting…" info line, never show an empty error.
+	_set_message(_info_label, "")
+	_set_message(_error_label, message if message.strip_edges() != "" else "Facebook sign-in failed. Please try again, or play as a guest.")
 
 ## Google button: his cream element (6358) — CONTINUE WITH GOOGLE
 ## / SAVE PROGRESS • KEEP YOUR NAME FOREVER, G already in it.
@@ -552,9 +556,16 @@ func _on_google_finished(ok: bool, message: String) -> void:
 		return # not our run (e.g. finished after a cancel) — stay silent
 	_set_google_pending(false)
 	if ok:
+		_set_message(_error_label, "")
+		_set_message(_info_label, "Signed in — loading your game…")
 		google_signed_in.emit()
 	else:
-		_set_message(_error_label, message)
+		# Dec 23 v14.26 (user video): NEVER a silent loop. Clear the
+		# stale "Connecting to Google — pick your account" line and
+		# show the real reason, staying until the next tap. An
+		# empty message used to hide the error label entirely.
+		_set_message(_info_label, "")
+		_set_message(_error_label, message if message.strip_edges() != "" else "Google sign-in failed. Please try again, or play as a guest.")
 
 ## RETRY: cancel the dead pending return and open Google again.
 func _on_google_retry_pressed() -> void:

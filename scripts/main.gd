@@ -946,8 +946,15 @@ func _finish_entry_to_home() -> void:
 	# numbers, show it, and run the same deferred warm-ups
 	# _show_home would have scheduled.
 	if _home != null and is_instance_valid(_home):
-		_home.visible = true
-		_home.process_mode = Node.PROCESS_MODE_INHERIT
+		# Dec 23 v14.26 ROOT-CAUSE fix (user video, v14.24): the
+		# reuse path returned WITHOUT dismissing the entry overlay,
+		# so a SUCCESSFUL Google sign-in left the opaque login
+		# screen on top of home — buttons unlocked, stale
+		# "Connecting to Google" line, no error, could never enter
+		# (regression from the Dec 22 v14.23 home-reuse change;
+		# _show_home/_clear used to free the entry). Dismiss FIRST,
+		# before anything that could error.
+		_dismiss_entry_overlay()
 		_home.refresh()
 		Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
 		_schedule_ads_preload() # Dec 23: every home re-checks

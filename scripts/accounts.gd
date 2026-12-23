@@ -115,7 +115,23 @@ func _timeout_message(kind: String) -> String:
 
 ## Emit the finished signal for a login run, by kind. The caller
 ## passes the kind captured BEFORE _end_login_pending cleared it.
-func _emit_finished(ok: bool, message: String, kind: String) -> void:
+## Dec 23 v14.26: this is the ONE terminal exit for every native
+## run — it ends the pending state, guarantees a failure always
+## carries a visible non-empty reason (an empty message hid the
+## entry error label = silent loop), logs the real reason, and
+## drops a stale runner (cancelled/timed out, run_id moved on).
+func _emit_finished(ok: bool, message: String, kind: String, run_id: int = -1) -> void:
+	if run_id >= 0 and run_id != _run_id:
+		return # stale runner: cancel/timeout already resolved the UI
+	if not ok and message.strip_edges() == "":
+		message = "Google sign-in failed. Please try again, or play as a guest." \
+			if kind.begins_with("google") else \
+			"Facebook sign-in failed. Please try again, or play as a guest."
+	if not ok:
+		push_error("[BMS_AUTH] %s finished ok=false reason=%s" % [kind, message])
+		print("[BMS_AUTH] %s result=fail reason=%s" % [kind, message])
+	if _login_pending and _login_kind == kind:
+		_end_login_pending()
 	match kind:
 		"google_link":
 			google_link_finished.emit(ok, message)
@@ -809,22 +825,28 @@ func _run_google_flow() -> void:
 		Supabase.google_client_id, Supabase.sha256_hex(raw_nonce))
 	if run_id != _run_id:
 		return
-	_end_login_pending()
+	# Dec 23 v14.26: do NOT end pending here. The old code cleared
+	# it before the Supabase exchange, killing the deadline
+	# watchdog + entry recovery timer for the whole exchange/tail
+	# (a hang there spun forever with no way out). Pending now
+	# ends in _emit_finished, the one terminal exit.
 	if res is not Dictionary or not bool(res.get("ok", false)):
 		var msg := "Google sign-in did not answer — try again, or play as a guest."
 		if res is Dictionary and String(res.get("error", "")) != "":
 			msg = String(res.get("error", ""))
-		_emit_finished(false, msg, kind)
+		_emit_finished(false, msg, kind, run_id)
 		return
 	var id_token := String(res.get("id_token", ""))
 	if link:
 		var lex := await Supabase.link_identity_with_id_token("google", id_token, raw_nonce)
+		if run_id != _run_id:
+			return
 		if not bool(lex.get("ok", false)):
 			if Supabase.is_already_linked_error(String(lex.get("error", ""))):
-				google_link_finished.emit(false, "already_linked")
+				_emit_finished(false, "already_linked", kind, run_id)
 			else:
-				google_link_finished.emit(false,
-					String(lex.get("error", "Linking your Google account failed.")))
+				_emit_finished(false,
+					String(lex.get("error", "Linking your Google account failed.")), kind, run_id)
 			return
 		_persist_session()
 		var luser: Dictionary = (lex.get("data", {}) as Dictionary).get("user", {})
@@ -832,19 +854,21 @@ func _run_google_flow() -> void:
 		if lgmail == "":
 			lgmail = String(res.get("email", "")).strip_edges().to_lower()
 		if lgmail == "":
-			google_link_finished.emit(false, "Linking did not return an email address.")
+			_emit_finished(false, "Linking did not return an email address.", kind, run_id)
 			return
 		var lmeta: Dictionary = luser.get("user_metadata", {})
 		var lgname := String(lmeta.get("full_name", lmeta.get("name", ""))).strip_edges()
 		if lgname == "":
 			lgname = String(res.get("display_name", "")).strip_edges()
 		var lres := await _complete_link(lgmail, lgname)
-		google_link_finished.emit(bool(lres.get("ok", false)),
-			"" if bool(lres.get("ok", false)) else String(lres.get("error", "Linking your Google account failed.")))
+		_emit_finished(bool(lres.get("ok", false)),
+			"" if bool(lres.get("ok", false)) else String(lres.get("error", "Linking your Google account failed.")), kind, run_id)
 		return
 	var ex := await Supabase.sign_in_with_id_token("google", id_token, raw_nonce)
+	if run_id != _run_id:
+		return
 	if not bool(ex.get("ok", false)):
-		_emit_finished(false, String(ex.get("error", "Google sign-in failed.")), kind)
+		_emit_finished(false, String(ex.get("error", "Google sign-in failed.")), kind, run_id)
 		return
 	_persist_session()
 	var user: Dictionary = (ex.get("data", {}) as Dictionary).get("user", {})
@@ -852,14 +876,14 @@ func _run_google_flow() -> void:
 	if gmail == "":
 		gmail = String(res.get("email", "")).strip_edges().to_lower()
 	if gmail == "":
-		_emit_finished(false, "Sign-in did not return an email address.", kind)
+		_emit_finished(false, "Sign-in did not return an email address.", kind, run_id)
 		return
 	var meta: Dictionary = user.get("user_metadata", {})
 	var gname := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
 	Save.set_avatar_url(String(meta.get("picture", meta.get("avatar_url", ""))))
 	if gname == "":
 		gname = String(res.get("display_name", "")).strip_edges()
-	await _complete_sign_in(gmail, gname, "google", local_row, prior_user_id)
+	await _complete_sign_in(gmail, gname, "google", local_row, prior_user_id, run_id)
 
 ## Start native Facebook sign-in (Facebook app SSO, never a
 ## browser). True once the Facebook sheet is showing;
@@ -905,38 +929,42 @@ func _run_facebook_flow() -> void:
 		Supabase.facebook_app_id, Supabase.facebook_client_token)
 	if run_id != _run_id:
 		return
-	_end_login_pending()
+	# Pending stays through exchange+tail (see Google runner).
 	if res is not Dictionary or not bool(res.get("ok", false)):
 		var msg := "Facebook sign-in did not answer — try again, or use Google."
 		if res is Dictionary and String(res.get("error", "")) != "":
 			msg = String(res.get("error", ""))
-		_emit_finished(false, msg, kind)
+		_emit_finished(false, msg, kind, run_id)
 		return
 	var access_token := String(res.get("access_token", ""))
 	if link:
 		var lex := await Supabase.link_identity_with_id_token("facebook", access_token)
+		if run_id != _run_id:
+			return
 		if not bool(lex.get("ok", false)):
 			if Supabase.is_already_linked_error(String(lex.get("error", ""))):
-				facebook_link_finished.emit(false, "already_linked")
+				_emit_finished(false, "already_linked", kind, run_id)
 			else:
-				facebook_link_finished.emit(false,
-					String(lex.get("error", "Linking your Facebook account failed.")))
+				_emit_finished(false,
+					String(lex.get("error", "Linking your Facebook account failed.")), kind, run_id)
 			return
 		_persist_session()
 		var lres := await _complete_facebook_link(prior_user_id)
-		facebook_link_finished.emit(bool(lres.get("ok", false)),
-			"" if bool(lres.get("ok", false)) else String(lres.get("error", "Linking your Facebook account failed.")))
+		_emit_finished(bool(lres.get("ok", false)),
+			"" if bool(lres.get("ok", false)) else String(lres.get("error", "Linking your Facebook account failed.")), kind, run_id)
 		return
 	var ex := await Supabase.sign_in_with_id_token("facebook", access_token)
+	if run_id != _run_id:
+		return
 	if not bool(ex.get("ok", false)):
-		_emit_finished(false, String(ex.get("error", "Facebook sign-in failed.")), kind)
+		_emit_finished(false, String(ex.get("error", "Facebook sign-in failed.")), kind, run_id)
 		return
 	_persist_session()
 	var user: Dictionary = (ex.get("data", {}) as Dictionary).get("user", {})
 	var meta: Dictionary = user.get("user_metadata", {})
 	var provider_name := String(meta.get("full_name", meta.get("name", ""))).strip_edges()
 	Save.set_avatar_url(String(meta.get("picture", meta.get("avatar_url", ""))))
-	await _complete_facebook_sign_in(provider_name, prior_user_id)
+	await _complete_facebook_sign_in(provider_name, prior_user_id, run_id)
 
 ## Link success tail. Called after the native link exchange won. Returns {ok, error} — the caller emits
 ## google_link_finished. Any failure leaves the anon session EXACTLY
@@ -1006,7 +1034,7 @@ func _complete_link(gmail: String, gname: String) -> Dictionary:
 ## to switches). The provider name is adopted ONLY through the claim
 ## (§4.4 guard): a taken name leaves link_name_suggestion for the
 ## name sheet instead of 409-ing the upsert.
-func _complete_sign_in(gmail: String, provider_name: String, kind: String, local_row: Dictionary, prior_user_id: String = "") -> void:
+func _complete_sign_in(gmail: String, provider_name: String, kind: String, local_row: Dictionary, prior_user_id: String = "", run_id: int = -1) -> void:
 	link_name_suggestion = ""
 	# The session user IS the account now — record it before any
 	# upsert, so the gmail rule in _cloud_upsert (gmail only when the
@@ -1015,7 +1043,7 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 	Save.account_id = Supabase.user_id
 	var got := await Supabase.get_profile_by_gmail(gmail)
 	if not bool(got.get("ok", false)):
-		_emit_finished(false, "Could not load your profile — check your connection and try again.", kind)
+		_emit_finished(false, "Could not load your profile — check your connection and try again.", kind, run_id)
 		return
 	var row: Dictionary = got.get("data", {})
 	# v8.2: adopt the provider name only if the player has none of
@@ -1029,7 +1057,7 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 			# are restored exactly; the local anon progress is
 			# abandoned, never uploaded.
 			apply_cloud_profile(row, true)
-			_emit_finished(true, "", kind)
+			_emit_finished(true, "", kind, run_id)
 			return
 		if _local_profile_wins(local_row, row):
 			Save.account_gmail = gmail
@@ -1039,13 +1067,13 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 				var claim := await claim_display_name(provider_name)
 				if not bool(claim.get("ok", false)) and String(claim.get("error", "")) == "taken":
 					link_name_suggestion = String(claim.get("suggested", ""))
-					_emit_finished(true, "", kind)
+					_emit_finished(true, "", kind, run_id)
 					return
 			else:
 				await _cloud_upsert()
 		else:
 			apply_cloud_profile(row, true)
-		_emit_finished(true, "", kind)
+		_emit_finished(true, "", kind, run_id)
 		return
 	# First sign-in with this Gmail: keep the local name/coins, claim it.
 	Save.account_gmail = gmail
@@ -1065,15 +1093,15 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 		var claim2 := await claim_display_name(provider_name)
 		if not bool(claim2.get("ok", false)) and String(claim2.get("error", "")) == "taken":
 			link_name_suggestion = String(claim2.get("suggested", ""))
-			_emit_finished(true, "", kind)
+			_emit_finished(true, "", kind, run_id)
 			return
-		_emit_finished(true, "", kind)
+		_emit_finished(true, "", kind, run_id)
 		return
 	var up := await _cloud_upsert()
 	if bool(up.get("ok", false)):
-		_emit_finished(true, "", kind)
+		_emit_finished(true, "", kind, run_id)
 	else:
-		_emit_finished(true, "Signed in — cloud sync will retry.", kind)
+		_emit_finished(true, "Signed in — cloud sync will retry.", kind, run_id)
 
 ## Shared tail of a native Facebook sign-in: claim or
 ## restore the cloud profile for the Auth UID — never by email, so a
@@ -1084,11 +1112,11 @@ func _complete_sign_in(gmail: String, provider_name: String, kind: String, local
 ## of 409-ing on the lower(display_name) unique index. A first
 ## Facebook sign-in adopts the prior anonymous profile row when there
 ## was one (same as the Google path — the guest keeps their coins).
-func _complete_facebook_sign_in(provider_name: String, prior_user_id: String = "") -> void:
+func _complete_facebook_sign_in(provider_name: String, prior_user_id: String = "", run_id: int = -1) -> void:
 	link_name_suggestion = ""
 	var facebook_uid := Supabase.user_id
 	if facebook_uid == "":
-		_emit_finished(false, "Facebook sign-in did not return an account ID.", "facebook")
+		_emit_finished(false, "Facebook sign-in did not return an account ID.", "facebook", run_id)
 		return
 	# The session user IS the account now.
 	Save.account_id = facebook_uid
@@ -1097,14 +1125,14 @@ func _complete_facebook_sign_in(provider_name: String, prior_user_id: String = "
 	Save.save()
 	var got := await Supabase.get_profile_by_id(facebook_uid)
 	if not bool(got.get("ok", false)):
-		_emit_finished(false, "Could not load your Facebook profile. Please try again.", "facebook")
+		_emit_finished(false, "Could not load your Facebook profile. Please try again.", "facebook", run_id)
 		return
 	var row: Dictionary = got.get("data", {})
 	if not row.is_empty():
 		# Existing Facebook account: restore the cloud profile.
 		# Never upload local guest progress over this account.
 		apply_cloud_profile(row, true)
-		_emit_finished(true, "", "facebook")
+		_emit_finished(true, "", "facebook", run_id)
 		return
 	# First Facebook sign-in: adopt the prior anonymous profile row
 	# when there was one (same as the Google path). A failure here is
@@ -1119,15 +1147,15 @@ func _complete_facebook_sign_in(provider_name: String, prior_user_id: String = "
 		var claim := await claim_display_name(provider_name)
 		if not bool(claim.get("ok", false)) and String(claim.get("error", "")) == "taken":
 			link_name_suggestion = String(claim.get("suggested", ""))
-			_emit_finished(true, "", "facebook")
+			_emit_finished(true, "", "facebook", run_id)
 			return
-		_emit_finished(true, "", "facebook")
+		_emit_finished(true, "", "facebook", run_id)
 		return
 	var up := await _cloud_upsert()
 	if bool(up.get("ok", false)):
-		_emit_finished(true, "", "facebook")
+		_emit_finished(true, "", "facebook", run_id)
 	else:
-		_emit_finished(true, "Signed in — cloud sync will retry.", "facebook")
+		_emit_finished(true, "Signed in — cloud sync will retry.", "facebook", run_id)
 
 ## Completion of a native Facebook link: confirm the session
 ## is still the SAME anonymous user and the Facebook identity is

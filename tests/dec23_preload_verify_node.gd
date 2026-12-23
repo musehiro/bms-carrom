@@ -51,7 +51,7 @@ func _run() -> void:
 	_check("threaded ignore-on-release", tp_src.contains("_ignored[path] = true") and tp_src.contains("func ignored_count()"))
 	# --- version ---
 	var presets := _read("res://export_presets.cfg")
-	_check("version 14.25/165", presets.contains("version/code=165") and presets.contains("version/name=\"14.25\""))
+	_check("version 14.26/166", presets.contains("version/code=166") and presets.contains("version/name=\"14.26\""))
 	# --- pure freshness helper ---
 	var ads_script = load("res://scripts/ads.gd")
 	var now := 100000000
