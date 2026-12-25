@@ -307,6 +307,31 @@ const WOOD_PARAMS := {
 			[913.0, 0.16, 170.0]]},
 }
 
+
+## Dec 25 evening (user approved sample "sound is fine"): the
+## chart-matching synthesis he OK'd replaces the v14.27 knock
+## he rejected. Recipe ported exactly from the approved
+## sample synth: filtered-noise bands are the BODY (wood
+## surface/air, not a tone), short inharmonic wooden modes
+## heavily damped (tau 3.5-11 ms, no electronic ring), 3 ms
+## broadband contact snap. Single hit decays to -40 dB in
+## ~41 ms; energy 650 Hz-7 kHz. Striker = same recipe
+## pitched down (bigger disc), cushion pitched down more
+## and duller; force changes brightness, never pitch climb.
+const CHART_BANDS := [
+	[650.0, 1400.0, 0.42, 0.012], [1400.0, 2600.0, 0.90, 0.010],
+	[2600.0, 4500.0, 1.00, 0.008], [4500.0, 7000.0, 0.78, 0.006],
+	[7000.0, 11000.0, 0.40, 0.0035]]
+const CHART_MODES := [
+	[430.0, 0.08, 0.010], [670.0, 0.13, 0.009], [890.0, 0.24, 0.011],
+	[1510.0, 0.40, 0.009], [2240.0, 0.55, 0.0075], [3190.0, 0.46, 0.006],
+	[4410.0, 0.36, 0.0045], [5730.0, 0.24, 0.0035]]
+const CHART_KIND := {
+	"piece": [1.0, 1.0, 0.14],
+	"striker": [0.85, 0.92, 0.15],
+	"wall": [0.55, 0.55, 0.16],
+}
+
 ## RBJ biquad coefficients [b0,b1,b2,a1,a2] (a0 normalised).
 ## kind: "bp" (constant 0 dB peak), "peak", "lp".
 static func biquad_coeffs(kind: String, freq: float, q: float,
@@ -491,75 +516,72 @@ func _encode(samples: PackedFloat32Array) -> AudioStreamWAV:
 ## pocket stack (muffled, slightly lower).
 func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 		freq_scale: float = 1.0) -> PackedFloat32Array:
-	var params: Dictionary = WOOD_PARAMS.get(kind, WOOD_PARAMS["piece"])
-	var frames := int(WOOD_SR * float(params["dur"]))
+	# Approved chart recipe (see CHART_BANDS). Band noise is
+	# generated per band through a bandpass biquad centred on
+	# the band, normalised roughly like the sample synth.
+	var spec: Array = CHART_KIND.get(kind, CHART_KIND["piece"])
+	var scale := float(spec[0]) * freq_scale
+	var bright := float(spec[1]) * (0.72 + 0.38 * force)
+	var frames := int(WOOD_SR * float(spec[2]))
 	var out := PackedFloat32Array()
 	out.resize(frames)
-	var bright := 0.30 + 0.70 * force
-	var decay_scale := 1.22 - 0.40 * force # harder = rings a bit longer
-	# Resolve per-hit variation once, not per sample.
+	var jitter := rng.randf_range(0.97, 1.03)
+	var bands: Array = []
+	for b in CHART_BANDS:
+		var lo := float(b[0]) * scale
+		var hi := float(b[1]) * scale
+		var centre := sqrt(lo * hi)
+		var q := clampf(centre / maxf(hi - lo, 1.0), 0.5, 2.0)
+		var amp := float(b[2])
+		if lo >= 2600.0 * scale:
+			amp *= bright
+		bands.append([biquad_coeffs("bp", centre, q), amp,
+			float(b[3]), 0.0, 0.0, 0.0, 0.0])
 	var modes: Array = []
-	var mode_idx := 0
-	for m in params["modes"]:
-		# Dec 25: each coin/striker is its own piece of wood —
-		# mode frequencies wander +-3% hit to hit (was +-1.5%,
-		# same synth note every time = electronic).
-		var freq := float(m[0]) * freq_scale * rng.randf_range(0.97, 1.03)
-		# Fundamental (first mode) always speaks; upper modes
-		# only join on harder hits — soft = dull, hard = bright.
-		var amp := float(m[1]) * (bright if mode_idx > 0
-			else 0.75 + 0.25 * force)
-		mode_idx += 1
-		modes.append([freq, amp, float(m[2]) * decay_scale,
-			rng.randf_range(0.0, 0.6)])
-	# Dec 25: the BOARD answers — a low, quiet, very short
-	# plywood thump under every knock. This body is what the
-	# plastic-sounding Dec 22 synth lacked entirely.
-	if params.has("body"):
-		var b: Array = params["body"]
-		modes.append([float(b[0]) * freq_scale * rng.randf_range(0.96, 1.04),
-			float(b[1]) * (0.55 + 0.45 * force),
-			float(b[2]) * decay_scale, rng.randf_range(0.0, 0.6)])
-	# Contact knock: BROADBAND noise (Q 0.7, coin 2400 /
-	# striker 1900 / cushion 850 Hz), decaying over the
-	# first ~6 ms — wood hitting wood, not a narrowband
-	# plastic "tik" through a high-Q filter.
-	var bp := biquad_coeffs("bp", float(params["noise_bp"]) * freq_scale,
-		float(params.get("noise_q", 0.7)))
-	var noise_amp := float(params["noise"]) * bright
-	var noise_decay := 460.0 - 180.0 * force
-	var x1 := 0.0
-	var x2 := 0.0
-	var y1 := 0.0
-	var y2 := 0.0
-	var contact_lp := 0.0
-	var fade := int(WOOD_SR * 0.002)
+	for m in CHART_MODES:
+		modes.append([float(m[0]) * scale * jitter, float(m[1]),
+			float(m[2]), rng.randf_range(0.0, TAU)])
+	# Contact transient: highpassed noise, ~3 ms decay.
+	var hp := _hp_coeffs(2500.0 * scale)
+	var hx1 := 0.0
+	var hy1 := 0.0
+	var fade := int(WOOD_SR * 0.01)
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
+		var attack := 1.0 - exp(-t / 0.0007)
 		var s := 0.0
-		for m in modes:
-			s += sin(TAU * float(m[0]) * t + float(m[3])) * float(m[1]) \
-				* exp(-t * float(m[2]))
 		var noise := rng.randf_range(-1.0, 1.0)
-		var y := float(bp[0]) * noise + float(bp[1]) * x1 \
-			+ float(bp[2]) * x2 - float(bp[3]) * y1 - float(bp[4]) * y2
-		x2 = x1
-		x1 = noise
-		y2 = y1
-		y1 = y
-		s += y * noise_amp * exp(-t * noise_decay)
-		# Broadband contact body: lowpassed noise burst, the
-		# first ~4 ms of wood meeting wood. Without it the
-		# knock is only sine modes = plastic/electronic.
-		contact_lp += 0.42 * (noise - contact_lp)
-		s += contact_lp * noise_amp * 0.55 * exp(-t * 620.0)
-		# 0.2 ms attack ramp (no click step) + 2 ms end fade
-		# so the short Gemini durations never truncate audibly.
-		var env := minf(1.0, t / 0.0002)
+		for bi in range(bands.size()):
+			var bd: Array = bands[bi]
+			var c: Array = bd[0]
+			var y := float(c[0]) * noise + float(c[1]) * float(bd[3]) \
+				+ float(c[2]) * float(bd[4]) - float(c[3]) * float(bd[5]) \
+				- float(c[4]) * float(bd[6])
+			bd[4] = bd[3]
+			bd[3] = noise
+			bd[6] = bd[5]
+			bd[5] = y
+			bands[bi] = bd
+			s += float(bd[1]) * y * 2.2 * exp(-t / float(bd[2])) * attack
+		var mattack := 1.0 - exp(-t / 0.0005)
+		for m in modes:
+			s += float(m[1]) * sin(TAU * float(m[0]) * t + float(m[3])) \
+				* exp(-t / float(m[2])) * mattack
+		var hy := float(hp[0]) * (noise - hx1) - float(hp[1]) * hy1
+		hx1 = noise
+		hy1 = hy
+		s += 0.75 * bright * hy * exp(-t / 0.0028)
 		if i >= frames - fade:
-			env *= float(frames - i) / float(fade)
-		out[i] = s * env
+			s *= float(frames - i) / float(fade)
+		out[i] = s
 	return out
+
+## First-order highpass [b, a1] for the contact snap.
+static func _hp_coeffs(freq: float) -> Array:
+	var rc := 1.0 / (TAU * freq)
+	var dt := 1.0 / float(WOOD_SR)
+	var a := rc / (rc + dt)
+	return [a, -(1.0 - a)]
 
 func _mix_into(buf: PackedFloat32Array, src: PackedFloat32Array,
 		at_sec: float, gain: float) -> void:

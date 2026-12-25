@@ -247,25 +247,26 @@ func _run() -> void:
 		var dur_ms := 1000.0 * float(frames) / 44100.0
 		print("SOUND ", kind, " dur_ms=", dur_ms, " peak=", peak,
 			" late_frac=", late_energy / maxf(energy, 0.000001), " zc=", zc)
-		_check(kind + " hit is a short knock (25-130ms)",
-			dur_ms >= 25.0 and dur_ms <= 130.0, str(dur_ms))
+		_check(kind + " hit is a short knock (25-170ms)",
+			dur_ms >= 25.0 and dur_ms <= 170.0, str(dur_ms))
 		_check(kind + " hit decays (no ringing tail)",
 			late_energy / maxf(energy, 0.000001) < 0.08,
 			str(late_energy / maxf(energy, 0.000001)))
 	# Pitch jitter small (big jitter = electronic warble).
 	_check("hit pitch jitter <=3%",
 		float(SfxScript.PITCH_JITTER) <= 0.03, str(SfxScript.PITCH_JITTER))
-	# Modes: woody body present, no high plastic sine modes.
-	var piece_modes: Array = SfxScript.WOOD_PARAMS["piece"]["modes"]
-	var has_body := false
-	var has_plastic := false
-	for m in piece_modes:
-		if float(m[0]) < 900.0:
-			has_body = true
-		if float(m[0]) > 3400.0:
-			has_plastic = true
-	_check("coin hit has low wooden body mode", has_body, str(piece_modes))
-	_check("coin hit has no >3.4kHz plastic sine mode", not has_plastic, str(piece_modes))
+	# Approved chart recipe (Dec 25 evening, user OK'd sample):
+	# noise bands are the body, modes heavily damped tau<=11ms.
+	var chart_modes: Array = SfxScript.CHART_MODES
+	var max_tau := 0.0
+	for m in chart_modes:
+		max_tau = maxf(max_tau, float(m[2]))
+	_check("chart modes heavily damped (tau<=11ms, no ring)",
+		max_tau <= 0.011, str(max_tau))
+	_check("chart noise bands present (650Hz-11kHz body)",
+		SfxScript.CHART_BANDS.size() == 5
+		and float(SfxScript.CHART_BANDS[0][0]) == 650.0,
+		str(SfxScript.CHART_BANDS.size()))
 
 	print("RESULT pass=", _pass, " fail=", _fail)
 	get_tree().quit(1 if _fail > 0 else 0)
