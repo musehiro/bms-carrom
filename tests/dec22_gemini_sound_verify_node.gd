@@ -1,8 +1,8 @@
 extends Node
-## Dec 22 Gemini sound spec (Godot Android Auth Fix chat):
-## coin 55 ms modes 1240/2680/4120 noise BP 3800, striker
-## 75 ms 820/1890/3350 noise BP 2900, cushion 95 ms
-## 210/460/980, pocket 160 ms double, pitch random +-7%,
+## Dec 22 Gemini sound spec, SUPERSEDED Dec 25 (user:
+## plastic/electronic): coin 70 ms modes 683/1517 + board
+## body, striker 85 ms 472/1093, cushion 95 ms 214/487,
+## pocket 160 ms double, pitch random +-2.5%,
 ## pan by board x, pooled players; slide loop 1.8 s
 ## BP2100 Q0.9 + 850 peak + LP5200, volume pow(speed)
 ## -42..-10 dB mute <15 px/s, pitch 0.72..1.38, dynamic
@@ -55,9 +55,9 @@ func _run() -> void:
 	seed(20261222)
 	# --- impact durations + modes (Gemini exact) ---
 	var specs := {
-		"piece": [0.055, [1240.0, 2680.0, 4120.0]],
-		"striker": [0.075, [820.0, 1890.0, 3350.0]],
-		"wall": [0.095, [210.0, 460.0, 980.0]],
+		"piece": [0.070, [683.0, 1517.0]],
+		"striker": [0.085, [472.0, 1093.0]],
+		"wall": [0.095, [214.0, 487.0]],
 	}
 	for kind in specs:
 		var stream: AudioStreamWAV = Sfx.make_wood_stream(kind, 0.85, 0)
@@ -80,17 +80,17 @@ func _run() -> void:
 	_check("pocket duration 160ms",
 		absf(float(pocket.data.size() / 2) / 44100.0 - 0.160) < 0.002,
 		"n=%d" % (pocket.data.size() / 2))
-	# --- pitch random +-7% ---
+	# --- pitch random +-2.5% (Dec 25) ---
 	var pitch_ok := true
 	var pitch_varies := false
 	var first_pitch := Sfx.hit_pitch()
 	for i in range(300):
 		var hp := Sfx.hit_pitch()
-		if hp < 0.93 or hp > 1.07:
+		if hp < 0.975 or hp > 1.025:
 			pitch_ok = false
-		if absf(hp - first_pitch) > 0.01:
+		if absf(hp - first_pitch) > 0.005:
 			pitch_varies = true
-	_check("hit pitch random within +-7%", pitch_ok and pitch_varies)
+	_check("hit pitch random within +-2.5%", pitch_ok and pitch_varies)
 	# --- pan by x ---
 	_check("pan left/centre/right by board x",
 		Sfx.pan_for_x(54.0) <= -0.65

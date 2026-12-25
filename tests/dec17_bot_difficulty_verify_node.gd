@@ -140,7 +140,7 @@ func _run() -> void:
 	_check("fine level scale shrinks with level, never zero",
 		CarromAI.level_error_scale(1) > CarromAI.level_error_scale(20)
 		and CarromAI.level_error_scale(20) > CarromAI.level_error_scale(60)
-		and CarromAI.level_error_scale(500) >= 0.72)
+		and CarromAI.level_error_scale(500) >= 0.50)
 	var err_mono := true
 	for d in range(5):
 		if float(CarromAI.ERRORS[d + 1]["aim_deg"]) >= float(CarromAI.ERRORS[d]["aim_deg"]):
@@ -149,7 +149,7 @@ func _run() -> void:
 			err_mono = false
 	_check("aim error tightens per tier, miss chance never zero (beatable)",
 		err_mono and float(CarromAI.ERRORS[5]["miss_chance"]) > 0.0
-		and float(CarromAI.ERRORS[5]["aim_deg"]) >= 0.4)
+		and float(CarromAI.ERRORS[5]["aim_deg"]) >= 0.3 # Dec 22 Master 0.38)
 
 	# --- Open-coin pocket rates by tier (seeded simulation)
 	seed(12345)

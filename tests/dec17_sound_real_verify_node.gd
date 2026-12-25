@@ -62,9 +62,9 @@ func _ready() -> void:
 		OUT = args[0]
 	DirAccess.make_dir_recursive_absolute(OUT)
 
-	# Dec 22 Gemini modes: striker 820, coin 1240, cushion 210.
+	# Dec 25 wooden modes: striker 472, coin 683, cushion 214.
 	var kinds := {
-		"striker": 820.0, "piece": 1240.0, "wall": 210.0}
+		"striker": 472.0, "piece": 683.0, "wall": 214.0}
 	for kind in kinds:
 		for force in [0.15, 0.4, 0.7, 1.0]:
 			var stream: AudioStreamWAV = Sfx.make_wood_stream(kind, force, 0)
@@ -100,7 +100,7 @@ func _ready() -> void:
 		var hard := _samples(Sfx.make_wood_stream(kind, 1.0, 0))
 		# Brightness probe: contact band for discs, upper frame
 		# mode for the cushion (it must never get glassy).
-		var probe := 980.0 if kind == "wall" else 3350.0
+		var probe := 913.0 if kind == "wall" else 2671.0
 		# Effective brightness in game = stream probe power
 		# x playback gain (streams are peak-normalised; the
 		# force loudness lives in hit_volume_db). Dec 22

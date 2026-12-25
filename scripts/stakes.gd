@@ -289,7 +289,27 @@ static func bot_level_band(player_level: int, stake: int,
 	var lo := maxi(1, p - 3)
 	var hi := p + 5
 	if is_high_stake(stake):
+		# Dec 25 (user): levels ABOVE 20 must actually occur.
+		# The old band was 20..25 for a small-level player and
+		# the offset roll (player-3..player+5, clamped) always
+		# landed on exactly Lv20 — a Lv7 player staking big
+		# NEVER met Lv21+. Now the stake itself sets how big
+		# the big-level opponent can be: the bigger the stake,
+		# the higher the floor and ceiling (BotIdentity draws
+		# inside this band, weighted toward its lower half).
 		lo = maxi(lo, BIG_LEVEL_MIN)
+		hi = maxi(hi, 32)
+		if stake >= 10000:
+			hi = maxi(hi, 38)
+		if stake >= 40000:
+			lo = maxi(lo, 24)
+			hi = maxi(hi, 45)
+		if stake >= 120000:
+			lo = maxi(lo, 27)
+			hi = maxi(hi, 50)
+		if stake >= 300000:
+			lo = maxi(lo, 30)
+			hi = maxi(hi, 55)
 		hi = maxi(hi, lo + 5)
 	return [lo, hi]
 

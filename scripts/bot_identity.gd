@@ -156,6 +156,18 @@ static func make_with_index(identity_index: int, player_level: int, player_xp: i
 		var band := Stakes.bot_level_band(player_level, stake, strict)
 		if strict:
 			level = maxi(1, player_level)
+		elif Stakes.is_high_stake(stake):
+			# Dec 25 (user): draw INSIDE the big-level band so
+			# levels above 20 truly occur (the old player-offset
+			# roll clamped to exactly Lv20 for any player under
+			# Lv15). Weighted toward the band's lower half —
+			# Lv21-28 common at ordinary high stakes, Masters
+			# rarer, top stakes reaching Lv40+ — like a real
+			# big-stake lobby, never always the same Lv20.
+			var lo := int(band[0])
+			var hi := int(band[1])
+			level = clampi(lo + int(pow(rng.randf(), 1.35)
+				* float(hi - lo + 1)), lo, hi)
 		else:
 			var offset: int = Stakes.BOT_LEVEL_OFFSETS[
 				rng.randi_range(0, Stakes.BOT_LEVEL_OFFSETS.size() - 1)]

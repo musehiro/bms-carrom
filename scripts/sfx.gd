@@ -15,11 +15,12 @@ extends Node
 ## re-synthesised to the measured character. Our own
 ## synthesis only — no sample audio is copied. Force changes
 ## loudness, brightness and decay, never a glassy pitch climb.
-## Dec 22 Gemini spec (Godot Android Auth Fix chat, user asked
-## to apply it): coin 55 ms modes 1240/2680/4120 + noise BP
-## 3800; striker 75 ms 820/1890/3350 + noise BP 2900; cushion
-## 95 ms 210/460/980; pocket 160 ms double knock; playback
-## pitch random +-7%; pan by board x; pooled players. Slide
+## Dec 22 Gemini spec applied then, SUPERSEDED Dec 25 (user:
+## plastic/electronic): coin/striker/wall are now low
+## inharmonic wooden modes + board body + broadband contact
+## (see WOOD_PARAMS), pitch jitter +-2.5%. Kept from Dec 22:
+## pocket 160 ms double knock; pan by board x; pooled
+## players. Slide
 ## loop 1.8 s, BP 2100 Hz Q0.9 + 850 Hz peak + LP 5200,
 ## volume pow(speed) -42..-10 dB, mute <15 px/s, pitch
 ## 0.72..1.38, dynamic LP 900..5200 Hz. Sample check: the
@@ -280,16 +281,30 @@ func _slide_sound() -> AudioStreamWAV:
 ## transient/upper modes) and ring a little longer — the
 ## fundamental stays put, as on a real board.
 const WOOD_SR := 44100
+## Dec 25 (user: coin hit sounds plastic/electronic, wants
+## natural wood). The Dec 22 Gemini modes were the problem:
+## clean sine partials at 1240/2680/4120 Hz are exactly how
+## a plastic disc / synth blip reads — no board body, a
+## >4 kHz ringing sine, narrowband noise. Real wooden coins
+## on a plywood board: a broadband contact knock, a LOW
+## inharmonic body (coin ~680 Hz, striker ~470 Hz, ratios
+## deliberately non-integer like real wood), upper modes
+## that die in a few ms, and the board answering underneath
+## (~190-260 Hz, quiet, very short). Brightness on hard hits
+## comes from the contact noise, not from sine partials.
 const WOOD_PARAMS := {
-	"striker": {"dur": 0.075, "noise": 0.9, "noise_bp": 2900.0, "noise_q": 1.8,
-		"modes": [[820.0, 0.55, 75.0], [1890.0, 0.42, 115.0],
-			[3350.0, 0.28, 170.0]]},
-	"piece": {"dur": 0.055, "noise": 0.45, "noise_bp": 3800.0, "noise_q": 1.8,
-		"modes": [[1240.0, 0.50, 95.0], [2680.0, 0.40, 140.0],
-			[4120.0, 0.26, 200.0]]},
-	"wall": {"dur": 0.095, "noise": 0.5, "noise_bp": 1100.0, "noise_q": 1.8,
-		"modes": [[210.0, 0.62, 48.0], [460.0, 0.48, 72.0],
-			[980.0, 0.30, 120.0]]},
+	"striker": {"dur": 0.085, "noise": 1.60, "noise_bp": 1900.0, "noise_q": 0.7,
+		"body": [185.0, 0.34, 130.0],
+		"modes": [[472.0, 0.62, 95.0], [1093.0, 0.34, 130.0],
+			[1987.0, 0.16, 230.0]]},
+	"piece": {"dur": 0.070, "noise": 1.10, "noise_bp": 2400.0, "noise_q": 0.7,
+		"body": [238.0, 0.32, 105.0],
+		"modes": [[683.0, 0.60, 82.0], [1517.0, 0.32, 150.0],
+			[2671.0, 0.14, 260.0]]},
+	"wall": {"dur": 0.095, "noise": 0.85, "noise_bp": 850.0, "noise_q": 0.8,
+		"body": [132.0, 0.45, 70.0],
+		"modes": [[214.0, 0.60, 52.0], [487.0, 0.36, 95.0],
+			[913.0, 0.16, 170.0]]},
 }
 
 ## RBJ biquad coefficients [b0,b1,b2,a1,a2] (a0 normalised).
@@ -326,7 +341,8 @@ static func biquad_coeffs(kind: String, freq: float, q: float,
 static func pan_for_x(x: float) -> float:
 	return clampf((x - 360.0) / 306.0, -1.0, 1.0) * 0.7
 
-const PITCH_JITTER := 0.07 # Gemini: playback pitch random +-7%
+const PITCH_JITTER := 0.025 # Dec 25: +-2.5% — real coins vary
+# slightly; +-7% read as electronic warble (user)
 
 func hit_pitch() -> float:
 	return randf_range(1.0 - PITCH_JITTER, 1.0 + PITCH_JITTER)
@@ -485,7 +501,10 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 	var modes: Array = []
 	var mode_idx := 0
 	for m in params["modes"]:
-		var freq := float(m[0]) * freq_scale * rng.randf_range(0.985, 1.015)
+		# Dec 25: each coin/striker is its own piece of wood —
+		# mode frequencies wander +-3% hit to hit (was +-1.5%,
+		# same synth note every time = electronic).
+		var freq := float(m[0]) * freq_scale * rng.randf_range(0.97, 1.03)
 		# Fundamental (first mode) always speaks; upper modes
 		# only join on harder hits — soft = dull, hard = bright.
 		var amp := float(m[1]) * (bright if mode_idx > 0
@@ -493,17 +512,27 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 		mode_idx += 1
 		modes.append([freq, amp, float(m[2]) * decay_scale,
 			rng.randf_range(0.0, 0.6)])
-	# Contact "tak": noise through a bandpass at the Gemini
-	# centre (coin 3800 / striker 2900 / cushion 1100 Hz),
-	# decaying over the first ~10 ms.
+	# Dec 25: the BOARD answers — a low, quiet, very short
+	# plywood thump under every knock. This body is what the
+	# plastic-sounding Dec 22 synth lacked entirely.
+	if params.has("body"):
+		var b: Array = params["body"]
+		modes.append([float(b[0]) * freq_scale * rng.randf_range(0.96, 1.04),
+			float(b[1]) * (0.55 + 0.45 * force),
+			float(b[2]) * decay_scale, rng.randf_range(0.0, 0.6)])
+	# Contact knock: BROADBAND noise (Q 0.7, coin 2400 /
+	# striker 1900 / cushion 850 Hz), decaying over the
+	# first ~6 ms — wood hitting wood, not a narrowband
+	# plastic "tik" through a high-Q filter.
 	var bp := biquad_coeffs("bp", float(params["noise_bp"]) * freq_scale,
-		float(params.get("noise_q", 1.8)))
+		float(params.get("noise_q", 0.7)))
 	var noise_amp := float(params["noise"]) * bright
-	var noise_decay := 320.0 - 140.0 * force
+	var noise_decay := 460.0 - 180.0 * force
 	var x1 := 0.0
 	var x2 := 0.0
 	var y1 := 0.0
 	var y2 := 0.0
+	var contact_lp := 0.0
 	var fade := int(WOOD_SR * 0.002)
 	for i in range(frames):
 		var t := float(i) / WOOD_SR
@@ -519,6 +548,11 @@ func _knock_samples(kind: String, force: float, rng: RandomNumberGenerator,
 		y2 = y1
 		y1 = y
 		s += y * noise_amp * exp(-t * noise_decay)
+		# Broadband contact body: lowpassed noise burst, the
+		# first ~4 ms of wood meeting wood. Without it the
+		# knock is only sine modes = plastic/electronic.
+		contact_lp += 0.42 * (noise - contact_lp)
+		s += contact_lp * noise_amp * 0.55 * exp(-t * 620.0)
 		# 0.2 ms attack ramp (no click step) + 2 ms end fade
 		# so the short Gemini durations never truncate audibly.
 		var env := minf(1.0, t / 0.0002)

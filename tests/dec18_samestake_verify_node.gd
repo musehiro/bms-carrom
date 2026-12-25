@@ -52,10 +52,10 @@ func _run() -> void:
 		Stakes.bot_level_band(10, 500) == [7, 15])
 	_check("band Lv2 stake100 floor 1",
 		Stakes.bot_level_band(2, 100) == [1, 7])
-	_check("band Lv3 high stake floor 20 (big-level together)",
-		Stakes.bot_level_band(3, 15000) == [20, 25])
-	_check("band Lv30 high stake = 27..35",
-		Stakes.bot_level_band(30, 15000) == [27, 35])
+	_check("band Lv3 high stake floor 20, ceiling 38 (Dec 25: above-20 occurs)",
+		Stakes.bot_level_band(3, 15000) == [20, 38])
+	_check("band Lv30 high stake = 27..38 (Dec 25 stake ceiling)",
+		Stakes.bot_level_band(30, 15000) == [27, 38])
 	_check("band strict = own level",
 		Stakes.bot_level_band(25, 50000, true) == [25, 25])
 	_check("item tier: coin stake paid disc, big stake premium, summit top",

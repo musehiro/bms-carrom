@@ -49,8 +49,8 @@ const ERRORS := [
 	# cover duty handicaps it); Expert/Master now play truly
 	# strong, miss chance still never zero.
 	{"aim_deg": 0.70, "power": 0.035, "miss_chance": 0.006, "queen_chase": 1.0},
-	{"aim_deg": 0.52, "power": 0.025, "miss_chance": 0.003, "queen_chase": 1.0},
-	{"aim_deg": 0.38, "power": 0.018, "miss_chance": 0.0015, "queen_chase": 1.0},
+	{"aim_deg": 0.42, "power": 0.020, "miss_chance": 0.002, "queen_chase": 1.0},
+	{"aim_deg": 0.30, "power": 0.015, "miss_chance": 0.001, "queen_chase": 1.0},
 ]
 
 ## Shot-choice temperature per tier: lower = picks the geometrically
@@ -66,9 +66,13 @@ static func level_error_scale(bot_level: int) -> float:
 		return 1.0
 	# Dec 22 (user): a Lv20 bot with a good disc played poorly.
 	# The old scale was >1.0 until Lv27, inflating a Lv20 bot's
-	# aim error above its tier. Now Lv20 = 0.90, Lv30 = 0.76,
-	# floor 0.62 (never zero: a Master stays beatable).
-	return clampf(1.18 - 0.014 * float(bot_level), 0.62, 1.16)
+	# aim error above its tier. Now Lv20 = 0.90, Lv30 = 0.76.
+	# Dec 25 (user): skill must keep scaling ABOVE Lv30 too —
+	# the old 0.62 floor stopped all growth at Lv40, so Lv45
+	# played exactly like Lv40. Floor is now 0.50 (reached
+	# ~Lv49): Lv40 = 0.62, Lv45 = 0.55, still never zero, a
+	# Master still misses sometimes and stays beatable.
+	return clampf(1.18 - 0.014 * float(bot_level), 0.50, 1.16)
 
 ## Dec 22 (user): the bot's DISC must show in its play, like a
 ## real player's paid disc (Force already applies in _shoot via
@@ -139,7 +143,15 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 	# it "covered" only counts when it covered her itself.
 	var cover_required := not is_freestyle and int(rules_state.get("queen_cover_required_team", -1)) == my_team
 	var queen_covered_by_me := queen_state == "covered" and int(rules_state.get("queen_owner", -1)) >= 0 and CarromRules.team_of(rules_state, int(rules_state["queen_owner"])) == my_team
-	var last_coin_guard := not is_discpool and not is_freestyle and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and not queen_pending_me and (queen_state != "covered" or (cover_required and not queen_covered_by_me))
+	# Dec 25 (user: bot fouls/plays poor on purpose): if the
+	# opponent already covered the queen, a cover-required bot
+	# can no longer win — the old guard then made it soft-nudge
+	# forever at 8 coins, which reads exactly like intentional
+	# fouling. Guard only while the queen is still obtainable;
+	# in the lost position it plays its normal shot and the
+	# board ends honestly.
+	var queen_obtainable := queen_state == "board" or queen_state == "returned" or queen_state == "pending"
+	var last_coin_guard := not is_discpool and not is_freestyle and my_pocketed == CarromRules.pieces_per_side(rules_state) - 1 and not queen_pending_me and queen_obtainable
 	# Queen pending for the AI: she MUST be covered on this shot or she
 	# goes back to the centre — covering her outranks everything.
 
@@ -181,7 +193,11 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 			pieces, Vector2(sx, baseline_y), "x").x
 		var from := Vector2(sx, baseline_y)
 		var dir := (CarromPhysics.BOARD_CENTER - from).normalized()
-		return _apply_error({"striker_x": sx, "dir": dir, "power": 0.95, "complexity": 0.5}, cfg)
+		var break_shot := {"striker_x": sx, "dir": dir, "power": 0.95, "complexity": 0.5}
+		if difficulty >= 4 and not onboarding_easy:
+			break_shot = _avoid_foul(pieces, break_shot, own_color,
+				disc_tier, is_freestyle)
+		return _apply_error(break_shot, cfg)
 
 	var pockets := CarromPhysics.pocket_centers()
 	# Direct shots, ghost-ball geometry (Dec 17): for each target and
@@ -241,7 +257,12 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 					continue
 				var score: float = 1000.0 - d1 * 0.35 - d2 * 0.55 - cut * 7.0
 				if target["kind"] == "queen":
-					score += 120.0
+					# Dec 25: a cover-required bot that lets the
+					# player cover the queen first can NEVER win
+					# (Dec 17 rule) — so it hunts her at the
+					# first real chance, like a strong player
+					# who knows the board turns on her.
+					score += 240.0 if cover_required else 120.0
 				if queen_pending_me and target["kind"] == own_color:
 					# Cover first — losing the queen costs 3 points.
 					score += 200.0
@@ -264,10 +285,27 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 					"power": power, "score": score,
 					"complexity": clampf(cut / 72.0 * 0.7 + d2 / 700.0 * 0.3, 0.0, 1.0)})
 	if not candidates.is_empty():
-		best = _pick_candidate(candidates, difficulty)
+		# Dec 25 (user): Lv20+ (Expert/Master) must aim STRONG
+		# and never foul like it means it. Geometry alone kept
+		# choosing straight follow-through shots whose striker
+		# followed the coin into the pocket (measured 6-8.5%
+		# striker fouls on open shots at Lv20-45, WORSE at
+		# Lv45 — the stronger disc follows through more). A
+		# strong bot now READS the shot like a strong player:
+		# it simulates its best lines with the real physics
+		# and rejects/softens any line that pockets the
+		# striker, pockets the opponent's coin, or wastes a
+		# pocketing line — before the human error is added, so
+		# it still misses sometimes and stays beatable.
+		if difficulty >= 4 and not onboarding_easy:
+			candidates = _screen_candidates(pieces, candidates,
+				own_color, disc_tier, is_freestyle)
+		best = _pick_candidate(candidates, difficulty, bot_level)
 	if best.is_empty():
 		# No direct shot: try a one-cushion bank before the nudge.
 		best = _find_bank_shot(pieces, targets, pockets, baseline_y, cfg, queen_pending_me, defending)
+		if not best.is_empty() and difficulty >= 4 and not onboarding_easy:
+			best = _avoid_foul(pieces, best, own_color, disc_tier, is_freestyle)
 	if best.is_empty():
 		# No clean shot: hit the nearest own coin toward the nearest pocket
 		# with a soft touch (defensive nudge).
@@ -291,12 +329,18 @@ static func choose_shot(pieces: Array, own_color: String, difficulty: int, rules
 ## candidates — skilled bots take the best shot most of the time,
 ## weaker bots wander. Never an absurd shot (score floor), never
 ## the identical robotic best every single time.
-static func _pick_candidate(candidates: Array, difficulty: int) -> Dictionary:
+static func _pick_candidate(candidates: Array, difficulty: int, bot_level: int = -1) -> Dictionary:
 	var sorted := candidates.duplicate()
 	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["score"]) > float(b["score"]))
 	var best_score := float(sorted[0]["score"])
 	var temp: float = CHOICE_TEMP[clampi(difficulty, 0, CHOICE_TEMP.size() - 1)]
+	if bot_level >= 1:
+		# Dec 25: choice discipline scales with level too —
+		# a Lv45 takes the best line more often than a Lv20,
+		# who takes it more often than a Lv10. Never zero:
+		# even a Master sometimes fancies the second shot.
+		temp *= clampf(1.15 - 0.012 * float(bot_level), 0.55, 1.10)
 	var weights: Array = []
 	var total := 0.0
 	for c in sorted:
@@ -314,6 +358,135 @@ static func _pick_candidate(candidates: Array, difficulty: int) -> Dictionary:
 	var pick0: Dictionary = (sorted[0] as Dictionary).duplicate()
 	pick0.erase("score")
 	return pick0
+
+## ---- Strong-bot shot reading (Dec 25, user) ----
+## Simulate one exact shot (before human error) on a copy of
+## the board with the bot disc's Force/SPIN approximated from
+## its tier, and report what falls: own coins, queen,
+## opponent coins, striker (foul). The real shot then gets
+## the level's human error on top, so reading the line makes
+## a Lv20+ bot strong and foul-shy, never robotic-perfect.
+static func _simulate_shot(pieces: Array, shot: Dictionary,
+		own_color: String, disc_tier: int, is_freestyle: bool) -> Dictionary:
+	var copy: Array = []
+	var striker: Dictionary = {}
+	for p in pieces:
+		var q: Dictionary = (p as Dictionary).duplicate()
+		q["vel"] = Vector2.ZERO
+		copy.append(q)
+		if String(q["kind"]) == "striker":
+			striker = q
+	if striker.is_empty():
+		return {"own": 0, "queen": 0, "opp": 0, "foul": false}
+	striker["active"] = true
+	striker["pos"] = Vector2(float(shot["striker_x"]),
+		CarromPhysics.baseline_y(1))
+	var tier := clampi(disc_tier, 1, 20) if disc_tier >= 1 else 6
+	var force_f := 1.0 + 0.01 * float(tier - 1)
+	striker["spin"] = 0.80 if tier <= 1 else clampf(1.0 + 0.03 * float(tier), 1.03, 1.57)
+	striker["vel"] = (shot["dir"] as Vector2) * float(shot["power"]) \
+		* CarromPhysics.MAX_SPEED * force_f
+	var res := CarromPhysics.simulate(copy, 6.0)
+	var own := 0
+	var queen := 0
+	var opp := 0
+	for kind in res["pocketed"]:
+		if String(kind) == "queen":
+			queen += 1
+		elif is_freestyle or String(kind) == own_color:
+			own += 1
+		else:
+			opp += 1
+	return {"own": own, "queen": queen, "opp": opp,
+		"foul": bool(res["striker_pocketed"])}
+
+## Score one simulated line. A striker foul is the worst
+## outcome on the board (coin returned + due) — a strong bot
+## treats it that way, however pretty the coin line looks.
+static func _sim_score(sim: Dictionary) -> float:
+	var s := float(sim["own"]) * 450.0 + float(sim["queen"]) * 520.0 \
+		- float(sim["opp"]) * 520.0
+	if bool(sim["foul"]):
+		s -= 950.0
+	return s
+
+## If the exact line fouls, try the same line softer — the
+## classic strong-player stop shot: coin drops, striker
+## stays. Adopts the softest variant that still pockets
+## without fouling, else a no-foul variant over a foul.
+static func _avoid_foul(pieces: Array, shot: Dictionary,
+		own_color: String, disc_tier: int, is_freestyle: bool) -> Dictionary:
+	var sim := _simulate_shot(pieces, shot, own_color, disc_tier, is_freestyle)
+	if not bool(sim["foul"]):
+		return shot
+	var best := shot
+	var best_score := _sim_score(sim)
+	for f in [0.78, 0.62, 0.48]:
+		var variant: Dictionary = shot.duplicate()
+		variant["power"] = clampf(float(shot["power"]) * f, 0.15, 1.0)
+		var vsim := _simulate_shot(pieces, variant, own_color,
+			disc_tier, is_freestyle)
+		var vscore := _sim_score(vsim)
+		# Prefer pocketing without fouling; any no-foul line
+		# beats the fouling original even if the coin stays.
+		if vscore > best_score:
+			best = variant
+			best_score = vscore
+			if not bool(vsim["foul"]) and int(vsim["own"]) + int(vsim["queen"]) > 0:
+				break
+	return best
+
+## Read the best geometric lines with real physics and
+## re-score them by what actually falls. Only the top lines
+## are read (bounded cost on a 1 GB phone: <=6 simulations +
+## softening retries, once per bot turn, inside its think
+## time). Returns just those read lines, re-scored.
+static func _screen_candidates(pieces: Array, candidates: Array,
+		own_color: String, disc_tier: int, is_freestyle: bool) -> Array:
+	var sorted := candidates.duplicate()
+	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["score"]) > float(b["score"]))
+	var out: Array = []
+	for i in range(mini(5, sorted.size())):
+		var cand: Dictionary = (sorted[i] as Dictionary).duplicate()
+		var sim := _simulate_shot(pieces, cand, own_color,
+			disc_tier, is_freestyle)
+		if bool(sim["foul"]):
+			var softened := _avoid_foul(pieces, cand, own_color,
+				disc_tier, is_freestyle)
+			if float(softened["power"]) != float(cand["power"]):
+				cand["power"] = float(softened["power"])
+				sim = _simulate_shot(pieces, cand, own_color,
+					disc_tier, is_freestyle)
+		if not bool(sim["foul"]) and int(sim["own"]) + int(sim["queen"]) > 0:
+			# Power margin: a line that only just drops the
+			# coin in the exact read dies under the human
+			# error added after. If a firmer version of the
+			# same line still drops it without fouling, a
+			# strong player hits it that firm.
+			var firmer: Dictionary = cand.duplicate()
+			firmer["power"] = clampf(float(cand["power"]) * 1.12, 0.15, 1.0)
+			if float(firmer["power"]) > float(cand["power"]) + 0.01:
+				var fsim := _simulate_shot(pieces, firmer, own_color,
+					disc_tier, is_freestyle)
+				if not bool(fsim["foul"]) and int(fsim["opp"]) == 0 \
+						and int(fsim["own"]) + int(fsim["queen"]) \
+						>= int(sim["own"]) + int(sim["queen"]):
+					cand["power"] = float(firmer["power"])
+					sim = fsim
+		# Penalty-only re-score: reading the line REJECTS
+		# foul/opponent lines, it does not promote a fragile
+		# line just because it drops in the exact read —
+		# geometry + choice discipline still rank the clean
+		# lines (promoting sim-pocket lines measurably lowered
+		# the real pocket rate: thin cuts die under the human
+		# error added after the read).
+		var penalty := -520.0 * float(sim["opp"])
+		if bool(sim["foul"]):
+			penalty -= 950.0
+		cand["score"] = float(cand["score"]) + penalty
+		out.append(cand)
+	return out
 
 ## ---- Human-like aiming (Dec 17 + Dec 18, user) ----
 ## After the 10 s matchmaking wait the player must never start

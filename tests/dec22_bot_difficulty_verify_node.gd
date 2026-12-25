@@ -48,7 +48,10 @@ func _open_rate(diff: int, bot_level: int, disc_tier: int, onboarding: bool, rep
 			striker["vel"] = (shot["dir"] as Vector2) * float(shot["power"]) * CarromPhysics.MAX_SPEED
 			var res := CarromPhysics.simulate(pieces)
 			n += 1
-			if (res["pocketed"] as Array).has("black"):
+			# Dec 25: effective pocket only — a coin that drops
+			# WITH the striker is a foul, the coin comes back.
+			if (res["pocketed"] as Array).has("black") \
+					and not bool(res["striker_pocketed"]):
 				pocketed += 1
 	return float(pocketed) / float(n)
 
@@ -119,7 +122,7 @@ func _run() -> void:
 			mono = false
 	_check("bands monotonic", mono)
 	_check("level scale Lv20 below 1.0, floor keeps Master beatable",
-		CarromAI.level_error_scale(20) < 1.0 and CarromAI.level_error_scale(500) >= 0.62
+		CarromAI.level_error_scale(20) < 1.0 and CarromAI.level_error_scale(500) >= 0.50
 		and float(CarromAI.ERRORS[5]["miss_chance"]) > 0.0)
 	_check("disc scale: top disc tighter than starter, unknown neutral",
 		CarromAI.disc_error_scale(20) < CarromAI.disc_error_scale(10)
