@@ -132,16 +132,17 @@ func _run() -> void:
 		Sfx.slide_volume_db(80.0) < Sfx.slide_volume_db(300.0)
 		and Sfx.slide_volume_db(300.0) < Sfx.slide_volume_db(700.0)
 		and Sfx.slide_pitch(80.0) < Sfx.slide_pitch(700.0))
-	# Gemini -42..-10 dB pow curve; placement speeds stay
-	# at the sample's quiet balance, -10 only at shot speed.
-	_check("slide volume -42..-10, quiet at placement speed",
-		Sfx.slide_volume_db(15.0) <= -41.0
-		and Sfx.slide_volume_db(700.0) <= -28.0
-		and Sfx.slide_volume_db(1400.0) >= -10.5
+	# Dec 26 (user): travelling-disc "so" too loud — cut to
+	# -50..-22 dB, pitch top 1.10, LP top 3000 Hz.
+	_check("slide volume -50..-22, quiet at placement speed",
+		Sfx.slide_volume_db(15.0) <= -49.0
+		and Sfx.slide_volume_db(700.0) <= -38.0
+		and Sfx.slide_volume_db(1400.0) <= -21.5
+		and Sfx.slide_volume_db(1400.0) >= -22.5
 		and Sfx.slide_pitch(15.0) <= 0.73
-		and Sfx.slide_pitch(1400.0) >= 1.37
+		and Sfx.slide_pitch(1400.0) <= 1.11
 		and Sfx.slide_lp_hz(15.0) <= 950.0
-		and Sfx.slide_lp_hz(1400.0) >= 5150.0)
+		and Sfx.slide_lp_hz(1400.0) <= 3050.0)
 	var slide: AudioStreamWAV = Sfx.make_slide_stream()
 	slide.save_to_wav(OUT + "/slide.wav")
 	_check("slide stream loops cleanly (wood rub, no click end)",

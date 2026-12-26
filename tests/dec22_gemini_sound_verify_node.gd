@@ -131,17 +131,18 @@ func _run() -> void:
 		not Sfx.slide_should_play(0.0)
 		and not Sfx.slide_should_play(14.9)
 		and Sfx.slide_should_play(15.0))
-	_check("slide volume pow -42..-10dB",
-		absf(Sfx.slide_volume_db(15.0) + 42.0) < 0.1
-		and absf(Sfx.slide_volume_db(1400.0) + 10.0) < 0.1
+	# Dec 26 (user): slide "so" cut hard, supersedes Gemini levels.
+	_check("slide volume pow -50..-22dB",
+		absf(Sfx.slide_volume_db(15.0) + 50.0) < 0.1
+		and absf(Sfx.slide_volume_db(1400.0) + 22.0) < 0.1
 		and Sfx.slide_volume_db(300.0) < Sfx.slide_volume_db(700.0)
-		and Sfx.slide_volume_db(700.0) <= -28.0)
-	_check("slide pitch 0.72..1.38",
+		and Sfx.slide_volume_db(700.0) <= -38.0)
+	_check("slide pitch 0.72..1.10",
 		absf(Sfx.slide_pitch(15.0) - 0.72) < 0.01
-		and absf(Sfx.slide_pitch(1400.0) - 1.38) < 0.01)
-	_check("slide dynamic LP 900..5200Hz",
+		and absf(Sfx.slide_pitch(1400.0) - 1.10) < 0.01)
+	_check("slide dynamic LP 900..3000Hz",
 		absf(Sfx.slide_lp_hz(15.0) - 900.0) < 1.0
-		and absf(Sfx.slide_lp_hz(1400.0) - 5200.0) < 1.0)
+		and absf(Sfx.slide_lp_hz(1400.0) - 3000.0) < 1.0)
 	Sfx.striker_slide_update(900.0, 120.0)
 	_check("slide plays + LP/pan track speed/x",
 		Sfx.is_striker_sliding()

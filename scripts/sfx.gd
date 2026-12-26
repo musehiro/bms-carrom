@@ -638,18 +638,22 @@ static func slide_t(speed: float) -> float:
 	return clampf((speed - SLIDE_MIN_SPEED)
 		/ (SLIDE_MAX_SPEED - SLIDE_MIN_SPEED), 0.0, 1.0)
 
-## Gemini: volume pow(speed) -42..-10 dB. The pow exponent
-## keeps placement-speed slides (<=700 px/s) at -31 dB or
-## quieter — the sample's quiet-under-the-hits balance —
-## and only a full-speed shot slide reaches -10 dB.
+## Dec 26 (user): after the hit, the travelling disc's
+## "so" slide sound was too loud. Cut hard: -50..-22 dB
+## (12 dB below the old -10 dB peak = quarter amplitude),
+## placement-speed slides under -40 dB, and the pitch /
+## lowpass tops lowered so fast pieces stay a dull wooden
+## rub, never a bright hiss. Same loop drives striker
+## placement slide, so that quiets too. Hit sounds
+## (approved chart knock) untouched.
 static func slide_volume_db(speed: float) -> float:
-	return -42.0 + 32.0 * pow(slide_t(speed), 1.5)
+	return -50.0 + 28.0 * pow(slide_t(speed), 1.5)
 
 static func slide_pitch(speed: float) -> float:
-	return 0.72 + 0.66 * slide_t(speed)
+	return 0.72 + 0.38 * slide_t(speed)
 
 static func slide_lp_hz(speed: float) -> float:
-	return 900.0 + 4300.0 * slide_t(speed)
+	return 900.0 + 2100.0 * slide_t(speed)
 
 ## Feed the striker's current slide speed (board px/s) while
 ## placing. Starts the wooden rub when it moves, tracks its
