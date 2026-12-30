@@ -520,7 +520,7 @@ func _process(delta: float) -> void:
 			# 1 GB); other tiers re-warm pages + next match.
 			if _preload != null and _entry == null and _match == null \
 					and _home != null and is_instance_valid(_home):
-				if _ram_tier() == "minimal":
+				if _ram_tier() != "full":
 					_preload.request(_next_match_preload_paths())
 				else:
 					var warm: Array = PAGE_PRELOAD.duplicate()
