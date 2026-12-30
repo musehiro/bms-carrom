@@ -665,6 +665,8 @@ const SLOW_CONNECTION_TEXT := "Slow Connection, please wait."
 const SLOW_CONNECTION_STALL_S := 3.0
 var _last_relay_rx_msec := 0
 var _slow_toast_shown := false
+var _slow_banner: PanelContainer = null
+var _slow_dismissed_until_msec := 0
 # Remote-aim ease: _on_remote_aim used to SNAP the striker to the
 # peer's latest slide position every message (up to 10/s) — the
 # opponent's striker visibly jumped. Now it only records the target
@@ -5126,6 +5128,32 @@ func _build_hud() -> void:
 	_msg_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_msg_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg_row.add_child(_msg_label)
+	# Small non-blocking slow banner at top, red X close
+	_slow_banner = PanelContainer.new()
+	_slow_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_slow_banner.add_theme_stylebox_override("panel", UiKit.panel_style(Color(0.05,0.05,0.05,0.88), UiKit.GOLD, 16, 1))
+	_slow_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_slow_banner.offset_top = 120; _slow_banner.offset_bottom = 164
+	_slow_banner.offset_left = -190; _slow_banner.offset_right = 190
+	_slow_banner.visible = false
+	root.add_child(_slow_banner)
+	var slow_row := HBoxContainer.new(); slow_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_slow_banner.add_child(slow_row)
+	var slow_label := Label.new(); slow_label.text = SLOW_CONNECTION_TEXT
+	slow_label.add_theme_font_size_override("font_size", 20)
+	slow_label.add_theme_color_override("font_color", Color(1,0.9,0.5))
+	slow_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slow_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slow_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slow_row.add_child(slow_label)
+	var slow_x := Button.new(); slow_x.text = "✕"
+	slow_x.custom_minimum_size = Vector2(40,36)
+	slow_x.add_theme_font_size_override("font_size", 22)
+	slow_x.add_theme_color_override("font_color", Color(1,0.25,0.2))
+	slow_x.pressed.connect(func() -> void:
+		_slow_banner.visible = false; _slow_toast_shown = false
+		_slow_dismissed_until_msec = Time.get_ticks_msec() + 30000)
+	slow_row.add_child(slow_x)
 	# Power meter (horizontal, just above the control row, while aiming).
 	_power_bar = ProgressBar.new()
 	_power_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5480,10 +5508,8 @@ func _note_relay_activity() -> void:
 	_last_relay_rx_msec = Time.get_ticks_msec()
 	if _slow_toast_shown:
 		_slow_toast_shown = false
-		if _msg_label != null and _msg_label.text == SLOW_CONNECTION_TEXT:
-			_msg_timer = 0.0
-			if _msg_pill != null:
-				_msg_pill.visible = false
+		if _slow_banner != null:
+			_slow_banner.visible = false
 
 ## v9-match: slow-connection toast — during a LIVE online match only
 ## (never bot matches), if the relay stalls (no relay message for
@@ -5506,15 +5532,17 @@ func _tick_slow_connection() -> void:
 		# Re-show while the stall lasts (a local toast may have
 		# borrowed the pill meanwhile — the slow toast returns
 		# once the pill frees up).
-		if _msg_timer <= 0.0:
-			_show_message(SLOW_CONNECTION_TEXT, 5.0)
+		if Time.get_ticks_msec() >= _slow_dismissed_until_msec and not _slow_toast_shown:
+			_slow_banner.visible = true
 			_slow_toast_shown = true
+			get_tree().create_timer(4.0).timeout.connect(func() -> void:
+				if _slow_banner != null: _slow_banner.visible = false
+				_slow_toast_shown = false
+				_slow_dismissed_until_msec = Time.get_ticks_msec() + 10000)
 	elif _slow_toast_shown:
 		_slow_toast_shown = false
-		if _msg_label != null and _msg_label.text == SLOW_CONNECTION_TEXT:
-			_msg_timer = 0.0
-			if _msg_pill != null:
-				_msg_pill.visible = false
+		if _slow_banner != null:
+			_slow_banner.visible = false
 
 ## v9-match: chat corner button — toggle the quick-chat panel.
 ## Look pass (v10.1): opening the panel hides the board toast at
