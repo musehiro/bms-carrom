@@ -25,7 +25,7 @@ static func tier_for_ram(physical_bytes: int) -> String:
 		return "full"
 	if physical_bytes <= 2600 * 1024 * 1024:
 		return "minimal"
-	if physical_bytes <= 3600 * 1024 * 1024:
+	if physical_bytes <= 4600 * 1024 * 1024: # Dec30: 4GB phone froze on entry as full
 		return "low"
 	return "full"
 

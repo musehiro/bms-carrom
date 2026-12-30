@@ -424,7 +424,7 @@ func _release_preload_for_match() -> void:
 	# MatchScreen creation sites + _process fallback call here;
 	# Ads.on_match_started is idempotent). Minimal phones also
 	# free the cached interstitial here (see ads.gd).
-	Ads.set_preload_policy(_ram_tier() == "minimal")
+	Ads.set_preload_policy(_ram_tier() != "full")
 	Ads.on_match_started()
 	if _preload_released_for_match:
 		return
@@ -957,7 +957,7 @@ func _finish_entry_to_home() -> void:
 		# before anything that could error.
 		_dismiss_entry_overlay()
 		_home.refresh()
-		Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
+		Engine.max_fps = 30 if _ram_tier() != "full" else 60 # Dec30 low(4GB) menus 30 too
 		_schedule_ads_preload() # Dec 23: every home re-checks
 		if _preload != null:
 			_schedule_page_preload(_home)
@@ -1546,7 +1546,7 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 		return
 	_ads_preload_timer_pending = true
 	Ads.set_preload_policy(_ram_tier() == "minimal")
-	var delay := 5.0 if retry else (6.0 if _ram_tier() == "minimal" else 3.0)
+	var delay := 5.0 if retry else (6.0 if _ram_tier() != "full" else 3.0)
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_ads_preload_timer_pending = false
 		if _entry != null or _match != null or Accounts.is_login_pending():
@@ -1566,7 +1566,7 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 	if _page_preload_timer_pending:
 		return
 	_page_preload_timer_pending = true
-	var delay := 5.0 if retry else (10.0 if _ram_tier() == "minimal" else 5.0)
+	var delay := 5.0 if retry else (10.0 if _ram_tier() != "full" else 5.0)
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_page_preload_timer_pending = false
 		if _entry != null or Accounts.is_login_pending():
@@ -1575,7 +1575,7 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 		if _preload == null or _match != null \
 				or _home != home_ref or not is_instance_valid(home_ref):
 			return
-		if _ram_tier() == "minimal":
+		if _ram_tier() != "full":
 			_preload.request(_next_match_preload_paths())
 		else:
 			var warm: Array = PAGE_PRELOAD.duplicate()
