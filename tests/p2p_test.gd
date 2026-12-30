@@ -236,4 +236,4 @@ func _test_presence_filter() -> void:
 	_check("presence: no Gmail or coins in rows", not kept[0].has("gmail") and not kept[0].has("coins"))
 	_check("presence: stale rows are offline", SupabaseClient.iso_age_seconds(stale_iso) > 90)
 	_check("presence: garbage timestamp is -1", SupabaseClient.iso_age_seconds("garbage") == -1)
-	_check("presence: heartbeat is 30 s, offline 90 s", FriendsScript.PRESENCE_HEARTBEAT_SECONDS == 30.0 and FriendsScript.PRESENCE_OFFLINE_SECONDS == 90)
+	_check("presence: heartbeat is 15 s, offline 45 s", FriendsScript.PRESENCE_HEARTBEAT_SECONDS == 15.0 and FriendsScript.PRESENCE_OFFLINE_SECONDS == 45)

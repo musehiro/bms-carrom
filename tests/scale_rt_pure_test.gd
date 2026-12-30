@@ -77,10 +77,10 @@ func _test_presence_path() -> void:
 	_check("presence: path selects only the lobby columns",
 		path.contains("select=id,display_name,level,status,updated_at") and not path.contains("select=*"))
 	_check("presence: path orders newest first", path.contains("order=updated_at.desc"))
-	# The cutoff decodes to exactly now - 90 s.
+	# The cutoff decodes to exactly now - 45 s.
 	var cutoff := path.split("updated_at=gt.", false, 1)[1].split("&", false, 1)[0].uri_decode()
 	var cutoff_unix := Time.get_unix_time_from_datetime_string(cutoff.replace("T", " ").split("+", false, 1)[0])
-	_check("presence: freshness cutoff is now - 90 s", cutoff_unix == now - 90, str(cutoff_unix))
+	_check("presence: freshness cutoff is now - 45 s", cutoff_unix == now - 45, str(cutoff_unix))
 	# Dec 30: NO level band — all online players show.
 	var banded := SupabaseClient.presence_list_path(10, now)
 	_check("presence: no level band at Lv10", not banded.contains("level="))

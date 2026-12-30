@@ -192,7 +192,12 @@ func _rebuild() -> void:
 		seen[fid] = true
 		_list.add_child(_friend_row(fname))
 		shown += 1
-	# Server search hits not already shown (any level, online or not).
+	# Server search hits not already shown. Dec 30 stale ONLINE fix:
+	# a search hit is NOT online by itself — status comes only from
+	# the fresh presence list above; absent there = OFFLINE, no PLAY.
+	var live_status := {}
+	for pl in _players():
+		live_status[String(pl.get("id", ""))] = String(pl.get("status", "online"))
 	for r in _search_results:
 		var rid := String(r.get("id", ""))
 		if rid == "" or seen.has(rid):
@@ -200,7 +205,8 @@ func _rebuild() -> void:
 		seen[rid] = true
 		var rname := String(r.get("display_name", "Player"))
 		_list.add_child(_row(rname, int(r.get("level", 1)),
-			{"id": rid, "display_name": rname, "level": int(r.get("level", 1)), "status": "online"}))
+			{"id": rid, "display_name": rname, "level": int(r.get("level", 1)),
+				"status": String(live_status.get(rid, "offline"))}))
 		shown += 1
 	if shown == 0:
 		_empty("No friends online yet.\nTap INVITE FRIENDS below to challenge a friend." if q == "" else "No player found.\nCheck the name or ID and try again.")
@@ -363,16 +369,19 @@ func _row(pname: String, level: int, player: Dictionary) -> Control:
 	name_l.size = Vector2(size.x - 478, 44)
 	name_l.clip_text = true
 	holder.add_child(name_l)
-	var in_match := str(player.get("status", "online")) == "in_match"
+	var status := str(player.get("status", "offline"))
+	var in_match := status == "in_match"
+	var is_online := status == "online" or in_match
 	var sub := RoyalUi.label("LVL %d  •  %s" % [level,
-		"IN MATCH" if in_match else "ONLINE"], 26,
-		Color(1.0, 0.62, 0.45) if in_match else Color(0.55, 0.95, 0.60))
+		"IN MATCH" if in_match else ("ONLINE" if is_online else "OFFLINE")], 26,
+		Color(1.0, 0.62, 0.45) if in_match else (Color(0.55, 0.95, 0.60) if is_online else Color(0.85, 0.75, 0.60)))
 	sub.position = Vector2(140, 74)
 	sub.size = Vector2(size.x - 504, 38)
 	holder.add_child(sub)
-	var btn := RoyalUi.button("PLAY", 30, RoyalUi.GREEN)
-	btn.position = Vector2(size.x - 132 - 196, 32)
-	btn.size = Vector2(172, 68)
-	btn.pressed.connect(func() -> void: emit_signal("challenge_requested", player))
-	holder.add_child(btn)
+	if is_online:
+		var btn := RoyalUi.button("PLAY", 30, RoyalUi.GREEN)
+		btn.position = Vector2(size.x - 132 - 196, 32)
+		btn.size = Vector2(172, 68)
+		btn.pressed.connect(func() -> void: emit_signal("challenge_requested", player))
+		holder.add_child(btn)
 	return holder

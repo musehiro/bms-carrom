@@ -63,8 +63,8 @@ const MAX_GROUP_TARGETS := 3
 ## §11 online lobby presence: heartbeat every ~30 s on the ONE existing
 ## socket (presence rows are PostgREST, not a second socket); rows older
 ## than ~90 s are treated as offline. Status is "online" | "in_match".
-const PRESENCE_HEARTBEAT_SECONDS := 30.0
-const PRESENCE_OFFLINE_SECONDS := 90
+const PRESENCE_HEARTBEAT_SECONDS := 15.0
+const PRESENCE_OFFLINE_SECONDS := 45
 ## 3-player guard (v11): matches are 2-player or 4-player doubles ONLY.
 ## validate_group_targets() (below) rejects exactly-2-target groups.
 
@@ -102,9 +102,25 @@ var _rt_mode := ""
 var _rt_reconnect_timer := 0.0
 
 func _ready() -> void:
+	# Dec 30 stale ONLINE: leave immediately on close/background;
+	# heartbeat expiry (45 s) is the backstop if the OS kills us.
+	get_tree().set_auto_accept_quit(false)
 	Supabase.realtime_invite_changed.connect(_on_realtime_invite)
 	Supabase.realtime_connected.connect(_on_realtime_connected)
 	Supabase.realtime_failed.connect(_on_realtime_failed)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if Save.account_id != "":
+			Supabase.delete_presence(Save.account_id)
+		get_tree().quit()
+	elif what == NOTIFICATION_APPLICATION_PAUSED:
+		if _listening and Save.account_id != "":
+			Supabase.delete_presence(Save.account_id)
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		if _listening and Supabase.configured and Save.account_id != "":
+			_presence_timer = 0.0
+			_heartbeat_presence_async()
 
 func _process(delta: float) -> void:
 	if not _listening or not Supabase.configured:
@@ -495,7 +511,7 @@ func list_online_players() -> Dictionary:
 	online_players = filter_online_players(res.get("data", []), Save.account_id)
 	return {"ok": true, "players": online_players, "error": ""}
 
-## Pure filter: drop my own row, drop stale rows (>90 s), keep only
+## Pure filter: drop my own row, drop stale rows (>45 s), keep only
 ## well-formed rows (name + level + status). Unit-tested.
 static func filter_online_players(rows: Array, my_id: String) -> Array:
 	var out: Array = []
@@ -503,7 +519,9 @@ static func filter_online_players(rows: Array, my_id: String) -> Array:
 		if String(row.get("id", "")) == "" or String(row.get("id", "")) == my_id:
 			continue
 		var age := SupabaseClient.iso_age_seconds(String(row.get("updated_at", "")))
-		if age < 0 or age > PRESENCE_OFFLINE_SECONDS:
+		# Future timestamps (other phone clock ahead) must not stay
+		# ONLINE forever: allow 15 s skew, drop anything beyond.
+		if age < -15 or age > PRESENCE_OFFLINE_SECONDS:
 			continue
 		var status := String(row.get("status", "online"))
 		if status != "online" and status != "in_match":

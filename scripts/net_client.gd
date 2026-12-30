@@ -207,7 +207,7 @@ const RELAY_DOWNGRADE_AFTER_S := 10.0
 const RELAY_DOWNGRADE_BUDGET_S := 10.0
 const QUEUE_HEARTBEAT_INTERVAL_S := 4.0
 const REALTIME_RECONNECT_INTERVAL_S := 2.0
-const GHOST_PRESENCE_STALE_S := 90
+const GHOST_PRESENCE_STALE_S := 45
 
 ## True when the WebRTC classes loaded (webrtc-native plugin present).
 ## The startup guard: ONLINE degrades gracefully when false — Main

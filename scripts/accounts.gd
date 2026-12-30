@@ -481,7 +481,7 @@ func _cloud_upsert() -> Dictionary:
 	var row := Supabase.profile_row(Save.account_id, Save.account_gmail, Save.player_name,
 		Save.coins, Save.xp, Save.matches_played, Save.matches_won, Save.online_wins,
 		Save.queens_covered, Save.owned_boards, Save.owned_strikers,
-		Save.equipped_board, Save.equipped_striker, Save.match_points)
+		Save.equipped_board, Save.equipped_striker, Save.match_points, Save.gems)
 	# v8.2 gmail rule (the gmail trap, §3.4): profiles_gmail_unique_idx
 	# is unique on gmail, and "" IS a value — two anonymous users
 	# upserting with gmail "" would 409-collide forever. So the gmail
@@ -611,6 +611,7 @@ func apply_cloud_profile(row: Dictionary, verified: bool) -> void:
 	Save.account_gmail = String(row.get("gmail", Save.account_gmail))
 	Save.player_name = String(row.get("display_name", Save.player_name))
 	Save.coins = int(row.get("coins", Save.coins))
+	Save.gems = int(row.get("gems", Save.gems))
 	Save.xp = int(row.get("xp", Save.xp))
 	Save.matches_played = int(row.get("matches_played", Save.matches_played))
 	Save.matches_won = int(row.get("matches_won", Save.matches_won))
@@ -676,7 +677,7 @@ static func local_profile_row() -> Dictionary:
 	var row := Supabase.profile_row(Save.account_id, Save.account_gmail, Save.player_name,
 		Save.coins, Save.xp, Save.matches_played, Save.matches_won, Save.online_wins,
 		Save.queens_covered, Save.owned_boards, Save.owned_strikers,
-		Save.equipped_board, Save.equipped_striker, Save.match_points)
+		Save.equipped_board, Save.equipped_striker, Save.match_points, Save.gems)
 	var stamp := _local_modified_iso()
 	if stamp != "":
 		row["updated_at"] = stamp

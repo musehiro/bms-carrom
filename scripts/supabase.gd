@@ -1214,7 +1214,7 @@ func delete_presence(my_id: String) -> Dictionary:
 ## list up) and the caller still drops stale rows (Friends
 ## filter_online_players) as a second net.
 const PRESENCE_MAX_ROWS := 50
-const PRESENCE_FRESH_SECONDS := 90
+const PRESENCE_FRESH_SECONDS := 45
 
 ## The PostgREST path for list_presence. Pure — unit-tested.
 ## `now_unix` is a test seam (defaults to now): the freshness cutoff
@@ -1522,10 +1522,10 @@ static func random_nonce() -> String:
 static func profile_row(profile_id: String, gmail: String, display_name: String, coins: int, xp: int,
 		matches_played: int, matches_won: int, online_wins: int, queens_covered: int,
 		owned_boards: Array, owned_strikers: Array, equipped_board: String, equipped_striker: String,
-		match_points: int = 0) -> Dictionary:
+		match_points: int = 0, gems: int = 0) -> Dictionary:
 	return {
 		"id": profile_id, "gmail": gmail, "display_name": display_name,
-		"coins": coins, "xp": xp, "matches_played": matches_played,
+		"coins": coins, "gems": gems, "xp": xp, "matches_played": matches_played,
 		"matches_won": matches_won, "online_wins": online_wins,
 		"queens_covered": queens_covered, "match_points": match_points,
 		"owned_boards": owned_boards, "owned_strikers": owned_strikers,
