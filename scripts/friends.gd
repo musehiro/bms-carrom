@@ -113,7 +113,8 @@ func _process(delta: float) -> void:
 	# heartbeat in supabase.gd — the row carries no socket of its own).
 	# Runs on every frame, NOT behind the group-poll early-return.
 	_presence_timer += delta
-	if _presence_timer >= PRESENCE_HEARTBEAT_SECONDS and not _presence_busy:
+	var hb_interval := PRESENCE_HEARTBEAT_SECONDS if _presence_last_ok else 5.0
+	if _presence_timer >= hb_interval and not _presence_busy:
 		_presence_timer = 0.0
 		_heartbeat_presence_async()
 	if match_active:
@@ -149,6 +150,11 @@ func _process(delta: float) -> void:
 ## loads the current pending invites once.
 func start_listening() -> void:
 	_listening = true
+	# Dec 30: heartbeat NOW, not after 30 s (BMS row stale since
+	# Dec 26 — short sessions never reached the first tick).
+	_presence_timer = 0.0
+	if Supabase.configured and Save.account_id != "":
+		_heartbeat_presence_async()
 	_incoming_timer = incoming_poll_interval() # first incoming poll on the next frame
 	if Supabase.configured and Save.account_id != "":
 		Supabase.connect_realtime(Save.account_id)
@@ -482,6 +488,7 @@ func _heartbeat_presence_async() -> void:
 func list_online_players() -> Dictionary:
 	if not Supabase.configured:
 		return {"ok": false, "players": [], "error": "Online lobby is not connected yet."}
+	_heartbeat_presence_async() # opening Friends refreshes my row too
 	var res := await Supabase.list_presence(Save.level())
 	if not bool(res.get("ok", false)):
 		return {"ok": false, "players": [], "error": String(res.get("error", "Could not load online players."))}
@@ -520,10 +527,42 @@ func search(query: String) -> Dictionary:
 		return {"ok": false, "results": [], "error": "Type at least 2 letters to search."}
 	if not Supabase.configured:
 		return {"ok": false, "results": [], "error": "Friend search is not connected yet."}
-	var res := await Supabase.search_players(q, Save.account_id)
+	# Dec 30: ID search "Name_04214" / "04214" — RPC matches name;
+	# the number is derived from the account id (profile_number),
+	# filtered here so it works even before the SQL v9 deploy.
+	var name_part := q.split("_")[0].strip_edges()
+	var digits := ""
+	for ch in q:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	var rpc_q := name_part if name_part.length() >= 2 else q
+	if rpc_q.length() < 2:
+		rpc_q = "a" # number-only: broad fetch, exact filter below
+	var res := await Supabase.search_players(rpc_q, Save.account_id)
 	if not bool(res.get("ok", false)):
 		return {"ok": false, "results": [], "error": String(res.get("error", "Search failed."))}
-	return {"ok": true, "results": res.get("data", []), "error": ""}
+	var rows: Array = res.get("data", [])
+	if digits.length() >= 4:
+		var exact: Array = []
+		for r in rows:
+			if profile_number_of(String(r.get("id", ""))) == digits.substr(0, 5):
+				exact.append(r)
+		rows = exact
+	return {"ok": true, "results": rows, "error": ""}
+
+## Same derivation as ProfileScreen.profile_number (first 5 digits
+## of the account id). Pure — unit-tested.
+static func profile_number_of(account_id: String) -> String:
+	var digits := ""
+	for ch in account_id:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	if digits.length() >= 5:
+		return digits.substr(0, 5)
+	var h := 0
+	for ch in account_id:
+		h = (h * 31 + ch.unicode_at(0)) % 100000
+	return str(10000 + (h % 90000))
 
 # ---------------------------------------------------------------- invites
 

@@ -252,6 +252,7 @@ func _ready() -> void:
 	# still gets the entry choice as an overlay ON home, and
 	# an expired session gets the re-sign-in overlay on home.
 	_show_home()
+	preload("res://scripts/update_check.gd").new().check(self)
 	if Save.session_refresh_token == "" and EntryScreen.needs_entry_screen():
 		_log_launch("fresh: home first, then entry overlay")
 		_show_entry()
@@ -605,12 +606,12 @@ func _process(delta: float) -> void:
 		# big paid disc, Dec 18 corrected rule).
 		if _maybe_start_bot_fallback():
 			return
-		if _search_elapsed >= 30.0 and not _search_widened:
+		if _search_elapsed >= 5.0 and not _search_widened:
 			_search_widened = true
-			# Widening is meaningless at high stake (no level window
-			# among big-level players) and in SAME LEVEL (never widens).
+			# Dec 30: after 5 s any level pairs (same stake always);
+			# SAME LEVEL never widens, high stake already qualified.
 			if _search_status and not _search_strict and not Stakes.is_high_stake(_search_stake):
-				_search_status.text = "Searching… %ds\nNo match yet — widened to ±4 levels." % int(_search_elapsed)
+				_search_status.text = "Searching… %ds\nNo match yet — searching all levels." % int(_search_elapsed)
 		if _search_elapsed >= 12.0 and _search_bot_button:
 			# Timeout fallback (v2): never a dead-end popup with only Cancel.
 			_search_bot_button.visible = true

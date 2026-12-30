@@ -81,16 +81,14 @@ func _test_presence_path() -> void:
 	var cutoff := path.split("updated_at=gt.", false, 1)[1].split("&", false, 1)[0].uri_decode()
 	var cutoff_unix := Time.get_unix_time_from_datetime_string(cutoff.replace("T", " ").split("+", false, 1)[0])
 	_check("presence: freshness cutoff is now - 90 s", cutoff_unix == now - 90, str(cutoff_unix))
-	# Level band: viewer level 10 -> levels 6..14.
+	# Dec 30: NO level band — all online players show.
 	var banded := SupabaseClient.presence_list_path(10, now)
-	_check("presence: level band gte viewer-4", banded.contains("level=gte.6"))
-	_check("presence: level band lte viewer+4", banded.contains("level=lte.14"))
+	_check("presence: no level band at Lv10", not banded.contains("level="))
 	# No level -> no level filter at all (a logged-out / unknown level
 	# must not filter the lobby down to nothing).
 	_check("presence: no level -> no level filter", not path.contains("level="))
-	# Low level clamps the lower bound at 1 (no "level=gte.0" / negative).
 	var low := SupabaseClient.presence_list_path(2, now)
-	_check("presence: low level clamps gte at 1", low.contains("level=gte.1") and low.contains("level=lte.6"))
+	_check("presence: no level band at Lv2", not low.contains("level="))
 
 # ------------------------------------------------ (c) token expiry
 func _test_jwt_exp() -> void:

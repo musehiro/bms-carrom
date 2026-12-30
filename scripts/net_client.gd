@@ -676,7 +676,7 @@ func _process(delta: float) -> void:
 			_queue_heartbeat_accum = 0.0
 			_queue_heartbeat_async()
 		_p2p_search_elapsed += delta
-		if _p2p_search_elapsed >= 30.0 and not _p2p_widened:
+		if _p2p_search_elapsed >= 5.0 and not _p2p_widened: # Dec30: widen BEFORE 10s bot
 			_p2p_widened = true
 		# V6 pairing (2026-12-01): bound the search — see
 		# P2P_SEARCH_TIMEOUT. _fail_p2p deletes the queue row and
@@ -1091,7 +1091,7 @@ func start_p2p_search(player_name: String, level: int, table: int, stake: int = 
 	# search.
 	_p2p_failed = false
 	_p2p_last_find_error = ""
-	_p2p_widened = widen or _p2p_search_elapsed >= 30.0
+	_p2p_widened = widen or _p2p_search_elapsed >= 5.0
 	_p2p_poll_accum = P2P_POLL_INTERVAL
 	# DO NOT reset _p2p_poll_busy here (round 4): a tick may be in
 	# flight awaiting HTTP when this runs. Clearing the flag lets the

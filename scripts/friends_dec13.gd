@@ -17,6 +17,9 @@ var tab := 0
 var _list: VBoxContainer
 var _search: LineEdit
 var _tab_btns: Array = []
+var _search_results: Array = [] # Dec30 RPC search hits
+var _search_gen := 0
+var _refresh_accum := 0.0
 const TABS := ["Challenge", "Gifts", "Inbox"]
 
 func _ready() -> void:
@@ -56,7 +59,7 @@ func _ready() -> void:
 	_search.add_theme_color_override("font_placeholder_color", Color(0.85, 0.75, 0.60, 0.7))
 	_search.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	_search.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	_search.text_changed.connect(func(_t: String) -> void: _rebuild())
+	_search.text_changed.connect(_on_search_changed)
 	add_child(_search)
 	# List scrolls INSIDE the ornate frame, above the invite
 	# button (Dec 15 v126).
@@ -88,6 +91,35 @@ func _ready() -> void:
 		if fr.has_signal("friends_changed") and not fr.friends_changed.is_connected(_rebuild):
 			fr.friends_changed.connect(_rebuild)
 	_refresh_data()
+
+## Dec 30: live refresh while page open (online list was frozen).
+func _process(delta: float) -> void:
+	_refresh_accum += delta
+	if _refresh_accum >= 10.0:
+		_refresh_accum = 0.0
+		_refresh_data()
+
+## Dec 30: search actually queries the server (name or ID number),
+## debounced; local list alone never found Vishan.
+func _on_search_changed(_t: String) -> void:
+	_rebuild()
+	_search_gen += 1
+	var gen := _search_gen
+	var q := _search.text.strip_edges()
+	if q.length() < 2:
+		_search_results = []
+		return
+	await get_tree().create_timer(0.4).timeout
+	if gen != _search_gen or not is_inside_tree():
+		return
+	var fr = get_node_or_null("/root/Friends")
+	if fr == null or not fr.has_method("search"):
+		return
+	var res: Dictionary = await fr.call("search", q)
+	if gen != _search_gen or not is_inside_tree():
+		return
+	_search_results = res.get("results", []) if bool(res.get("ok", false)) else []
+	_rebuild()
 
 func _refresh_data() -> void:
 	var fr = get_node_or_null("/root/Friends")
@@ -160,8 +192,18 @@ func _rebuild() -> void:
 		seen[fid] = true
 		_list.add_child(_friend_row(fname))
 		shown += 1
+	# Server search hits not already shown (any level, online or not).
+	for r in _search_results:
+		var rid := String(r.get("id", ""))
+		if rid == "" or seen.has(rid):
+			continue
+		seen[rid] = true
+		var rname := String(r.get("display_name", "Player"))
+		_list.add_child(_row(rname, int(r.get("level", 1)),
+			{"id": rid, "display_name": rname, "level": int(r.get("level", 1)), "status": "online"}))
+		shown += 1
 	if shown == 0:
-		_empty("No friends online yet.\nTap INVITE FRIENDS below to challenge a friend.")
+		_empty("No friends online yet.\nTap INVITE FRIENDS below to challenge a friend." if q == "" else "No player found.\nCheck the name or ID and try again.")
 
 func _friends() -> Array:
 	var fr = get_node_or_null("/root/Friends")

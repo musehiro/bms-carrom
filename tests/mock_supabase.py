@@ -392,8 +392,9 @@ def find_match_impl(mode, widen, caller_id=None, strict=False):
                     and qualified(me) and qualified(r)
             if strict:
                 return r["level"] == me["level"]
-            window = 4 if widen else 2
-            return me["level"] - window <= r["level"] <= me["level"] + window
+            if widen:  # Dec 30: widened = any level, same stake
+                return True
+            return me["level"] - 2 <= r["level"] <= me["level"] + 2
 
         need = 3 if mode == "4p" else 1
         now = datetime.now(timezone.utc)

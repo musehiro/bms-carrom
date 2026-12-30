@@ -125,8 +125,8 @@ queue("a", 1, 999, table=1, disc="striker01")
 queue("b", 10, 999, table=1, disc="striker01")
 check("stake 999: Lv1 vs Lv10 refuses",
       mock.find_match_impl("2p", False, "a").get("matched") is False)
-check("stake 999 widened: Lv1 vs Lv10 still refuses",
-      mock.find_match_impl("2p", True, "a").get("matched") is False)
+check("stake 999 widened: Lv1 vs Lv10 pairs (Dec30 same stake any level)",
+      mock.find_match_impl("2p", True, "a").get("matched") is True)
 reset()
 queue("a", 5, 500, table=1, disc="striker01")
 queue("b", 7, 500, table=1, disc="striker01")

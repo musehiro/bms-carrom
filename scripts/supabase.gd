@@ -1207,15 +1207,14 @@ func delete_presence(my_id: String) -> Dictionary:
 ## 2026-11-28): the old call fetched the WHOLE presence table
 ## unpaginated every 10 s in the lobby (an egress bomb at 10k
 ## players). The query now filters server-side to rows updated in the
-## last PRESENCE_FRESH_SECONDS, caps at PRESENCE_MAX_ROWS, and — when
-## the viewer's level is known — to the viewer's level band (±4, the
-## same band find_match plays in). The client still clamps to
+## last PRESENCE_FRESH_SECONDS and caps at PRESENCE_MAX_ROWS.
+## Dec 30 (user two-phone fault): NO level band — every online
+## player shows (Lv10 could not see Lv1 Vishan). Client clamps to
 ## PRESENCE_MAX_ROWS (a server that ignores `limit` cannot blow the
 ## list up) and the caller still drops stale rows (Friends
 ## filter_online_players) as a second net.
 const PRESENCE_MAX_ROWS := 50
 const PRESENCE_FRESH_SECONDS := 90
-const PRESENCE_LEVEL_BAND := 4
 
 ## The PostgREST path for list_presence. Pure — unit-tested.
 ## `now_unix` is a test seam (defaults to now): the freshness cutoff
@@ -1224,8 +1223,7 @@ static func presence_list_path(my_level: int = 0, now_unix: int = -1) -> String:
 	var now := now_unix if now_unix >= 0 else int(Time.get_unix_time_from_system())
 	var since_iso := Time.get_datetime_string_from_unix_time(now - PRESENCE_FRESH_SECONDS, true).replace(" ", "T") + "+00:00"
 	var path := "/rest/v1/presence?select=id,display_name,level,status,updated_at&updated_at=gt.%s&order=updated_at.desc&limit=%d" % [since_iso.uri_encode(), PRESENCE_MAX_ROWS]
-	if my_level > 0:
-		path += "&level=gte.%d&level=lte.%d" % [maxi(1, my_level - PRESENCE_LEVEL_BAND), my_level + PRESENCE_LEVEL_BAND]
+	# my_level kept for call-site compatibility; deliberately unused.
 	return path
 
 func list_presence(my_level: int = 0) -> Dictionary:

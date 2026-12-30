@@ -93,7 +93,7 @@ static func level_window(stake: int, widen: bool = false, strict: bool = false) 
 		return 0
 	if is_high_stake(stake):
 		return -1
-	return 4 if widen else 2
+	return -1 if widen else 2 # Dec30 widened=any level
 
 ## May these two LEVELS be paired in a random search at this stake?
 ## High stake: both big level (no window between them). Strict:
@@ -106,8 +106,9 @@ static func levels_match(my_level: int, opp_level: int, stake: int, widen: bool 
 		return not is_high_stake(stake) or is_big_level(my_level)
 	if is_high_stake(stake):
 		return is_big_level(my_level) and is_big_level(opp_level)
-	var window := 4 if widen else 2
-	return absi(my_level - opp_level) <= window
+	if widen:
+		return true # Dec 30: same stake pairs any level
+	return absi(my_level - opp_level) <= 2
 
 ## The full random-pairing rule (levels + discs) at this stake.
 ## High stake: BOTH sides qualified (big level + owned paid disc
