@@ -45,61 +45,31 @@ const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge
 ## values, a gold rim and a hub. No copied art, no textures.
 class WheelView:
 	extends Control
-	const WEDGE_COLORS := [
-		Color(1.0, 0.788, 0.290), # gold #FFC94A
-		Color(0.086, 0.549, 1.0), # blue #168CFF
-		Color(0.62, 0.10, 0.16), # royal red (Dec 16: no purple)
-		Color(0.0, 0.722, 0.471), # green #00B978
-		Color(0.902, 0.153, 0.345), # red #E62758
-	]
 	const STEP := TAU / 5.0
+	const ICONS := ["coins", "gem", "bag", "chest", "gems"]
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# The wheel spins by tweening this Control's `rotation` — the
-	# drawn wedges rotate with it, but the LABELS must not: a label
-	# is only readable when its SCREEN rotation is upright, and the
-	# screen rotation is the local rotation plus this Control's
-	# rotation. Re-draw whenever the transform changes so _draw can
-	# re-derive each label from its current screen angle.
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_TRANSFORM_CHANGED:
 			queue_redraw()
 	func _draw() -> void:
 		var font := preload("res://art/royal/Cinzel-Bold.ttf")
 		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.5 - 4.0
+		var r := minf(size.x, size.y) * 0.5
+		# User's exact wheel art (Dec31), rotating with this Control.
+		draw_texture_rect(preload("res://art/wheel_user/wheel.png"), Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false)
 		for i in range(LuckyShot.REWARDS.size()):
-			var a0 := -PI / 2.0 + i * STEP + 0.02
-			var a1 := -PI / 2.0 + (i + 1) * STEP - 0.02
-			var pts := PackedVector2Array([c])
-			for k in range(17):
-				var a := lerpf(a0, a1, float(k) / 16.0)
-				pts.append(c + Vector2(cos(a), sin(a)) * r)
-			draw_colored_polygon(pts, WEDGE_COLORS[i])
-			draw_arc(c, r, a0, a1, 16, Color(1.0, 0.851, 0.471), 4.0) # #FFD978 gold ring
-			draw_arc(c, r - 9.0, a0, a1, 16, Color(0.086, 0.549, 1.0), 3.0) # blue inner ring
-			var am := (a0 + a1) * 0.5
-			var tp := c + Vector2(cos(am), sin(am)) * r * 0.62
-			# Look pass (v10.1): wedge labels must stay readable at
-			# EVERY wheel position, not just at rest — the first fix
-			# flipped them in wheel space, so the landed wedge (the
-			# one under the pointer, the one the result screen
-			# spotlights) came out upside-down ("0S2" for 250). The
-			# flip is computed from the wedge's SCREEN mid-angle
-			# (am + this Control's rotation) and the Control's
-			# rotation is subtracted back out, so the drawn label
-			# lands upright on screen at rest, mid-spin and landed.
-			draw_set_transform(tp, LuckyShot.label_rotation_for_mid_angle(am + rotation) - rotation, Vector2.ONE)
+			var am := -PI / 2.0 + (i + 0.5) * STEP
+			var tp := c + Vector2(cos(am), sin(am)) * r * 0.66
+			var icon: Texture2D = load("res://art/wheel_user/%s.png" % ICONS[i])
+			var isz := r * 0.34
+			draw_set_transform(tp, -rotation, Vector2.ONE)
+			draw_texture_rect(icon, Rect2(-isz/2, -isz/2 - 14, isz, isz), false)
 			var txt := LuckyShot.prize_text(LuckyShot.REWARDS[i])
-			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24).x
-			draw_string_outline(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, 5, Color(0.14, 0.04, 0.01, 0.92))
-			draw_string(font, Vector2(-w / 2.0, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, Color.WHITE)
+			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
+			draw_string_outline(font, Vector2(-w/2, isz/2 + 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 6, Color(0.14,0.04,0.01,0.95))
+			draw_string(font, Vector2(-w/2, isz/2 + 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, Color.WHITE)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		# Hub: dark disc, gold ring, gold coin.
-		draw_circle(c, r * 0.30, Color(0.45, 0.28, 0.05))
-		draw_arc(c, r * 0.30, 0, TAU, 32, Color(0.95, 0.80, 0.30), 4.0)
-		draw_circle(c, r * 0.17, Color(0.72, 0.52, 0.14))
-		draw_circle(c, r * 0.14, Color(0.95, 0.76, 0.28))
 
 # ------------------------------------------------------------ pure rules
 
@@ -162,6 +132,7 @@ var granted_gems := 0
 
 var wheel: WheelView = null
 var spin_button: Button = null
+var spin_center: TextureButton = null
 var back_button: Button = null
 var status_label: Label = null
 var result_label: Label = null
@@ -196,15 +167,32 @@ func setup() -> void:
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(sub)
 	# Gold pointer above the wheel (the wedge under it wins).
-	var pointer := UiKit.title_label("▼", 34)
-	pointer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pointer.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-	box.add_child(pointer)
+	var pointer := TextureRect.new()
+	pointer.texture = preload("res://art/wheel_user/pointer.png")
+	pointer.custom_minimum_size = Vector2(56, 84)
+	pointer.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pointer.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pointer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pointer_wrap := CenterContainer.new()
+	pointer_wrap.add_child(pointer)
+	box.add_child(pointer_wrap)
 	var wheel_wrap := CenterContainer.new()
 	box.add_child(wheel_wrap)
+	var stack := Control.new()
+	stack.custom_minimum_size = Vector2(440, 440)
+	wheel_wrap.add_child(stack)
 	wheel = WheelView.new()
-	wheel.custom_minimum_size = Vector2(300, 300)
-	wheel_wrap.add_child(wheel)
+	wheel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	stack.add_child(wheel)
+	# User's SPIN art in the wheel centre — click spins.
+	spin_center = TextureButton.new()
+	spin_center.texture_normal = preload("res://art/wheel_user/spin.png")
+	spin_center.ignore_texture_size = true
+	spin_center.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	spin_center.position = Vector2(145, 145)
+	spin_center.size = Vector2(150, 150)
+	spin_center.pressed.connect(_on_spin_pressed)
+	stack.add_child(spin_center)
 	status_label = UiKit.body_label("", 22)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -216,7 +204,9 @@ func setup() -> void:
 	var spin_row := CenterContainer.new()
 	box.add_child(spin_row)
 	spin_button = UiKit.gold_button("SPIN — FREE", 28)
-	spin_button.custom_minimum_size = Vector2(320, 68)
+	spin_button.icon = preload("res://art/wheel_user/spin.png")
+	spin_button.expand_icon = true
+	spin_button.custom_minimum_size = Vector2(340, 110)
 	spin_button.pressed.connect(_on_spin_pressed)
 	spin_row.add_child(spin_button)
 	balance_label = UiKit.body_label("Balance: ◉ %d · ◆ %d" % [Save.coins, Save.gems], 20)
@@ -243,11 +233,13 @@ func _refresh_state() -> void:
 		state = "idle"
 		status_label.text = "Your free shot is ready — spin the wheel!"
 		spin_button.disabled = false
+		if spin_center: spin_center.disabled = false
 		spin_button.text = "SPIN — FREE"
 	else:
 		state = "cooling"
 		status_label.text = "Next free shot in %s" % format_countdown(seconds_left())
 		spin_button.disabled = true
+		if spin_center: spin_center.disabled = true
 		spin_button.text = "COME BACK LATER"
 
 func _on_tick() -> void:
@@ -286,6 +278,7 @@ func _on_spin_pressed() -> void:
 		return
 	state = "spinning"
 	spin_button.disabled = true
+	if spin_center: spin_center.disabled = true
 	spin_button.text = "SPINNING..."
 	back_button.disabled = true
 	status_label.text = "Good luck!"
@@ -327,6 +320,7 @@ func _land_on(index: int) -> void:
 		state = "cooling"
 		status_label.text = "That free shot is already used — next one in %s" % format_countdown(seconds_left())
 		spin_button.disabled = true
+		if spin_center: spin_center.disabled = true
 		spin_button.text = "COME BACK LATER"
 		back_button.disabled = false
 		return
@@ -341,6 +335,7 @@ func _land_on(index: int) -> void:
 	_celebrate()
 	emit_signal("ad_requested")
 	spin_button.disabled = true
+	if spin_center: spin_center.disabled = true
 	spin_button.text = "SPIN TOMORROW"
 	back_button.disabled = false
 
@@ -351,7 +346,7 @@ func _set_wheel_pivot() -> void:
 	if wheel.size.x > 0.0 and wheel.size.y > 0.0:
 		wheel.pivot_offset = wheel.size * 0.5
 	else:
-		wheel.pivot_offset = Vector2(150, 150)
+		wheel.pivot_offset = Vector2(220, 220)
 
 ## Test / render hook: land on a wedge at once, no tween.
 func land_on(index: int) -> void:
