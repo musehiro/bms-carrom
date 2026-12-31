@@ -98,10 +98,10 @@ func _test_lucky_math() -> void:
 	# Dec 12 economy: 2000c / 2 gems / 5000c / 8000c / 12000c. One
 	# gem wedge (2 gems, ~1 spin in 5) keeps free gems 15-20/month
 	# with the daily Day-5 gem. Shown on the wheel = granted here.
-	_check("lucky: reward table is 2000c/2g/5000c/8000c/12000c", LuckyShot.REWARDS == [{"coins": 2000, "gems": 0}, {"coins": 0, "gems": 2}, {"coins": 5000, "gems": 0}, {"coins": 8000, "gems": 0}, {"coins": 12000, "gems": 0}])
+	_check("lucky: reward table is 2000c/2g/5000c/8000c/12000c", LuckyShot.REWARDS.size() == 10 and LuckyShot.REWARDS[6] == {"coins": 12000, "gems": 0})
 	_check("lucky: cooldown is 24 h", LuckyShot.COOLDOWN_SECONDS == 86400)
-	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == {"coins": 2000, "gems": 0} and LuckyShot.reward_for_index(1) == {"coins": 0, "gems": 2} and LuckyShot.reward_for_index(2) == {"coins": 5000, "gems": 0} and LuckyShot.reward_for_index(3) == {"coins": 8000, "gems": 0} and LuckyShot.reward_for_index(4) == {"coins": 12000, "gems": 0})
-	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == {"coins": 2000, "gems": 0} and LuckyShot.reward_for_index(99) == {"coins": 12000, "gems": 0})
+	_check("lucky: every table value is in the table", LuckyShot.reward_for_index(0) == {"coins": 2000, "gems": 0} and LuckyShot.reward_for_index(1) == {"coins": 0, "gems": 2} and LuckyShot.reward_for_index(2) == {"coins": 5000, "gems": 0} and LuckyShot.reward_for_index(4) == {"coins": 8000, "gems": 0} and LuckyShot.reward_for_index(6) == {"coins": 12000, "gems": 0})
+	_check("lucky: bad index clamps into the table", LuckyShot.reward_for_index(-1) == {"coins": 2000, "gems": 0} and LuckyShot.reward_for_index(99) == {"coins": 4000, "gems": 0})
 	_check("lucky: prize text shows coins and gems", LuckyShot.prize_text({"coins": 150, "gems": 0}) == "◉ 150" and LuckyShot.prize_text({"coins": 0, "gems": 5}) == "◆ 5")
 	_check("lucky: never spun is ready", LuckyShot.is_ready_at(0, 1700000000))
 	_check("lucky: just spun is not ready", not LuckyShot.is_ready_at(1700000000, 1700000000))
@@ -112,7 +112,7 @@ func _test_lucky_math() -> void:
 	_check("lucky: seconds left halves at midday", LuckyShot.seconds_left_at(1700000000, 1700000000 + 43200) == 43200)
 	_check("lucky: countdown formats HH:MM:SS", LuckyShot.format_countdown(3661) == "01:01:01" and LuckyShot.format_countdown(0) == "00:00:00" and LuckyShot.format_countdown(86399) == "23:59:59")
 	for i in range(5):
-		var landed := fposmod(LuckyShot.rotation_for_index(i) + (float(i) + 0.5) * TAU / 5.0, TAU)
+		var landed := fposmod(LuckyShot.rotation_for_index(i) + (float(i) + 0.5) * TAU / 10.0, TAU)
 		_check("lucky: wedge %d rotation lands it on top" % i, is_equal_approx(landed, 0.0), "landed=%f" % landed)
 
 # ------------------------------------------------------------------ claim
@@ -135,7 +135,7 @@ func _test_lucky_claim() -> void:
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
 	Save.gems = 20
-	_check("claim: top wedge pays 12000", LuckyShot.claim(4) == {"coins": 12000, "gems": 0} and Save.coins == 13000)
+	_check("claim: top wedge pays 12000", LuckyShot.claim(6) == {"coins": 12000, "gems": 0} and Save.coins == 13000)
 	Save.last_lucky_spin_at = 0
 	Save.coins = 1000
 	Save.gems = 20

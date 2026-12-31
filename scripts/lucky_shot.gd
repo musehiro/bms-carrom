@@ -31,12 +31,19 @@ signal ad_requested
 # Never the reference's numbers. Gems are the scarce free earn.
 # Dec 12 (boss): free gems 15-20/month. Gem wedge (2 gems) lands
 # ~1 spin in 5, daily spin => ~18 gems/month. Coins small, sure.
+# Dec 31 (user screenshot): his wheel art has TEN wedges — every
+# wedge carries a prize, no empty segments. Gem wedge stays 1-in-10.
 const REWARDS := [
 	{"coins": 2000, "gems": 0},
 	{"coins": 0, "gems": 2},
 	{"coins": 5000, "gems": 0},
+	{"coins": 1000, "gems": 0},
 	{"coins": 8000, "gems": 0},
+	{"coins": 3000, "gems": 0},
 	{"coins": 12000, "gems": 0},
+	{"coins": 1500, "gems": 0},
+	{"coins": 6000, "gems": 0},
+	{"coins": 4000, "gems": 0},
 ]
 const COOLDOWN_SECONDS := 86400 # one free shot per 24 h
 const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge
@@ -45,8 +52,21 @@ const SPIN_TURNS := 5 # full turns before the wheel settles on its wedge
 ## values, a gold rim and a hub. No copied art, no textures.
 class WheelView:
 	extends Control
-	const STEP := TAU / 5.0
-	const ICONS := ["coins", "gem", "bag", "chest", "gems"]
+	const STEP := TAU / 10.0
+	# Preloaded (never load() inside _draw — Dec 31 white boxes on
+	# bag/chest/gems segments on device).
+	const ICON_TEX := [
+		preload("res://art/wheel_user/coins.png"),
+		preload("res://art/wheel_user/gem.png"),
+		preload("res://art/wheel_user/bag.png"),
+		preload("res://art/wheel_user/coins.png"),
+		preload("res://art/wheel_user/chest.png"),
+		preload("res://art/wheel_user/coins.png"),
+		preload("res://art/wheel_user/gems.png"),
+		preload("res://art/wheel_user/coins.png"),
+		preload("res://art/wheel_user/bag.png"),
+		preload("res://art/wheel_user/coins.png"),
+	]
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 	func _notification(what: int) -> void:
@@ -60,15 +80,15 @@ class WheelView:
 		draw_texture_rect(preload("res://art/wheel_user/wheel.png"), Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false)
 		for i in range(LuckyShot.REWARDS.size()):
 			var am := -PI / 2.0 + (i + 0.5) * STEP
-			var tp := c + Vector2(cos(am), sin(am)) * r * 0.66
-			var icon: Texture2D = load("res://art/wheel_user/%s.png" % ICONS[i])
-			var isz := r * 0.34
+			var tp := c + Vector2(cos(am), sin(am)) * r * 0.68
+			var icon: Texture2D = ICON_TEX[i]
+			var isz := r * 0.26
 			draw_set_transform(tp, -rotation, Vector2.ONE)
 			draw_texture_rect(icon, Rect2(-isz/2, -isz/2 - 14, isz, isz), false)
-			var txt := LuckyShot.prize_text(LuckyShot.REWARDS[i])
-			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
-			draw_string_outline(font, Vector2(-w/2, isz/2 + 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 6, Color(0.14,0.04,0.01,0.95))
-			draw_string(font, Vector2(-w/2, isz/2 + 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, Color.WHITE)
+			var txt := LuckyShot.prize_text(LuckyShot.REWARDS[i]).replace(" COINS", "")
+			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x
+			draw_string_outline(font, Vector2(-w/2, isz/2 + 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, 8, Color(0.14,0.04,0.01,0.98))
+			draw_string(font, Vector2(-w/2, isz/2 + 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, Color(1, 0.88, 0.45))
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # ------------------------------------------------------------ pure rules
@@ -101,7 +121,11 @@ static func reward_for_index(index: int) -> Dictionary:
 static func prize_text(prize: Dictionary) -> String:
 	if int(prize.get("gems", 0)) > 0:
 		return "%d GEMS" % int(prize["gems"])
-	return "%d COINS" % int(prize["coins"])
+	var n := int(prize["coins"])
+	var txt := str(n)
+	if n >= 1000:
+		txt = "%d,%03d" % [n / 1000, n % 1000]
+	return "%s COINS" % txt
 
 ## HH:MM:SS for a countdown (same shape as the home tile countdown).
 static func format_countdown(total_sec: int) -> String:

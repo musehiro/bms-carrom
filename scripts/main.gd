@@ -252,7 +252,9 @@ func _ready() -> void:
 	# still gets the entry choice as an overlay ON home, and
 	# an expired session gets the re-sign-in overlay on home.
 	_show_home()
-	preload("res://scripts/update_check.gd").new().check(self)
+	# Dec 31 (user): NO update popup before login — the check runs
+	# only after sign-in/entry completes (_check_update_after_login),
+	# and only when a genuinely newer build is published.
 	if Save.session_refresh_token == "" and EntryScreen.needs_entry_screen():
 		_log_launch("fresh: home first, then entry overlay")
 		_show_entry()
@@ -341,6 +343,13 @@ func _log_launch(step: String) -> void:
 ## Dec 16: sign-in work behind the already-showing home.
 ## Fire-and-forget from _ready; never blocks or replaces home
 ## except the expired-session re-sign-in overlay.
+var _update_checked := false
+func _check_update_after_login() -> void:
+	if _update_checked:
+		return
+	_update_checked = true
+	preload("res://scripts/update_check.gd").new().check(self)
+
 func _launch_background() -> void:
 	if Save.session_refresh_token != "":
 		await Accounts.restore_session()
@@ -352,6 +361,7 @@ func _launch_background() -> void:
 		if not bool(anon.get("ok", false)):
 			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
 	Friends.start_listening()
+	_check_update_after_login()
 	_log_launch("background sign-in done")
 	_log_memory("after login") # Dec 22 v14.24 Gemini checkpoint
 
@@ -941,6 +951,7 @@ func _on_entry_google_signed_in() -> void:
 ## the name is claimed now, so home must NOT re-open the sheet for
 ## it — then home.
 func _finish_entry_to_home() -> void:
+	_check_update_after_login()
 	Accounts.link_name_suggestion = ""
 	_name_sheet_entry_flow = false
 	Save.entry_choice_made = true

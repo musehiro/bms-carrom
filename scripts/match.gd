@@ -907,7 +907,6 @@ func setup(p_mode: String, p_difficulty: int, p_table: int, p_opp_name: String, 
 	_shot_counter = 0
 	opponent_identity = p_identity
 	opponent_is_matchmaking_bot = bool(p_identity.get("is_matchmaking_bot", false))
-	_lose_delay_done = false
 	opponent_world_rank = int(p_identity.get("world_rank", 0))
 	opponent_board = String(p_identity.get("board", ""))
 	opponent_puck = String(p_identity.get("puck", ""))

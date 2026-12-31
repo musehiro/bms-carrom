@@ -5,8 +5,8 @@ extends Node
 ## Bump MY_VERSION_CODE with export_presets version/code each build,
 ## and publish carrom-version.json with the same numbers.
 
-const MY_VERSION_CODE := 173
-const MY_VERSION_NAME := "14.33"
+const MY_VERSION_CODE := 181
+const MY_VERSION_NAME := "14.41"
 const VERSION_URL := "https://buddhikabms.github.io/carrom-version.json"
 
 var _done := false
