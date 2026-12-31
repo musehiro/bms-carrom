@@ -209,6 +209,10 @@ func _test_launch_path() -> void:
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main != null and _main._entry != null, 10.0)
 	_check("startup: entry screen is reached (no exit, no blank screen)", entry_ok)
 	_check("startup: home IS shown before the player chooses (entry overlays it)", _main._home != null)
+	# Dec 31 regression: home builds a frame later (transition
+	# wait) — it must never land ON TOP of the login window.
+	await _frames(5)
+	_check("startup: login window stays ON TOP of home", _main._entry != null and _main._home != null and _main._entry.get_index() > _main._home.get_index() and not _main._home.visible)
 	_check("startup: the entry screen is the ONLY login screen", entry_ok)
 	_check("startup: the launch watchdog did not have to fire", not _main._launch_watchdog_fired)
 	if entry_ok:

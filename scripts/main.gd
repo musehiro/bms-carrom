@@ -298,7 +298,12 @@ func _ready() -> void:
 	# the background while home is already up; a fresh install
 	# still gets the entry choice as an overlay ON home, and
 	# an expired session gets the re-sign-in overlay on home.
-	_show_home()
+	# Dec 31 login-window fix: _show_home() now waits a frame
+	# when replacing a screen (all-screens audit). It MUST finish
+	# before the entry overlay is added — un-awaited, home built
+	# itself a frame later ON TOP of the Gmail login window, so
+	# the player entered with no login at all.
+	await _show_home()
 	# Dec 31 (user): NO update popup before login — the check runs
 	# only after sign-in/entry completes (_check_update_after_login),
 	# and only when a genuinely newer build is published.
@@ -1698,6 +1703,15 @@ func _show_home() -> void:
 		return
 	_home = preload("res://scripts/home_dec11.gd").new()
 	add_child(_home)
+	# Dec 31 login-window fix (belt + braces): if the entry /
+	# Gmail login overlay was mounted while this home build was
+	# waiting its transition frame, home goes UNDER it, hidden
+	# and disabled — never on top covering the login window.
+	# Entry dismissal restores home visible + inherit.
+	if _entry != null and is_instance_valid(_entry):
+		move_child(_home, _entry.get_index())
+		_home.visible = false
+		_home.process_mode = Node.PROCESS_MODE_DISABLED
 	_log_launch("home shown")
 	# v12 home redesign: the five big mode buttons go straight into
 	# their flows — no Play step (Play page removed Dec 15).
