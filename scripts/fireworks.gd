@@ -38,7 +38,7 @@ func _ready() -> void:
 	set_process(false)
 
 func start_celebration() -> void:
-	_bursts_left = BURST_COUNT
+	_bursts_left = 2 if QualityManager.tier == "minimal" else 3 if QualityManager.tier == "low" else BURST_COUNT
 	_burst_accum = 0.0
 	_spawn_burst()
 	set_process(true)

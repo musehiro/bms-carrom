@@ -169,18 +169,17 @@ func set_preload_policy(minimal: bool) -> void:
 ## interstitial's RAM for the board (rewarded kept for result).
 func on_match_started() -> void:
 	_match_active = true
-	if _preload_minimal and _preloaded_interstitial != null:
-		_preloaded_interstitial.destroy()
-		_preloaded_interstitial = null
-		_preloaded_interstitial_at_msec = 0
+	if _preload_minimal: # Dec31: low+minimal, free BOTH cached ads for match
+		if _preloaded_interstitial != null:
+			_preloaded_interstitial.destroy(); _preloaded_interstitial = null; _preloaded_interstitial_at_msec = 0
+		if _preloaded_rewarded != null:
+			_preloaded_rewarded.destroy(); _preloaded_rewarded = null; _preloaded_rewarded_at_msec = 0
 
 ## Dec 23: match over (result window). Unblocks preloads and
 ## flushes anything deferred during the match.
 func on_match_ended() -> void:
 	_match_active = false
-	if _preload_deferred:
-		_preload_deferred = false
-		preload_ads()
+	_preload_deferred = false # Dec31: never flush ad load into result peak
 
 ## Drop cached preloads past the max age (destroy + forget), so
 ## the next round reloads fresh instead of showing a stale ad.
@@ -424,6 +423,8 @@ func _forced_ads_allowed() -> bool:
 ## "AD / Sponsored" placeholder visible, so the layout never has a
 ## hole — a labelled placeholder, never a fake ad.
 func show_match_banner() -> bool:
+	if _preload_minimal:
+		return false # Dec31: no native banner during play on 4GB/1GB
 	if not _forced_ads_allowed():
 		return false
 	# Dec 19 night crash-again (user v14.7: board shown, then the

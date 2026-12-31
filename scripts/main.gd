@@ -432,7 +432,7 @@ func _release_preload_for_match() -> void:
 	if _preload == null:
 		return
 	_preload.release_except(_next_match_preload_paths())
-	Engine.max_fps = 60 # Dec 22: menus cap at 30 on minimal tier; a match always gets 60
+	Engine.max_fps = 30 if _ram_tier() != "full" else 60 # Dec31: 4GB/1GB match 30fps, less heat/RAM pressure
 	_log_memory("match entry")
 
 ## Dec 22 crash/RAM audit: physical-RAM tier, same thresholds
@@ -1356,10 +1356,12 @@ func _on_match_exit_to_home() -> void:
 	# interstitial are instant from cache. Guarded: only while
 	# this result flow is still the live one and no new match
 	# has started. preload_ads dedupes cached/loading formats.
-	get_tree().create_timer(2.5).timeout.connect(func() -> void:
-		if _match == null and _winlose_flow == flow \
-				and is_instance_valid(flow):
-			Ads.preload_ads())
+	# Dec31 crash: NO ad preload on result for low/minimal (4GB/1GB);
+	# native ad load on top of win art was the exit peak. Full only, delayed.
+	if _ram_tier() == "full":
+		get_tree().create_timer(4.0).timeout.connect(func() -> void:
+			if _match == null and _winlose_flow == flow and is_instance_valid(flow):
+				Ads.preload_ads())
 	flow.ad_requested.connect(func(kind: String) -> void:
 		# Dec 16 (user): "extra"/"small" = optional rewarded ad on
 		# the Win/Lose window (credit handled in _on_rewarded_earned,
@@ -1423,7 +1425,12 @@ func _on_match_exit_to_home() -> void:
 	# (memory peak) and is the 4P-win freeze/exit suspect. Ads
 	# load lazily on the explicit WATCH AD / exit tap only
 	# (single-flight in ads.gd); home preload already warmed SDK.
-	flow.show_banner()
+	# Dec31: let queue_free'd match actually free + drop preload pins
+	# BEFORE win art loads (same-frame peak killed 4GB at win window).
+	if _preload != null:
+		_preload.release_except([])
+	Engine.max_fps = 30 if _ram_tier() != "full" else 60
+	flow.show_banner.call_deferred()
 
 func _show_coin_rewards(pot: int) -> void:
 	_coin_rewards = CoinRewardsPopup.new()

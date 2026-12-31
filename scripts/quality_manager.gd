@@ -35,9 +35,9 @@ static func tier_for_ram(physical_bytes: int) -> String:
 static func particle_amount(count: int) -> int:
 	match tier:
 		"minimal":
-			return maxi(4, int(round(count * 0.35)))
+			return maxi(4, int(round(count * 0.25)))
 		"low":
-			return maxi(4, int(round(count * 0.6)))
+			return maxi(4, int(round(count * 0.45)))
 		_:
 			return count
 
@@ -55,7 +55,7 @@ func _ready() -> void:
 		# Render at 0.85x: smaller framebuffer + less fill on the
 		# weakest GPUs; layout/input are engine-scaled, look on
 		# normal phones is unchanged (factor stays 1.0 there).
-		get_window().content_scale_factor = 0.85
+		get_window().content_scale_factor = 0.75 if tier == "minimal" else 0.85 # Dec31 1GB/4GB crash
 	print("[QUALITY] tier=%s ram=%dMB max_physics_steps=%d" % [
 		tier, ram_mb, Engine.max_physics_steps_per_frame])
 

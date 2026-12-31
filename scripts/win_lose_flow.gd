@@ -806,7 +806,7 @@ func _show_win_banner() -> void:
 		_play("coin_drop")
 		_trophy_pulse(trophy))
 	# Twinkling sparkle stars around trophy (shimmer/sparkle Dec 14).
-	for i in range(14):
+	for i in range(0 if QualityManager.tier == "minimal" else 6 if QualityManager.tier == "low" else 14):
 		var sp := _text("✦", Vector2(s.x * (0.10 + 0.80 * fmod(float(i) * 0.37, 1.0)),
 			s.y * (0.05 + 0.42 * fmod(float(i) * 0.53, 1.0))),
 			int(26.0 * u) + 8, Color(1, 0.85, 0.35), 72.0)
@@ -1012,6 +1012,8 @@ func _banner_home() -> void:
 	request_exit()
 
 func _confetti() -> void:
+	if QualityManager.tier == "minimal":
+		return # Dec31 1GB
 	var p := CPUParticles2D.new()
 	var s := get_viewport_rect().size
 	p.position = Vector2(s.x * 0.5, -20)
