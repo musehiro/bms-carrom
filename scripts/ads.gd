@@ -255,7 +255,13 @@ func warm_up() -> void:
 ## once. Called deferred after home is visible, and again when
 ## the Win/Lose window or the shop opens — never on the startup
 ## path. No-op off Android. Safe to call repeatedly.
+func drop_preloads() -> void: # Dec31 login: free cached ads for Google sheet
+	_preload_deferred=false
+	if _preloaded_rewarded != null: _preloaded_rewarded.destroy(); _preloaded_rewarded=null; _preloaded_rewarded_at_msec=0
+	if _preloaded_interstitial != null: _preloaded_interstitial.destroy(); _preloaded_interstitial=null; _preloaded_interstitial_at_msec=0
+
 func preload_ads() -> void:
+	if Accounts.is_login_pending(): return # Dec31: never load ads during login
 	# Dec 23: never heavy-load a native ad mid-match (slot-settle
 	# / shop paths could reach here during play) — defer; match
 	# end flushes it. Only what is visible runs.
@@ -267,6 +273,7 @@ func preload_ads() -> void:
 	_preload_ads_round()
 
 func _preload_ads_round() -> void:
+	if Accounts.is_login_pending(): return
 	if _match_active:
 		_preload_deferred = true
 		return
@@ -296,7 +303,7 @@ func _preload_ads_round() -> void:
 			_on_preload_rewarded_failed(e, token)
 		RewardedAdLoader.new().load(AdsConfig.REWARDED_UNIT_ID, AdRequest.new(), cb)
 		return
-	if _preloaded_interstitial == null and _interstitial_ad == null \
+	if not _preload_minimal and _preloaded_interstitial == null and _interstitial_ad == null \
 			and not _preload_interstitial_loading and not bool(_preload_attempted["interstitial"]):
 		_preload_attempted["interstitial"] = true
 		_preload_interstitial_loading = true

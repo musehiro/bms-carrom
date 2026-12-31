@@ -262,7 +262,12 @@ func _ready() -> void:
 func _start_launch_preload() -> void:
 	if _preload == null:
 		_preload = ThreadedPreload.new()
-		_preload.request(LAUNCH_PRELOAD)
+		# Dec31 login crash: 4GB/1GB pin ONLY login art at launch;
+		# home bgs load when home actually shows, not under login.
+		if _ram_tier() != "full":
+			_preload.request(LAUNCH_PRELOAD.slice(1, 6))
+		else:
+			_preload.request(LAUNCH_PRELOAD)
 
 ## Core wiring (styling, signal connects) — runs AFTER the
 ## splash video, before home is built. Once only.
@@ -511,6 +516,7 @@ func _process(delta: float) -> void:
 		if Accounts.is_login_pending():
 			if not _preload_released_for_login:
 				_preload_released_for_login = true
+				Ads.drop_preloads() # Dec31: cached ads freed before Google sheet peak
 				if _preload != null:
 					_preload.release_except([])
 		elif _preload_released_for_login:
@@ -1552,8 +1558,8 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 	if _ads_preload_timer_pending:
 		return
 	_ads_preload_timer_pending = true
-	Ads.set_preload_policy(_ram_tier() == "minimal")
-	var delay := 5.0 if retry else (6.0 if _ram_tier() != "full" else 3.0)
+	Ads.set_preload_policy(_ram_tier() != "full") # Dec31 4GB+1GB rewarded-only preload
+	var delay := 5.0 if retry else (15.0 if _ram_tier() != "full" else 3.0) # Dec31 login peak: ads wait 15s settled home
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_ads_preload_timer_pending = false
 		if _entry != null or _match != null or Accounts.is_login_pending():
@@ -1678,7 +1684,7 @@ func _show_home() -> void:
 	# Dec 22: minimal-RAM phones render menus at 30 fps (half
 	# the GPU/power draw); matches restore 60 in
 	# _release_preload_for_match.
-	Engine.max_fps = 30 if _ram_tier() == "minimal" else 60
+	Engine.max_fps = 30 if _ram_tier() != "full" else 60 # Dec31 menus 30fps 4GB/1GB
 	_log_memory("home")
 	# v10.5 lazy Ads init (Dec 7): NO Ads init on home, ever. The
 	# old deferred warm_up still ran MobileAds.initialize() — a
