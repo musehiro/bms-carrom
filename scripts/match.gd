@@ -3611,32 +3611,89 @@ func _cancel_unstarted_match() -> void:
 	pop["close"].pressed.connect(func() -> void: exit_to_home.emit())
 	home.pressed.connect(func() -> void: exit_to_home.emit())
 
-var _lose_delay_done := false
+var _score_hold_done := false
+var _final_score_panel: PanelContainer = null
+
+## Dec 31 (user): when the match ends, stay on the finished board
+## (pieces where they lie) and show BOTH players' scores in the
+## centre of the board for 2 seconds, THEN leave to the result
+## page. Scores use the same shared rules_state formula as the
+## live HUD (coins pocketed + points), so both phones agree.
+func _show_final_scores_centre() -> void:
+	if _final_score_panel != null and is_instance_valid(_final_score_panel):
+		return
+	var my_team := CarromRules.team_of(rules_state, local_seat)
+	var opp_seat := (local_seat + 1) % maxi(player_count, 2)
+	var pocketed: Array = rules_state.get("pocketed", [0, 0])
+	var my_coins := int(pocketed[my_team]) if pocketed.size() > my_team else 0
+	var opp_coins := int(pocketed[1 - my_team]) if pocketed.size() > 1 - my_team else 0
+	var coin_word := "pieces" if _is_freestyle() else "coins"
+	var my_name := Save.player_name if player_count != 4 else "Your Team"
+	var opp_name := opponent_name if player_count != 4 else "Opponents"
+	var panel := PanelContainer.new()
+	panel.name = "FinalScoreCentre"
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.16, 0.02, 0.05, 0.94)
+	style.border_color = UiKit.GOLD
+	style.set_border_width_all(4)
+	style.set_corner_radius_all(28)
+	style.set_content_margin_all(28)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.custom_minimum_size = Vector2(580, 250)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var centre := _to_screen_pos(CarromPhysics.BOARD_CENTER)
+	panel.position = centre - Vector2(290, 125)
+	panel.size = Vector2(580, 250)
+	var box := VBoxContainer.new()
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 10)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(box)
+	var title := Label.new()
+	title.text = "FINAL SCORE"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 34)
+	title.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
+	box.add_child(title)
+	var line := Label.new()
+	line.text = "%s   %d %s · %d pts\n%s   %d %s · %d pts" % [
+		my_name, my_coins, coin_word, MatchPoints.points_for_seat(rules_state, local_seat),
+		opp_name, opp_coins, coin_word, MatchPoints.points_for_seat(rules_state, opp_seat)]
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.add_theme_font_size_override("font_size", 32)
+	line.add_theme_color_override("font_color", Color.WHITE)
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(line)
+	_hud.add_child(panel)
+	_final_score_panel = panel
+
 func _show_result() -> void:
 	if result_shown:
 		return
-	# Dec 17 (user phone test): losing jumped straight to the Lose
-	# page. Hold the finished board for 1 second after a loss so
-	# the player sees the last pocket settle, THEN show the page.
-	# result_shown blocks duplicates during the hold; the timer
-	# re-enters once. Wins/draws/phantom cancels are untouched.
-	if not _lose_delay_done and int(rules_state.get("winner", -1)) >= 0 \
-			and CarromRules.team_of(rules_state, int(rules_state["winner"])) != CarromRules.team_of(rules_state, local_seat) \
-			and not (mode == "online" and not _any_real_shot):
-		_lose_delay_done = true
+	# Dec 31 (user): EVERY finished match (win, loss or draw) holds
+	# the finished board for 2 seconds with both scores shown in
+	# the board centre, then leaves to the result page. A match
+	# that never started (online, no real shot) cancels at once —
+	# there is no score to show. result_shown blocks duplicates
+	# during the hold; the timer re-enters once.
+	if not _score_hold_done and not (mode == "online" and not _any_real_shot):
+		_score_hold_done = true
 		result_shown = true
 		phase = "over"
-		# Dec 18 check-everything: the match is finished and the
-		# stake settled NOW, not after the hold — clear the
-		# unsettled record and take the HUD/banner down at once
-		# (board stays visible for the hold; a kill during the
-		# hold must not refund a lost stake at next launch).
+		# The match is finished and the stake settled NOW, not
+		# after the hold — clear the unsettled record and take
+		# the HUD/banner down at once (board + pieces stay
+		# visible for the hold; a kill during the hold must not
+		# refund a settled stake at next launch).
 		Save.pending_stake = 0
 		_hide_match_banner()
 		_hide_match_hud()
-		_show_message("Opponent wins — result in a moment…", 1.0)
-		get_tree().create_timer(1.0).timeout.connect(func() -> void:
+		_show_final_scores_centre()
+		get_tree().create_timer(2.0).timeout.connect(func() -> void:
 			if is_instance_valid(self):
+				if _final_score_panel != null and is_instance_valid(_final_score_panel):
+					_final_score_panel.queue_free()
+				_final_score_panel = null
 				result_shown = false
 				_show_result())
 		return
