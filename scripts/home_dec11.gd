@@ -122,7 +122,7 @@ func _ready() -> void:
 	_u("equip", Rect2(5, 460, 130, 145), "nav_equipment")
 	_u("friends", Rect2(5, 620, 130, 145), "nav_friends")
 	_u("leader", Rect2(5, 780, 130, 145), "nav_leaderboard")
-	_u("wheel", Rect2(706, 300, 130, 145), "chests_chosen")
+	_u("wheel", Rect2(706, 300, 130, 145), "lucky_shot_chosen") # Dec31: wheel opens Lucky Shot spin, NOT Victory Chests
 	_u("chest", Rect2(706, 460, 130, 145), "chests_chosen")
 	_u("mail", Rect2(706, 620, 130, 145), "mail_chosen")
 	_u("settings", Rect2(706, 780, 130, 145), "_settings")

@@ -130,8 +130,8 @@ static func reward_for_index(index: int) -> Dictionary:
 ## Display text for one prize: "◉ 150" for coins, "◆ 5" for gems.
 static func prize_text(prize: Dictionary) -> String:
 	if int(prize.get("gems", 0)) > 0:
-		return "◆ %d" % int(prize["gems"])
-	return "◉ %d" % int(prize["coins"])
+		return "%d GEMS" % int(prize["gems"])
+	return "%d COINS" % int(prize["coins"])
 
 ## HH:MM:SS for a countdown (same shape as the home tile countdown).
 static func format_countdown(total_sec: int) -> String:
@@ -191,7 +191,7 @@ func setup() -> void:
 	panel.add_child(box)
 	# v10.1: the wheel screen carries the shared orange ribbon header.
 	box.add_child(UiKit.ribbon_header("Lucky Shot", 34))
-	var sub := UiKit.body_label("One free spin every day — real coins and gems, no ad needed.", 20)
+	var sub := UiKit.body_label("One free spin every day! Win COINS or 2 GEMS. Gems also come on Daily Bonus day 5.", 20)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(sub)
