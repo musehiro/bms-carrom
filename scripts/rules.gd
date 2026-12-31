@@ -167,6 +167,7 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 	# --- Queen pocketed this stroke -------------------------------------
 	# Disc Pool has no queen: this whole block is skipped there, so no
 	# queen event can ever fire in a Disc Pool match.
+	var queen_pending_cover: bool = has_queen(state) and state["queen"] == "pending" and int(state["queen_owner"]) == shooter # Dec31 cover-foul
 	var queen_covered_this_shot := false
 	var queen_ineligible := false # Law 95a/95b/95d: queen back + lose turn
 	if queen_pocketed and has_queen(state):
@@ -234,7 +235,7 @@ static func resolve_shot(state: Dictionary, pocketed_kinds: Array, striker_pocke
 			lose_reason = "both_last_striker_queen_mine" if team_of(state, int(state["queen_owner"])) == team else "both_last_striker_queen_theirs"
 		elif own_last and opp_last:
 			lose_reason = "both_last_striker_queen_on_board" # 105 + striker
-		elif own_last and not opp_last and (state["queen"] == "board" or state["queen"] == "returned"):
+		elif own_last and not opp_last and not queen_pending_cover and (state["queen"] == "board" or state["queen"] == "returned"): # Dec31: cover foul -> white+queen return, no board loss
 			lose_reason = "last_coin_striker_queen_on_board" # Law 108
 		if lose_reason != "":
 			state["over"] = true

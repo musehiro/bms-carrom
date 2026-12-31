@@ -205,5 +205,10 @@ func _ready() -> void:
 	for k in snap:
 		Save.set(k, snap[k])
 	Save.save()
+	# Dec31: only white left, queen pending, cover white+striker -> white+queen return, no loss
+	s = CarromRules.fresh_state(0)
+	s["pocketed"] = [8, 3]; s["queen"] = "pending"; s["queen_owner"] = 0
+	var rq := CarromRules.resolve_shot(s, ["white"], true)
+	_check("cover foul last white: queen+white return, not over", not bool(s["over"]) and String(s["queen"]) == "returned" and int(s["pocketed"][0]) == 8 and _has(rq, "coins_returned") and _has(rq, "queen_returned"), str(s))
 	print("RESULT: %d/%d PASS" % [_pass, _pass + _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
