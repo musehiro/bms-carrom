@@ -1,0 +1,58 @@
+extends Node
+## Dec 31 all-screens crash audit verify: staggered budgeted
+## preload, every screen warmed, frame-separated transitions,
+## no tap-frame ad load, version constants in sync.
+## godot --headless --path . res://tests/dec31_all_screens_crash_verify.tscn
+var _pass := 0
+var _fail := 0
+
+func _check(nm: String, ok: bool, detail: String = "") -> void:
+	if ok:
+		_pass += 1
+		print("PASS: ", nm)
+	else:
+		_fail += 1
+		print("FAIL: ", nm, " ", detail)
+
+func _read(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_as_text() if f != null else ""
+
+func _ready() -> void:
+	var main_src := _read("res://scripts/main.gd")
+	var tp_src := _read("res://scripts/threaded_preload.gd")
+	var shop_src := _read("res://scripts/shop_dec12.gd")
+	_check("staggered queue", tp_src.contains("_queue") and tp_src.contains("_max_inflight"))
+	_check("lru budget", tp_src.contains("_enforce_budget") and tp_src.contains("_budget_bytes"))
+	_check("tier limits wired", main_src.contains("set_limits(1, 12)") and main_src.contains("set_limits(1, 20)"))
+	for art in ["wheel_user/wheel.png", "shop_mine/coins_big.png",
+			"profile_user/velvet.png", "pass_user/bg.jpg",
+			"world_tour/scene_sunset.jpg", "vs_user/vs_emblem.png",
+			"win_user/bg.jpg", "lose_user/bg.jpg",
+			"stages_dec16/frame.png", "home_user/leader.png"]:
+		_check("warmed " + art, main_src.contains(art))
+	_check("ads wait for art queue", main_src.contains("not _preload.is_done()"))
+	_check("transition helper", main_src.contains("func _await_transition()"))
+	_check("transitions separated", main_src.count("await _await_transition()") >= 12,
+		str(main_src.count("await _await_transition()")))
+	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
+	var presets := _read("res://export_presets.cfg")
+	var upd := _read("res://scripts/update_check.gd")
+	_check("version sync 14.43/183", presets.contains("version/code=183")
+		and presets.contains("version/name=\"14.43\"")
+		and upd.contains("MY_VERSION_CODE := 183"))
+	# Behaviour: queue drains one at a time, budget evicts.
+	var tp = load("res://scripts/threaded_preload.gd").new()
+	tp.set_limits(1, 4)
+	tp.request(["res://art/wheel_user/wheel.png",
+		"res://art/win_user/bg.jpg", "res://art/lose_user/bg.jpg"])
+	var guard := 0
+	while not tp.is_done() and guard < 600:
+		tp.poll()
+		guard += 1
+		await get_tree().process_frame
+	_check("queue drains", tp.is_done(), str(tp.pending_count()))
+	_check("budget enforced", tp.cached_bytes() <= 4 * 1024 * 1024 + 1024 * 1024,
+		str(tp.cached_bytes()))
+	print("RESULT %d/%d" % [_pass, _pass + _fail])
+	get_tree().quit(0 if _fail == 0 else 1)

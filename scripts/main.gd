@@ -37,33 +37,11 @@ const LAUNCH_PRELOAD := [
 ## frames/backgrounds only — grid thumbnails stay lazy
 ## (freeze-safe RAM), equipment cards now build chunked.
 const PAGE_PRELOAD := [
-	"res://art/stages_dec16/frame.png",
-	"res://art/stages_dec16/coins.png",
-	"res://art/stages_dec16/ticket.png",
-	"res://art/pass_user/bg.jpg",
-	"res://art/pass_user/row.png",
-	"res://art/world_tour/frame_tall.png",
-	"res://art/profile_user/velvet.png",
-	"res://art/profile_user/window_frame.png",
-	"res://art/shop_mine/coins_big.png",
-	"res://art/shop_mine/gems_big.png",
-	"res://art/shop_mine/coins_small.png",
-	"res://art/shop_mine/gems_small.png",
-	"res://art/home_user/chest.png",
-	"res://art/royal/powers/time.png",
-	# Dec 22 crash/RAM audit: card_frame/panel_tall are already
-	# resident as royal_ui consts, and striker/puck art loads
-	# lazily on the equipment page / match entry (ETC2 now) —
-	# pinning copies here only held RAM for the whole session.
-	# Dec 19 lag/crash fix: match-entry art. The gameplay
-	# backdrop was preload()ed inside MatchScreen._ready and the
-	# 1440px board load()ed synchronously there — decode on the
-	# tap that enters the match. Warm them on loader threads
-	# while home is up instead (equipped board/striker are added
-	# dynamically at the request site below).
-	"res://art/royal/gameplay_bg.jpg",
-	# Dec31 wheel-click exit: wheel art warmed on loader threads
-	# while home idles, never decoded on the tap.
+	# Dec 31 all-screens audit, priority order (one load at a
+	# time on 4GB/1GB, LRU-budgeted pins — threaded_preload.gd):
+	# home overlays/icons first, then every page one tap away,
+	# then VS/result art. Grid thumbnails (20 boards/strikers/
+	# pucks, 80 avatars) stay lazy/chunked by design.
 	"res://art/wheel_user/wheel.png",
 	"res://art/wheel_user/spin.png",
 	"res://art/wheel_user/pointer.png",
@@ -72,6 +50,65 @@ const PAGE_PRELOAD := [
 	"res://art/wheel_user/bag.png",
 	"res://art/wheel_user/chest.png",
 	"res://art/wheel_user/gems.png",
+	"res://art/home_user/chest.png",
+	"res://art/royal/vs_chest.png",
+	"res://art/world_tour/banner_title.png",
+	"res://art/world_tour/lock_gold.png",
+	# Shop + equipment first frame
+	"res://art/shop_mine/coins_big.png",
+	"res://art/shop_mine/gems_big.png",
+	"res://art/shop_mine/coins_small.png",
+	"res://art/shop_mine/gems_small.png",
+	"res://art/royal/powers/time.png",
+	"res://art/strikers20c/striker01.png",
+	"res://art/pucks20c/set03.png",
+	# Profile first frame
+	"res://art/profile_user/back_btn.png",
+	"res://art/profile_user/velvet.png",
+	"res://art/profile_user/window_frame.png",
+	"res://art/profile_user/tab_gold.png",
+	"res://art/profile_user/tab_maroon.png",
+	"res://art/profile_user/card_velvet.png",
+	"res://art/profile_user/avatar_frame.png",
+	"res://art/profile_user/icon_coin.png",
+	"res://art/profile_user/icon_gem.png",
+	# Stage carousel + bot choice
+	"res://art/stages_dec16/frame.png",
+	"res://art/stages_dec16/coins.png",
+	"res://art/stages_dec16/ticket.png",
+	"res://art/home_user/bot.png",
+	# BMS Pass
+	"res://art/pass_user/bg.jpg",
+	"res://art/pass_user/row.png",
+	"res://art/pass_user/claim.png",
+	"res://art/pass_user/medal.png",
+	"res://art/pass_user/trophy.png",
+	"res://art/pass_user/locked.png",
+	"res://art/pass_user/progress.png",
+	# World Tour select
+	"res://art/world_tour/frame_tall.png",
+	"res://art/world_tour/banner_back.png",
+	"res://art/world_tour/entry_pill.png",
+	"res://art/world_tour/scene_sunset.jpg",
+	"res://art/world_tour/scene_harbour.jpg",
+	"res://art/world_tour/scene_palm.jpg",
+	"res://art/world_tour/scene_mountain.jpg",
+	# Friends / leaderboard
+	"res://art/home_user/leader.png",
+	"res://art/home_user/friends.png",
+	# VS pairing / lobby
+	"res://art/vs_user/vs_emblem.png",
+	"res://art/vs_user/vs_board.png",
+	"res://art/royal/banner_red.png",
+	# Match + result (win/lose/coin rewards)
+	"res://art/royal/gameplay_bg.jpg",
+	"res://art/win_user/bg.jpg",
+	"res://art/lose_user/bg.jpg",
+	"res://art/win_user/trophy.png",
+	"res://art/win_user/watch_ad_v3.png",
+	"res://art/win_user/btn_gold.png",
+	"res://art/lose_user/btn_red.png",
+	"res://art/winlose_dec12/coin-rewards-panel.png",
 ]
 var _preload = null
 var _preload_released_for_match := false # Dec 19 night crash-again
@@ -274,6 +311,12 @@ func _ready() -> void:
 func _start_launch_preload() -> void:
 	if _preload == null:
 		_preload = ThreadedPreload.new()
+		# Dec31 all-screens audit: one decode at a time +
+		# LRU pin budget on 4GB/1GB (threaded_preload.gd).
+		match _ram_tier():
+			"minimal": _preload.set_limits(1, 12)
+			"low": _preload.set_limits(1, 20)
+			_: _preload.set_limits(2, 48)
 		# Dec31 login crash: 4GB/1GB pin ONLY login art at launch;
 		# home bgs load when home actually shows, not under login.
 		if _ram_tier() != "full":
@@ -546,12 +589,9 @@ func _process(delta: float) -> void:
 			# 1 GB); other tiers re-warm pages + next match.
 			if _preload != null and _entry == null and _match == null \
 					and _home != null and is_instance_valid(_home):
-				if _ram_tier() != "full":
-					_preload.request(_next_match_preload_paths())
-				else:
-					var warm: Array = PAGE_PRELOAD.duplicate()
-					warm.append_array(_next_match_preload_paths())
-					_preload.request(warm)
+				var warm: Array = _next_match_preload_paths()
+				warm.append_array(PAGE_PRELOAD)
+				_preload.request(warm)
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
 	# showing entry screen is a VALID screen (the player is
@@ -732,6 +772,16 @@ func _input(event: InputEvent) -> void:
 	if Time.get_ticks_msec() < _nav_lock_until_msec:
 		if event is InputEventScreenTouch or event is InputEventMouseButton:
 			get_viewport().set_input_as_handled()
+
+## Dec31 all-screens audit: EVERY transition waits one frame
+## after _clear() so the old screen actually frees before the
+## new screen decodes its art — old+new textures together was
+## the peak on every tap, not just match entry. Returns false
+## when a newer transition already won.
+func _await_transition() -> bool:
+	var gen := _screen_gen
+	await get_tree().process_frame
+	return gen == _screen_gen and is_inside_tree()
 
 func _clear() -> void:
 	_screen_gen += 1
@@ -1110,6 +1160,8 @@ func _show_profile() -> void:
 	if _profile != null:
 		return
 	_clear()
+	if not await _await_transition():
+		return
 	_profile = ProfileScreen.new()
 	add_child(_profile)
 	_profile.closed.connect(_show_home)
@@ -1356,10 +1408,14 @@ func _on_match_exit_to_home() -> void:
 		opp = _match.opponent_name
 		credited = _match.last_result_credited
 		held = _match.last_result_held
+	var result_info: String = _match.last_result_info if _match else ""
 	_chest_just_awarded = false
 	if won:
 		_chest_just_awarded = Chests.award_win()
 	_clear()
+	# Dec31: match textures free BEFORE result art decodes.
+	if not await _await_transition():
+		return
 	var flow = preload("res://scripts/win_lose_flow.gd").new()
 	_winlose_flow = flow
 	flow.won = won
@@ -1373,7 +1429,7 @@ func _on_match_exit_to_home() -> void:
 	flow.win_gems = WinLoseFlow.gems_for_pot(pot) if won else 0
 	flow.chest_awarded = _chest_just_awarded
 	flow.entry_fee = stake
-	flow.result_info = _match.last_result_info if _match else ""
+	flow.result_info = result_info
 	flow.player_name = Save.player_name
 	flow.opponent_name = opp
 	add_child(flow)
@@ -1586,7 +1642,10 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 	var delay := 5.0 if retry else (15.0 if _ram_tier() != "full" else 3.0) # Dec31 login peak: ads wait 15s settled home
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_ads_preload_timer_pending = false
-		if _entry != null or _match != null or Accounts.is_login_pending():
+		if _entry != null or _match != null or Accounts.is_login_pending() \
+				or (_preload != null and not _preload.is_done()):
+			# Dec31: never stack a native ad load on background
+			# art decoding — wait until the queue drains.
 			_schedule_ads_preload(true)
 			return
 		if _home != null and is_instance_valid(_home):
@@ -1612,14 +1671,12 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 		if _preload == null or _match != null \
 				or _home != home_ref or not is_instance_valid(home_ref):
 			return
-		if _ram_tier() != "full":
-			var warm_low: Array = _next_match_preload_paths()
-			warm_low.append_array(PAGE_PRELOAD.slice(-8))
-			_preload.request(warm_low)
-		else:
-			var warm: Array = PAGE_PRELOAD.duplicate()
-			warm.append_array(_next_match_preload_paths())
-			_preload.request(warm))
+		# Dec31: EVERY tier warms EVERY screen, one load at
+		# a time under an LRU budget — background warming
+		# without a simultaneous-decode peak. Match art first.
+		var warm: Array = _next_match_preload_paths()
+		warm.append_array(PAGE_PRELOAD)
+		_preload.request(warm))
 
 func _show_home() -> void:
 	# v12.8 ROOT CAUSE of "hangs and suddenly exits when going
@@ -1631,7 +1688,14 @@ func _show_home() -> void:
 	# mid-use. Home shown = launch succeeded: disarm it forever.
 	_launch_started_msec = 0
 	_vs_cancelled_match_id = ""
+	var replacing := false
+	for c in get_children():
+		if c != _veil:
+			replacing = true
+			break
 	_clear()
+	if replacing and not await _await_transition():
+		return
 	_home = preload("res://scripts/home_dec11.gd").new()
 	add_child(_home)
 	_log_launch("home shown")
@@ -2209,6 +2273,8 @@ func _show_loading_then(title_text: String, sub_text: String, then: Callable) ->
 ## while the HUD still plainly reads BOT (Hard). Back -> Home.
 func _show_bot_choice() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	var choice := BotChoiceScreen.new()
 	add_child(choice)
 	choice.go_back.connect(_show_home)
@@ -2320,6 +2386,8 @@ func _on_tour_chosen() -> void:
 ## screen), then starts the tour match with the fee as the stake.
 func _show_tour_stage_select() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	_tour_stage_screen = TourStageSelectScreen.new()
 	add_child(_tour_stage_screen)
 	_tour_stage_screen.stage_chosen.connect(_on_tour_stage_chosen)
@@ -2335,6 +2403,8 @@ func _on_tour_stage_chosen(stage: Dictionary) -> void:
 ## v10-tourpass: mount the BMS Pass screen (FREE track only).
 func _show_bms_pass() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	_bms_pass_screen = BmsPassScreen.new()
 	add_child(_bms_pass_screen)
 	_bms_pass_screen.go_back.connect(_show_home)
@@ -2666,6 +2736,8 @@ func _show_stake_picker(on_confirm: Callable, note: String = "", title: String =
 
 func _open_nearby() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	_nearby = NearbyScreen.new()
 	add_child(_nearby)
 	_nearby.host_chosen.connect(func() -> void: _show_stake_picker(func(s: int) -> void: _start_lan_host(s), "Same-Wi-Fi match — the other phone joins from the NEARBY screen and must put in exactly the same stake as you. Winner takes the pot."))
@@ -2787,6 +2859,8 @@ func _join_lan_host(ip: String) -> void:
 
 func _open_shop_at(tab: String) -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	var shop = preload("res://scripts/shop_dec12.gd").new()
 	shop.start_tab = tab
 	add_child(shop)
@@ -2795,6 +2869,8 @@ func _open_shop_at(tab: String) -> void:
 ## v10: the Equipment screen (Strikers / Pucks / Trails / Pockets).
 func _open_equipment() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	_equipment = preload("res://scripts/equipment_dec12.gd").new()
 	add_child(_equipment)
 	_equipment.closed.connect(_show_home)
@@ -2803,6 +2879,8 @@ func _open_equipment() -> void:
 ## invite flow itself stays in _open_friends_invite.
 func _open_friends_page() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	var page = preload("res://scripts/friends_dec13.gd").new()
 	add_child(page)
 	page.closed.connect(_show_home)
@@ -2819,6 +2897,8 @@ func _open_friends_page() -> void:
 ## its button (lazy init, never at startup).
 func _open_leaderboard_page() -> void:
 	_clear()
+	if not await _await_transition():
+		return
 	var page = preload("res://scripts/leaderboard_dec13.gd").new()
 	add_child(page)
 	page.closed.connect(_show_home)
@@ -3253,6 +3333,8 @@ func _show_vs_search() -> void:
 	_searching_active = true
 	_search_mode = "internet"
 	_close_vs()
+	if not await _await_transition():
+		return
 	_vs = VsPairingScreen.new()
 	_vs.setup_search(Save.player_name, Save.level(), _search_players, _search_table, _search_game_mode, Save.world_rank)
 	if _search_tour_stage != "":
@@ -3665,6 +3747,8 @@ func _open_lobby(data: Dictionary) -> void:
 	_searching_active = false
 	_clear()
 	_lobby_data = data
+	if not await _await_transition():
+		return
 	_lobby = OnlineLobby.from_matched(data, Save.player_name, Save.level(), _search_stake)
 	_lobby_active = true
 	print("[MATCH] LOBBY_ACTIVE true (lobby opened match=%s)" % String(data.get("match_id", "?")))
