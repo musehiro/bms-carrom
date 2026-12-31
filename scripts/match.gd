@@ -2730,7 +2730,7 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 	# v8.5: the direction travels in the SENDER's frame — mirror it
 	# (2p online), so a shot aimed "up" from their bottom plays
 	# "down" from the top here.
-	# Dec 17 powers: the peer's armed power rides the shot ("pwr") so
+	# Dec31: powers visible ONLY to owner — peer effect syncs silently, no Rival message. Peer power rides shot ("pwr") so
 	# both phones resolve the same stroke — Magnet pulls in the
 	# replay, Shield guards their cover in the rules, Freeze lands
 	# on MY next turn. Force already rides in "spd".
@@ -2739,17 +2739,11 @@ func _start_remote_shot(data: Dictionary, target: Vector2) -> void:
 	if peer_pwr == "magnet":
 		_magnet_shot = true
 		_magnet_colour = CarromRules.own_color(rules_state, peer_seat)
-		_show_message("Rival used MAGNET", 2.0)
 	elif peer_pwr == "shield":
 		_shield_seat = peer_seat
-		_show_message("Rival used SHIELD", 2.0)
 	elif peer_pwr == "freeze":
 		_freeze_seat = local_seat
-		_show_message("Rival used FREEZE — your next striker is 30% slower", 2.2)
-	elif peer_pwr == "force":
-		_show_message("Rival used FORCE", 2.0)
-	elif peer_pwr == "precision":
-		_show_message("Rival used PRECISION", 2.0)
+	# force/precision: silent, owner-only visible
 	_last_shot_ref_seq = int(data.get("seq", -1))
 	_last_shot_ref_seat = peer_seat
 	_shoot(_mirror_remote_dir(Vector2(float(data["dx"]), float(data["dy"]))), float(data["power"]), false, float(data.get("spd", -1.0)), float(data.get("spin", -1.0)))

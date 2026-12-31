@@ -646,6 +646,7 @@ func _build_info() -> void:
 	equip.add_child(_board_card())
 	_content.add_child(equip)
 	_content.add_child(_equipment_set_card())
+	_content.add_child(_powers_card()) # Dec31: owned powers in one place
 	var medals := HBoxContainer.new()
 	medals.add_theme_constant_override("separation", 12)
 	medals.add_child(_empty_card("MEDALS", "NO MEDALS YET"))
@@ -654,6 +655,40 @@ func _build_info() -> void:
 	_content.add_child(_total_winnings_row())
 	_content.add_child(_balance_row())
 	_content.add_child(_stats_block())
+
+func _powers_card() -> PanelContainer:
+	var card := _card()
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	card.add_child(vb)
+	var head := _label("MY POWERS", 25, GOLD_TXT)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(head)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	vb.add_child(grid)
+	for pw in ShopData.POWERS:
+		var id := String(pw["id"])
+		var n := Save.power_count(id)
+		var cell := VBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var icon := TextureRect.new()
+		icon.texture = load("res://art/royal/powers/%s.png" % id)
+		icon.custom_minimum_size = Vector2(72, 72)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.modulate = Color(1,1,1,1) if n > 0 else Color(0.45,0.45,0.45,0.55)
+		var wrap := CenterContainer.new(); wrap.add_child(icon); cell.add_child(wrap)
+		var name_l := _label(String(pw["name"]).to_upper(), 18, CREAM if n > 0 else GOLD_DIM)
+		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; cell.add_child(name_l)
+		var count_text := ("x%d" % n) if n > 0 else "NOT OWNED"
+		if Save.equipped_power == id and n > 0: count_text += " · EQUIPPED"
+		var count_l := _label(count_text, 16, GOLD_TXT if n > 0 else GOLD_DIM)
+		count_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; cell.add_child(count_l)
+		grid.add_child(cell)
+	return card
 
 func _no_club_row() -> PanelContainer:
 	var card := _card(true)
