@@ -32,6 +32,21 @@ static func tier_for_ram(physical_bytes: int) -> String:
 ## Gemini particle budget: 4-6 per hit on 1 GB, 12-16 normal.
 ## Scale every emitter count through here; never below 4 so the
 ## effect still reads, full tier untouched (premium look kept).
+## Dec31 home freeze-then-exit: ambient animation step by tier.
+## Full keeps 30 Hz motion; 4 GB steps at 15 Hz and 1 GB at
+## 10 Hz, so ~30 large home textures + glow/sparkle redraws
+## stop forcing a full-screen recomposite every frame on weak
+## GPUs (the freeze) while background preload/ads also run
+## (the exit). Motion phase still uses the real clock.
+static func anim_step() -> float:
+	match tier:
+		"minimal":
+			return 0.10
+		"low":
+			return 0.066
+		_:
+			return 0.033
+
 static func particle_amount(count: int) -> int:
 	match tier:
 		"minimal":

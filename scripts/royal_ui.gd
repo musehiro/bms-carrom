@@ -519,6 +519,8 @@ static func sparkle(parent: Node, centre: Vector2, spread: Vector2, col: Color =
 	p.initial_velocity_max = 46.0
 	p.gravity = Vector2(0, -26)
 	p.color = col
+	if QualityManager.tier != "full":
+		p.fixed_fps = 15 # Dec31: CPU particles at 15 Hz on weak phones
 	PolishFx.apply_soft(p, 10.0, 20.0) # soft round motes (Dec 18)
 	parent.add_child(p)
 	p.emitting = true

@@ -170,7 +170,8 @@ func _ready() -> void:
 	var sc2 := _scale()
 	RoyalUi.sparkle(self, Vector2(435 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1, 0.85, 0.3), 22)
 	RoyalUi.sparkle(self, Vector2(700 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1.0, 0.55, 0.70), 20)
-	RoyalUi.sparkle(self, Vector2(771 * sc2.x, 532 * sc2.y), Vector2(46 * sc2.x, 40 * sc2.y), Color(1, 0.85, 0.3), 24)
+	if QualityManager.tier != "minimal": # Dec31: 3rd emitter off on 1 GB
+		RoyalUi.sparkle(self, Vector2(771 * sc2.x, 532 * sc2.y), Vector2(46 * sc2.x, 40 * sc2.y), Color(1, 0.85, 0.3), 24)
 	refresh()
 	PolishFx.fade_in(self, 0.18) # gentle home entrance (Dec 18)
 
@@ -694,7 +695,7 @@ func _process(delta: float) -> void:
 	# _t still advances on the real clock, so motion is identical,
 	# just stepped at 30 Hz — invisible for slow bobs/pulses.
 	_anim_accum += delta
-	if _anim_accum < 0.033:
+	if _anim_accum < QualityManager.anim_step():
 		return
 	_anim_accum = 0.0
 	for a in _anim:
@@ -709,11 +710,15 @@ func _process(delta: float) -> void:
 				var k := 1.0 + sin(_t * 2.4 + ph) * 0.012
 				if node.scale.x >= 0.99:
 					node.scale = Vector2(k, k)
-				node.modulate = Color(1, 1, 1).lerp(Color(1.12, 1.08, 0.95), 0.5 + 0.5 * sin(_t * 2.4 + ph))
+				# Dec31: modulate on large textures forces a
+				# blend recomposite; weak tiers move only.
+				if QualityManager.tier == "full":
+					node.modulate = Color(1, 1, 1).lerp(Color(1.12, 1.08, 0.95), 0.5 + 0.5 * sin(_t * 2.4 + ph))
 			"shine", "pulse":
 				var k2 := 1.0 + sin(_t * 3.0 + ph) * 0.02
 				node.scale = Vector2(k2, k2)
-				node.modulate = Color(1, 1, 1).lerp(Color(1.15, 1.1, 0.9), 0.5 + 0.5 * sin(_t * 3.0 + ph))
+				if QualityManager.tier == "full":
+					node.modulate = Color(1, 1, 1).lerp(Color(1.15, 1.1, 0.9), 0.5 + 0.5 * sin(_t * 3.0 + ph))
 
 func _add_mode(i: int, rect: Rect2, sig: String) -> void:
 	var b := TextureButton.new()

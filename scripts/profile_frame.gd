@@ -319,7 +319,7 @@ class Overlay:
 			return
 		_t += delta
 		_accum += delta
-		if _accum >= 0.05: # ~20 fps, freeze-safe
+		if _accum >= maxf(0.05, QualityManager.anim_step()): # tier step, freeze-safe
 			_accum = 0.0
 			queue_redraw()
 
