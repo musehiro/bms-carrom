@@ -36,6 +36,43 @@ const LAUNCH_PRELOAD := [
 ## open of each page does not decode it on the tap. Shared
 ## frames/backgrounds only — grid thumbnails stay lazy
 ## (freeze-safe RAM), equipment cards now build chunked.
+
+## Dec 31 home stuck->exit root cause: home_dec11 _ready loads
+## ~28 textures SYNCHRONOUSLY, but launch preload on 4GB/1GB
+## warmed only login art — first home build decoded every icon
+## on the main thread in one frame (stuck, then LMK/ANR exit).
+## Warm the exact home set on loader threads during intro/login
+## on EVERY tier so home build is cache hits only.
+const HOME_PRELOAD := [
+	"res://art/home_user/bg.jpg",
+	"res://art/home_user/profile_top.png",
+	"res://art/home_user/coins.png",
+	"res://art/home_user/gems.png",
+	"res://art/home_user/shop.png",
+	"res://art/home_user/equip.png",
+	"res://art/home_user/friends.png",
+	"res://art/home_user/leader.png",
+	"res://art/home_user/wheel.png",
+	"res://art/home_user/chest.png",
+	"res://art/home_user/mail.png",
+	"res://art/home_user/settings.png",
+	"res://art/home_user/bot.png",
+	"res://art/home_user/2p.png",
+	"res://art/home_user/4p.png",
+	"res://art/home_user/free.png",
+	"res://art/home_user/home.png",
+	"res://art/home_user/pass.png",
+	"res://art/home_user/events.png",
+	"res://art/home_user/howto.png",
+	"res://art/home_user/profile.png",
+	"res://art/play_user/world_tour.png",
+	"res://art/play_user/nearby.png",
+	"res://art/play_user/search_friend.png",
+	"res://art/play_user/same_level.png",
+	"res://art/play_user/championship.png",
+	"res://art/royal/banner_red.png",
+	"res://art/world_tour/lock_gold.png",
+]
 const PAGE_PRELOAD := [
 	# Dec 31 all-screens audit, priority order (one load at a
 	# time on 4GB/1GB, LRU-budgeted pins — threaded_preload.gd):
@@ -278,6 +315,7 @@ func _ready() -> void:
 	# Threaded art loads start a couple of frames after the
 	# splash is up (loader threads, never the main thread).
 	_start_launch_preload.call_deferred()
+	RemoteFlags.fetch(self) # server kill-switches, no download needed
 	await _show_intro()
 	_init_core()
 	_log_launch("intro done")
@@ -322,12 +360,12 @@ func _start_launch_preload() -> void:
 			"minimal": _preload.set_limits(1, 12)
 			"low": _preload.set_limits(1, 20)
 			_: _preload.set_limits(2, 48)
-		# Dec31 login crash: 4GB/1GB pin ONLY login art at launch;
-		# home bgs load when home actually shows, not under login.
-		if _ram_tier() != "full":
-			_preload.request(LAUNCH_PRELOAD.slice(1, 6))
-		else:
-			_preload.request(LAUNCH_PRELOAD)
+		# Dec31 home stuck->exit: home art FIRST on every tier
+		# (threaded, during intro/login), then login art. Home
+		# build must never decode its icons synchronously.
+		var launch_warm: Array = HOME_PRELOAD.duplicate()
+		launch_warm.append_array(LAUNCH_PRELOAD)
+		_preload.request(launch_warm)
 
 ## Core wiring (styling, signal connects) — runs AFTER the
 ## splash video, before home is built. Once only.
@@ -1644,7 +1682,7 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 		return
 	_ads_preload_timer_pending = true
 	Ads.set_preload_policy(_ram_tier() != "full") # Dec31 4GB+1GB rewarded-only preload
-	var delay := 5.0 if retry else (15.0 if _ram_tier() != "full" else 3.0) # Dec31 login peak: ads wait 15s settled home
+	var delay := 5.0 if retry else (30.0 if _ram_tier() != "full" else 10.0) # Dec31 home exit: ads never load in first home seconds
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_ads_preload_timer_pending = false
 		if _entry != null or _match != null or Accounts.is_login_pending() \
@@ -1653,7 +1691,7 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 			# art decoding — wait until the queue drains.
 			_schedule_ads_preload(true)
 			return
-		if _home != null and is_instance_valid(_home):
+		if _home != null and is_instance_valid(_home) and RemoteFlags.ads_preload:
 			Ads.preload_ads())
 
 func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
@@ -1667,7 +1705,7 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 	if _page_preload_timer_pending:
 		return
 	_page_preload_timer_pending = true
-	var delay := 5.0 if retry else (10.0 if _ram_tier() != "full" else 5.0)
+	var delay := 5.0 if retry else (25.0 if _ram_tier() != "full" else 8.0) # Dec31 home exit: no all-screen warming in first home seconds
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_page_preload_timer_pending = false
 		if _entry != null or Accounts.is_login_pending():
@@ -1679,8 +1717,12 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 		# Dec31: EVERY tier warms EVERY screen, one load at
 		# a time under an LRU budget — background warming
 		# without a simultaneous-decode peak. Match art first.
+		if not RemoteFlags.page_preload:
+			return
 		var warm: Array = _next_match_preload_paths()
-		warm.append_array(PAGE_PRELOAD)
+		# Dec31: weak phones warm only wheel + next match at home
+		# idle; other screens load on tap (frame-separated).
+		warm.append_array(PAGE_PRELOAD if _ram_tier() == "full" else PAGE_PRELOAD.slice(0, 8))
 		_preload.request(warm))
 
 func _show_home() -> void:

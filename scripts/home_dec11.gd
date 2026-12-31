@@ -75,10 +75,11 @@ func _ready() -> void:
 	# sit above the bg and below every live control, never eat
 	# taps, and replace the old dead HomeAmbient redraw waste.
 	var sc0 := _scale()
-	PolishFx.glow(self, Rect2(165 * sc0.x, 575 * sc0.y,
-		230 * sc0.x, 210 * sc0.y))
-	PolishFx.sparkles(self, Rect2(Vector2.ZERO, size),
-		Color(1, 0.85, 0.3), 10, 18)
+	if RemoteFlags.home_fx: # server kill-switch (Dec31)
+		PolishFx.glow(self, Rect2(165 * sc0.x, 575 * sc0.y,
+			230 * sc0.x, 210 * sc0.y))
+		PolishFx.sparkles(self, Rect2(Vector2.ZERO, size),
+			Color(1, 0.85, 0.3), 10, 18)
 	var profile_plate := _u("profile_top", Rect2(0, 88, 300, 140), "profile_requested")
 	# Dec 16 (user): his exact supplied frame by real level/world
 	# rank around the profile pic on the home plate too (rides
