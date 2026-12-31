@@ -29,7 +29,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "nana/combined-v10.4"]
   workflow_dispatch:
 
 # The GITHUB_TOKEN needs write access to create/update the "latest" release.
@@ -367,6 +367,10 @@ jobs:
                   or app_id.encode("utf-16-le") in manifest), \
               "AdMob APPLICATION_ID missing from manifest"
           print("present: AdMob test APPLICATION_ID in manifest")
+          assets = [i for i in zf.infolist() if i.filename.startswith("assets/")]
+          asset_bytes = sum(i.file_size for i in assets)
+          print(f"assets: {len(assets)} files, {asset_bytes} bytes")
+          assert len(assets) > 1000 and asset_bytes > 80000000, "GAME ASSETS MISSING FROM APK - wrong branch/tree"
           dex = b"".join(zf.read(n) for n in names if n.endswith(".dex"))
           assert b"PoingGodotAdMob" in dex, "AdMob plugin classes missing from dex"
           print("present: PoingGodotAdMob plugin classes")

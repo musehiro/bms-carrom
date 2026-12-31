@@ -520,7 +520,7 @@ func _process(delta: float) -> void:
 			# 1 GB); other tiers re-warm pages + next match.
 			if _preload != null and _entry == null and _match == null \
 					and _home != null and is_instance_valid(_home):
-				if _ram_tier() == "minimal":
+				if _ram_tier() != "full":
 					_preload.request(_next_match_preload_paths())
 				else:
 					var warm: Array = PAGE_PRELOAD.duplicate()
@@ -3274,8 +3274,9 @@ func _on_vs_invite_slot_chosen(_seat: int) -> void:
 ## VS screen is up should do. "bot" / "requeue" / "home".
 static func queue_failed_recovery_action(elapsed: float, attempts: int,
 		found_connecting: bool, user_cancelled: bool) -> String:
-	if not found_connecting or user_cancelled:
+	if user_cancelled:
 		return "home"
+	# Dec30: both phones kicked home — never home on failure, requeue/bot
 	# Dec 22 (user): a bot ONLY after a full 10 s real search —
 	# the attempts cap no longer shortcuts the wait; recovery
 	# keeps searching and the 10 s timer drops the bot in.

@@ -51,7 +51,7 @@ func _ready() -> void:
 	var vp := get_viewport()
 	if vp != null:
 		vp.msaa_2d = Viewport.MSAA_DISABLED
-	if tier == "minimal":
+	if tier != "full":
 		# Render at 0.85x: smaller framebuffer + less fill on the
 		# weakest GPUs; layout/input are engine-scaled, look on
 		# normal phones is unchanged (factor stays 1.0 there).
