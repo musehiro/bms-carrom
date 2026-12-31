@@ -51,11 +51,21 @@ static func valid_puck_id(id: String) -> String:
 	# its bought-set equivalent so match/equipment/profile agree.
 	return EquipmentData.migrate_puck_id(id)
 
+## Dec 31 (user): bot equipment must look EARNED at its shown
+## level. A low-level player has not won enough matches/coins
+## (and levelled up enough) to own a multi-million disc, so the
+## tier rises only one step every five levels: Lv1-4 starter,
+## Lv5-9 striker02 (80k), Lv10-14 striker03 (250k), Lv20-24
+## striker05 (800k), Lv40-44 striker09 (3.5m); the 20m top disc
+## needs Lv95+. Stake size never raises this tier.
+static func bot_tier_for_level(level: int) -> int:
+	return clampi(1 + maxi(1, level) / 5, 1, 20)
+
 ## A bot's bought set for its level (tour / solo / matchmaking bot):
 ## higher level = a later, dearer board + puck set + its OWN disc,
 ## deterministic so the same bot always shows the same set/disc.
 static func bot_set_for_level(level: int) -> Dictionary:
-	var n := clampi(1 + (maxi(1, level) - 1) / 2, 1, 20)
+	var n := bot_tier_for_level(level)
 	return {"board": "board%02d" % n, "puck": "puckset%02d" % n,
 		"striker": "striker%02d" % n}
 

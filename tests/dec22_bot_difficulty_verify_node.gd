@@ -150,7 +150,7 @@ func _run() -> void:
 	for plevel in [1, 5, 10, 20, 33]:
 		for i in range(12):
 			var idn: Dictionary = BotId.make_with_index(i, plevel, (plevel - 1) * 500, false, 50000, true, 9)
-			var want_tier := clampi(1 + (plevel - 1) / 2, 1, 20)
+			var want_tier := clampi(1 + plevel / 5, 1, 20)
 			if int(idn["level"]) != plevel or int(idn["disc_tier"]) != want_tier \
 					or String(idn["striker"]) != "striker%02d" % want_tier \
 					or String(idn["board"]) != "board%02d" % want_tier:

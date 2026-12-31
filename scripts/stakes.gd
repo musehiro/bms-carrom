@@ -319,27 +319,16 @@ static func bot_level_allowed(bot_level: int, player_level: int,
 	var band := bot_level_band(player_level, stake, strict)
 	return bot_level >= int(band[0]) and bot_level <= int(band[1])
 
-## Premium item tier (1..20: boardNN / pucksetNN / strikerNN) for
-## the fallback bot: the dearer of what its LEVEL would own and
-## what its STAKE implies. Any coin stake at all means a paid
-## disc (tier >= 2, never the free starter); bigger stakes carry
-## visibly premium sets, up to the top set at World Tour summit
-## fees. Level tier mirrors MatchDisplaySet.bot_set_for_level.
-static func bot_item_tier(bot_level: int, stake: int) -> int:
-	var tier := clampi(1 + (maxi(1, bot_level) - 1) / 2, 1, 20)
-	if stake > 0:
-		tier = maxi(tier, 2)
-	if stake >= HIGH_STAKE_MIN:
-		tier = maxi(tier, 10)
-	if stake >= 10000:
-		tier = maxi(tier, 13)
-	if stake >= 40000:
-		tier = maxi(tier, 16)
-	if stake >= 120000:
-		tier = maxi(tier, 18)
-	if stake >= 300000:
-		tier = 20
-	return clampi(tier, 1, 20)
+## Equipment tier (1..20: boardNN / pucksetNN / strikerNN) for
+## the fallback bot. Dec 31 (user): equipment follows the bot's
+## LEVEL only — what a player at that level could plausibly have
+## earned and bought. The stake must NOT push a low-level bot
+## into a multi-million disc: one tier every five levels (Lv1-4
+## starter, Lv5-9 tier2/80k, Lv20-24 tier5/800k paid disc,
+## Lv40-44 tier9/3.5m, 20m top disc only at Lv95+). Mirrors
+## MatchDisplaySet.bot_tier_for_level.
+static func bot_item_tier(bot_level: int, _stake: int) -> int:
+	return clampi(1 + maxi(1, bot_level) / 5, 1, 20)
 
 ## The whole FINAL pairing rule in one place: exact same stake
 ## AND the level/disc rules (pair_allowed). Different stakes are

@@ -52,8 +52,9 @@ const XP_PER_LEVEL := 500 # mirrors Save.XP_PER_LEVEL
 # shown level would play no stronger. Every level in the pool is
 # equally likely: a Lv20 Platinum and a Master are both possible
 # big-stake opponents, each with that level's paid disc
-# (MatchDisplaySet.bot_set_for_level: Lv20 -> striker10, dearer
-# from there — never the free starter).
+# (MatchDisplaySet.bot_set_for_level: Lv20 -> striker05, dearer
+# only as level rises — never the free starter, and never a
+# multi-million disc a Lv20 could not have earned yet).
 const BIG_LEVEL_MIN := 20
 const RANDOM_LEVEL_MAX := 45
 
@@ -194,10 +195,11 @@ static func make_with_index(identity_index: int, player_level: int, player_xp: i
 		xp = base_xp + xp_bonus
 		level = xp / XP_PER_LEVEL + 1
 	var own_set: Dictionary
-	var item_tier := clampi(1 + (maxi(1, level) - 1) / 2, 1, 20)
+	var item_tier := clampi(1 + maxi(1, level) / 5, 1, 20)
 	if stake >= 0:
-		# Premium/paid items matching BOTH the bot's level and
-		# the stake it carries (Dec 18 FINAL rule). SAME LEVEL
+		# Equipment matching the bot's LEVEL (Dec 31 user:
+		# stake never buys a low-level bot an expensive disc).
+		# SAME LEVEL
 		# (strict, Dec 22 user): level AND items/disc are the
 		# player's own level exactly — the stake must not push
 		# the disc above what that level owns.

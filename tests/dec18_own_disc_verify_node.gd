@@ -57,9 +57,9 @@ func _ready() -> void:
 		MDS.disc_for_seat(1, 0, "striker17", "") == "striker01")
 	_check("opp sent junk disc: starter, NEVER mine",
 		MDS.disc_for_seat(1, 0, "striker17", "../evil") == "striker01")
-	_check("bot disc by level: Lv1 starter, Lv21 striker11, Lv100 top",
+	_check("bot disc by level: Lv1 starter, Lv21 striker05, Lv100 top",
 		String(MDS.bot_set_for_level(1)["striker"]) == "striker01"
-		and String(MDS.bot_set_for_level(21)["striker"]) == "striker11"
+		and String(MDS.bot_set_for_level(21)["striker"]) == "striker05"
 		and String(MDS.bot_set_for_level(100)["striker"]) == "striker20")
 	# Board set rule unchanged while discs stay separate.
 	var r := MDS.resolve([
@@ -184,8 +184,8 @@ func _ready() -> void:
 		"classic", {})
 	add_child(m3)
 	await _frames(10)
-	_check("bot turn: bot's own Lv21 disc striker11, not my striker20",
-		m3.board_view.striker_id == "striker11", m3.board_view.striker_id)
+	_check("bot turn: bot's own Lv21 disc striker05, not my striker20",
+		m3.board_view.striker_id == "striker05", m3.board_view.striker_id)
 	m3.rules_state["turn"] = 0
 	m3._place_striker_for_turn()
 	await _frames(5)
@@ -194,7 +194,7 @@ func _ready() -> void:
 	_check("bot profile disc = disc it shoots with",
 		String(m3._persona_equipment("TourBot", 21)["striker"]
 			.get("name", ""))
-			== String(ShopData.striker_by_id("striker11")["name"]))
+			== String(ShopData.striker_by_id("striker05")["name"]))
 	m3.queue_free()
 	await _frames(5)
 

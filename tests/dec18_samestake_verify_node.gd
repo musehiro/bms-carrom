@@ -58,11 +58,13 @@ func _run() -> void:
 		Stakes.bot_level_band(30, 15000) == [27, 38])
 	_check("band strict = own level",
 		Stakes.bot_level_band(25, 50000, true) == [25, 25])
-	_check("item tier: coin stake paid disc, big stake premium, summit top",
-		Stakes.bot_item_tier(2, 100) >= 2
-		and Stakes.bot_item_tier(20, 1000) >= 10
-		and Stakes.bot_item_tier(25, 40000) >= 16
-		and Stakes.bot_item_tier(30, 300000) == 20)
+	_check("item tier: level only, stake never buys expensive disc",
+		Stakes.bot_item_tier(2, 300000) == 1
+		and Stakes.bot_item_tier(10, 300000) == 3
+		and Stakes.bot_item_tier(20, 1000) == 5
+		and Stakes.bot_item_tier(25, 40000) == 6
+		and Stakes.bot_item_tier(30, 300000) == 7
+		and Stakes.bot_item_tier(95, 300000) == 20)
 
 	# --- bot sampling: same stake, band, premium, name only ---
 	var BotId = preload("res://scripts/bot_identity.gd")
@@ -84,7 +86,7 @@ func _run() -> void:
 					or not Stakes.bot_level_allowed(lv, plevel, stake) \
 					or String(idn["striker"]) != "striker%02d" % tier \
 					or String(idn["board"]) != "board%02d" % tier \
-					or not Stakes.is_paid_disc_id(String(idn["striker"])) \
+					or (lv >= 5 and not Stakes.is_paid_disc_id(String(idn["striker"]))) \
 					or int(idn["difficulty"]) != BotId.difficulty_for(lv, plevel) \
 					or String(idn["name"]).to_lower().contains("bot") \
 					or String(idn["avatar_id"]) == "":
