@@ -4189,6 +4189,12 @@ func _show_ladder_panel() -> void:
 func _on_watch_ad_daily() -> void:
 	_show_daily_rewards()
 
+static func _fmt_num(n: int) -> String:
+	var t := str(n); var out := ""
+	while t.length() > 3:
+		out = "," + t.right(3) + out; t = t.left(t.length() - 3)
+	return t + out
+
 func _show_daily_rewards() -> void:
 	var parent: Control = _home if _home else self
 	# Dec 7 (boss): the claim/done button is now 96 tall (was 64/72),
@@ -4224,28 +4230,26 @@ func _show_daily_rewards() -> void:
 		cbox.add_theme_constant_override("separation", 2)
 		card.add_child(cbox)
 		cbox.add_child(UiKit.muted_label("Day %d" % day, 14))
-		var glyph := "◉"
-		var glyph_color := UiKit.GOLD_LIGHT
-		if int(reward["gems"]) > 0:
-			glyph = "◆"
-			glyph_color = Color(0.0, 0.898, 1.0) # #00E5FF cyan
-		elif day == 7:
-			glyph = "★"
-		var icon := Label.new()
-		icon.text = glyph
-		icon.add_theme_font_size_override("font_size", 26)
-		icon.add_theme_color_override("font_color", glyph_color)
-		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cbox.add_child(icon)
+		# Dec31: exact amount + coin icon for coins, gem icon for gems. No bucket/glyph icons.
+		var icon := TextureRect.new()
+		icon.texture = preload("res://art/wheel_user/gem.png") if int(reward["gems"]) > 0 else preload("res://art/wheel_user/coins.png")
+		icon.custom_minimum_size = Vector2(54, 54)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var icon_wrap := CenterContainer.new()
+		icon_wrap.add_child(icon)
+		cbox.add_child(icon_wrap)
 		var amt := Label.new()
 		if int(reward["gems"]) > 0:
-			amt.text = str(reward["gems"])
+			amt.text = "%d GEMS" % int(reward["gems"])
 			amt.add_theme_color_override("font_color", Color(0.0, 0.898, 1.0))
 		else:
-			amt.text = str(reward["coins"])
+			amt.text = "%s COINS" % _fmt_num(int(reward["coins"]))
 			amt.add_theme_color_override("font_color", UiKit.GOLD_LIGHT)
-		amt.add_theme_font_size_override("font_size", 18)
+		amt.add_theme_font_size_override("font_size", 15)
 		amt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		amt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cbox.add_child(amt)
 		if is_claimed:
 			var check := UiKit.muted_label("✓", 16)
@@ -4268,9 +4272,9 @@ func _show_daily_rewards() -> void:
 	var treward := Save.daily_reward_for_day(today_day)
 	var tlabel := UiKit.body_label("", 24)
 	if int(treward["gems"]) > 0:
-		tlabel.text = "◆ +%d gems" % int(treward["gems"])
+		tlabel.text = "+%d GEMS" % int(treward["gems"])
 	else:
-		tlabel.text = "◉ +%d coins" % int(treward["coins"])
+		tlabel.text = "+%s COINS" % _fmt_num(int(treward["coins"]))
 	tlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tbox.add_child(tlabel)
 	if claimed:
