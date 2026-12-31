@@ -62,6 +62,16 @@ const PAGE_PRELOAD := [
 	# while home is up instead (equipped board/striker are added
 	# dynamically at the request site below).
 	"res://art/royal/gameplay_bg.jpg",
+	# Dec31 wheel-click exit: wheel art warmed on loader threads
+	# while home idles, never decoded on the tap.
+	"res://art/wheel_user/wheel.png",
+	"res://art/wheel_user/spin.png",
+	"res://art/wheel_user/pointer.png",
+	"res://art/wheel_user/coins.png",
+	"res://art/wheel_user/gem.png",
+	"res://art/wheel_user/bag.png",
+	"res://art/wheel_user/chest.png",
+	"res://art/wheel_user/gems.png",
 ]
 var _preload = null
 var _preload_released_for_match := false # Dec 19 night crash-again
@@ -1375,10 +1385,13 @@ func _on_match_exit_to_home() -> void:
 	# has started. preload_ads dedupes cached/loading formats.
 	# Dec31 crash: NO ad preload on result for low/minimal (4GB/1GB);
 	# native ad load on top of win art was the exit peak. Full only, delayed.
-	if _ram_tier() == "full":
-		get_tree().create_timer(4.0).timeout.connect(func() -> void:
-			if _match == null and _winlose_flow == flow and is_instance_valid(flow):
-				Ads.preload_ads())
+	# Dec31 user: preload in background so the coin tap never loads.
+	# All tiers, 3s after result settles (match freed, particles done);
+	# low/minimal policy = rewarded only, one native load.
+	Ads.set_preload_policy(_ram_tier() != "full")
+	get_tree().create_timer(3.0).timeout.connect(func() -> void:
+		if _match == null and _winlose_flow == flow and is_instance_valid(flow):
+			Ads.preload_ads())
 	flow.ad_requested.connect(func(kind: String) -> void:
 		# Dec 16 (user): "extra"/"small" = optional rewarded ad on
 		# the Win/Lose window (credit handled in _on_rewarded_earned,
@@ -1600,7 +1613,9 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 				or _home != home_ref or not is_instance_valid(home_ref):
 			return
 		if _ram_tier() != "full":
-			_preload.request(_next_match_preload_paths())
+			var warm_low: Array = _next_match_preload_paths()
+			warm_low.append_array(PAGE_PRELOAD.slice(-8))
+			_preload.request(warm_low)
 		else:
 			var warm: Array = PAGE_PRELOAD.duplicate()
 			warm.append_array(_next_match_preload_paths())
