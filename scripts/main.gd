@@ -162,6 +162,7 @@ var _match: MatchScreen = null
 var _entry: EntryScreen = null # v9 entry: the login-choice screen — null when not showing
 var _entry_pending := false # Jan 1: re-sign-in overlay waiting for Home (never mount over a stage/match screen)
 var _pending_entry_notice := ""
+var _launch_gate: Control = null # Jan 1 fast-tap: loading gate over Home until launch identity settles
 var _name_sheet_entry_flow := false # the open name sheet belongs to the entry flow (cancel goes home, not back to the entry screen)
 var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
 var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
@@ -449,16 +450,54 @@ func _check_update_after_login() -> void:
 	_update_checked = true
 	preload("res://scripts/update_check.gd").new().check(self)
 
+## Jan 1 fast-tap (user screenshot): home shows while the session
+## restore runs in the background. A fast 2 PLAYERS tap opened the
+## stage card, then the expired-session login overlay mounted
+## BEHIND the card — register buttons highlighted at the sides,
+## nothing tappable, stuck. Waiting on Home a moment worked
+## because restore had settled. Fix: a visible loading gate over
+## Home blocks every tap until identity settles (restore ok,
+## expired -> entry overlay, or anon done). 20 s backstop opens
+## it no matter what — local play is never stranded.
+func _show_launch_gate() -> void:
+	if _launch_gate != null and is_instance_valid(_launch_gate):
+		return
+	var gate := ColorRect.new()
+	gate.color = Color(0.05, 0.01, 0.02, 0.72)
+	gate.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gate.mouse_filter = Control.MOUSE_FILTER_STOP
+	gate.z_index = 90
+	var label := Label.new()
+	label.text = "Loading…"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 34)
+	label.set_anchors_preset(Control.PRESET_CENTER)
+	label.position = Vector2(-120, -24)
+	label.size = Vector2(240, 48)
+	gate.add_child(label)
+	add_child(gate)
+	_launch_gate = gate
+	_log_launch("launch gate shown")
+	get_tree().create_timer(20.0).timeout.connect(_close_launch_gate)
+
+func _close_launch_gate() -> void:
+	if _launch_gate != null and is_instance_valid(_launch_gate):
+		_launch_gate.queue_free()
+	_launch_gate = null
+
 func _launch_background() -> void:
+	_show_launch_gate()
 	if Save.session_refresh_token != "":
 		await Accounts.restore_session()
 		if Accounts.session_needs_sign_in():
+			_close_launch_gate()
 			_show_entry_with_notice("Your sign-in expired — sign in again to restore your coins and level.")
 			return
 	elif not Accounts.has_identity():
 		var anon := await Accounts.ensure_anonymous_session()
 		if not bool(anon.get("ok", false)):
 			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
+	_close_launch_gate()
 	Friends.start_listening()
 	_check_update_after_login()
 	_log_launch("background sign-in done")
@@ -885,6 +924,7 @@ func _clear() -> void:
 	_nearby = null
 	_match = null
 	_entry = null # freed with the children above
+	_launch_gate = null # freed with the children above
 	_name_sheet_entry_flow = false
 	_name_sheet = null # freed with the children above
 	_pending_online_then = Callable()
@@ -937,7 +977,7 @@ func _show_entry_with_notice(notice := "") -> void:
 	# (z 10) but its ENTER tap swallowed by the overlay's scroll
 	# container: click sound, no match, stuck. The overlay only
 	# ever mounts on Home; anywhere else it waits for Home.
-	if _entry == null and (_home == null or not is_instance_valid(_home)):
+	if _entry == null and (_home == null or not is_instance_valid(_home) or _non_home_screen_up()):
 		_entry_pending = true
 		_pending_entry_notice = notice
 		_log_launch("entry overlay deferred until home")
@@ -958,11 +998,24 @@ func _show_entry_with_notice(notice := "") -> void:
 # _on_entry_google_signed_in; Guest continues the launch as the
 # anonymous guest, exactly as the old straight-to-home flow did.
 
+## True when a screen other than Home (stage card, match, VS…)
+## is up — the login overlay must never mount behind/over it.
+func _non_home_screen_up() -> bool:
+	for c in get_children():
+		if c == _veil or c == _home or c == _launch_gate or c == _entry or c == _toast_label or c == _invite_banner:
+			continue
+		if c is Control and (c as Control).visible:
+			return true
+	return false
+
 func _show_entry() -> void:
 	if _entry != null:
 		return
+	_close_launch_gate()
 	_entry = EntryScreen.new()
+	_entry.z_index = 80
 	add_child(_entry)
+	move_child(_entry, get_child_count() - 1)
 	# Dec 21 Gmail-exit/power fix: home is fully built behind this
 	# opaque overlay — hide + disable it NOW (not at the 4x/s
 	# covered-check), so its sparkles/bobs/tweens stop and it is

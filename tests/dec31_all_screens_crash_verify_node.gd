@@ -40,9 +40,9 @@ func _ready() -> void:
 	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.51/191", presets.contains("version/code=191")
-		and presets.contains("version/name=\"14.51\"")
-		and upd.contains("MY_VERSION_CODE := 191"))
+	_check("version sync 14.52/192", presets.contains("version/code=192")
+		and presets.contains("version/name=\"14.52\"")
+		and upd.contains("MY_VERSION_CODE := 192"))
 	# Jan 1 home freeze after Gmail:
 	var rf_src := _read("res://scripts/remote_flags.gd")
 	_check("flags cached before home", rf_src.contains("load_cached")
@@ -81,6 +81,11 @@ func _ready() -> void:
 	main_inst._home = null
 	main_inst._entry = null
 	main_inst._show_entry_with_notice("expired")
+	_check("launch loading gate blocks fast tap", main_src.contains("_show_launch_gate()")
+		and main_src.contains("launch gate shown")
+		and main_src.contains("_close_launch_gate()"))
+	_check("entry never mounts behind stage card", main_src.contains("_non_home_screen_up()")
+		and main_src.contains("_entry.z_index = 80"))
 	_check("entry deferred behaviour", main_inst._entry_pending
 		and main_inst._entry == null
 		and main_inst._pending_entry_notice == "expired")
