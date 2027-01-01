@@ -406,6 +406,16 @@ var _relay_hello_accum := 0.0 # time since the last hello (re-)send
 var _p2p_peer_joined := {}
 var _p2p_join_sent := {}
 var _relay_join_accum := 0.0
+## Jan 1 two-phone VS-stuck fix: gate completion is ASYMMETRIC when
+## Broadcast drops a hello/join — one phone entered the board (its
+## gate completed) and stopped re-sending, the other never received
+## that phone's join, sat on VS until the watchdog, then its bye
+## resigned it on the entered phone after the break. So hello/join
+## keep re-sending for a grace window AFTER all_connected, until a
+## real game message from the peer proves its board is up too.
+var _p2p_connected_elapsed := 0.0
+var _p2p_peer_game_seen := false
+const P2P_JOIN_GRACE_S := 25.0
 
 ## Test seam (2026-12-01): a second NetClient in one tree needs its
 ## OWN Supabase client (the real _sb() resolves the single
@@ -729,17 +739,37 @@ func _process(delta: float) -> void:
 	# later). A hello that arrives after my gate completed still
 	# gets an immediate join reply (see the "hello" branch), so a
 	# late peer always converges within one retry.
-	if _relay_mode and not _p2p_all_connected and not _p2p_failed:
+	if _p2p_all_connected and not _p2p_failed:
+		_p2p_connected_elapsed += delta
+	# Jan 1: re-send hello/join until BOTH boards are proven up —
+	# not-all-connected, or connected-but-peer-board-unproven within
+	# the grace window (see _p2p_connected_elapsed). Mesh mode gets
+	# the same join re-send (it was sent exactly once; a join RPC
+	# lost in channel setup stranded the peer on VS the same way),
+	# gated on transport-ready so rpc_id never targets a dead peer.
+	var join_heal := _p2p_match_id != "" and not _p2p_failed \
+			and (not _p2p_all_connected \
+			or (_p2p_connected_elapsed < P2P_JOIN_GRACE_S \
+			and not _p2p_peer_game_seen))
+	if _relay_mode and join_heal:
 		_relay_hello_accum += delta
 		if _relay_hello_accum >= P2P_OFFER_RETRY_INTERVAL:
 			_relay_hello_accum = 0.0
 			_send_relay_hello()
-		if not _relay_helloed.is_empty():
+		if not _relay_helloed.is_empty() or _p2p_all_connected:
 			_relay_join_accum += delta
 			if _relay_join_accum >= P2P_OFFER_RETRY_INTERVAL:
 				_relay_join_accum = 0.0
 				_send(_join_message())
 		_p2p_check_both_joined()
+	elif join_heal and _mesh != null:
+		_relay_join_accum += delta
+		if _relay_join_accum >= P2P_OFFER_RETRY_INTERVAL:
+			_relay_join_accum = 0.0
+			for pid in _p2p_opponent_peer_ids():
+				if _p2p_transport_ready_for(pid):
+					_send(_join_message())
+					break
 	# Match-level watchdog (2026-11-30): the per-connection timer in
 	# _p2p_poll_connections only runs while the mesh exists, and the
 	# settle tick can migrate the match to a newer row. This timer
@@ -1865,6 +1895,8 @@ func _begin_p2p_match(match_id: String, players: Array) -> void:
 	_p2p_offer_retry_accum = 0.0
 	_p2p_failed = false
 	_p2p_all_connected = false
+	_p2p_connected_elapsed = 0.0
+	_p2p_peer_game_seen = false
 	# Match-level watchdog (2026-11-30): a fresh match starts a fresh
 	# 20 s budget; a settle migration keeps the running total (see
 	# _process) so the VS screen can never stall silently past 20 s.
@@ -2669,6 +2701,8 @@ func _clear_p2p() -> void:
 	_p2p_peer_joined.clear()
 	_p2p_join_sent.clear()
 	_relay_join_accum = 0.0
+	_p2p_connected_elapsed = 0.0
+	_p2p_peer_game_seen = false
 	# R3: do NOT reset _p2p_match_watchdog_elapsed here, and do NOT
 	# clear _p2p_migrating either. _clear_p2p runs on settle migration
 	# too, and the watchdog is a MATCH-level 20 s budget (see
@@ -2920,6 +2954,10 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 	# sequence dedupe can tell one peer's seq 3 from another's.
 	if sender_seat >= 0:
 		data["from_seat"] = sender_seat
+	# Jan 1: any real gameplay message proves the peer's board is
+	# up — the join-heal grace re-sends can stop.
+	if String(data.get("type", "")) in ["shot", "state", "turn", "chat", "aim"]:
+		_p2p_peer_game_seen = true
 	match String(data.get("type", "")):
 		"matched":
 			matched.emit(data)
@@ -2956,6 +2994,14 @@ func _handle_remote_message(data: Dictionary, sender_seat: int = -1) -> void:
 						_p2p_players[i]["striker"] = String(data.get("striker", ""))
 						_p2p_players[i]["avatar_id"] = String(data.get("avatar_id", ""))
 				_p2p_check_both_joined()
+			# Jan 1 heal: a join arriving after MY board opened means
+			# the peer may still be on VS (my earlier join was lost).
+			# Answer with a fresh join (+hello on relay) at once
+			# instead of waiting for the grace re-send tick.
+			if _p2p_all_connected and not _p2p_peer_game_seen:
+				if _relay_mode:
+					_send_relay_hello()
+				_send(_join_message())
 		"lobby_ready":
 			lobby_ready_received.emit(data)
 		"lobby_leave":

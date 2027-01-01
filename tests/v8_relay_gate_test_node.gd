@@ -296,6 +296,7 @@ func _run() -> void:
 	await _test_one_sided_hello()
 	await _test_both_joined_gate()
 	await _test_late_joiner()
+	await _test_asymmetric_gate_heals()
 	await _test_peer_no_show_refund()
 	await _test_migration_notifies_peer()
 	await _test_timeout_before_first_shot()
@@ -374,6 +375,38 @@ func _test_late_joiner() -> void:
 		await _frames(1)
 	_check("gate g4: late joiner still connects (matched on both)", _matched.has("NetA") and _matched.has("NetB"), str(_matched))
 	_check("gate g4: no queue_failed on the late-join path", (_fails["NetA"] as Array).is_empty() and (_fails["NetB"] as Array).is_empty(), str(_fails))
+	await _teardown_pair()
+
+# -------------------------------------------------------------------- g12
+
+func _test_asymmetric_gate_heals() -> void:
+	# Jan 1 two-phone test: A's join was lost, B's reached A — A
+	# entered the board, B sat on VS until its watchdog resigned
+	# it on A's board after the break. The entered phone must keep
+	# answering hello/join (grace re-send + join reply) so B's gate
+	# completes too.
+	_make_pair()
+	_net_a._begin_p2p_match(MATCH_ID, _players)
+	_net_b._begin_p2p_match(MATCH_ID, _players)
+	# White-box the asymmetric state: hellos crossed, B's join
+	# reached A, A's join was lost. A enters alone; B is on VS.
+	_net_a._on_p2p_signal({"type": "hello", "from": USER_B})
+	_net_b._on_p2p_signal({"type": "hello", "from": USER_A})
+	_stub_a.sent.clear()
+	_stub_b.sent.clear()
+	_delivered_a = 0
+	_delivered_b = 0
+	_net_a._handle_remote_message({"type": "join", "game_mode": "classic", "transport": "relay"}, 1)
+	await _frames(1)
+	_check("gate g12: A entered alone (asymmetric gate)", _matched.has("NetA") and not _matched.has("NetB"), str(_matched))
+	for i in range(10):
+		await get_tree().create_timer(0.5).timeout
+		_pump() # channel healthy again
+		await _frames(1)
+		if _matched.has("NetB"):
+			break
+	_check("gate g12: B heals and enters too (no VS stuck)", _matched.has("NetB"), str(_matched))
+	_check("gate g12: no queue_failed on the heal path", (_fails["NetA"] as Array).is_empty() and (_fails["NetB"] as Array).is_empty(), str(_fails))
 	await _teardown_pair()
 
 # --------------------------------------------------------------------- g5
