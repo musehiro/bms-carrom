@@ -24,7 +24,7 @@ func _ready() -> void:
 	var shop_src := _read("res://scripts/shop_dec12.gd")
 	_check("staggered queue", tp_src.contains("_queue") and tp_src.contains("_max_inflight"))
 	_check("lru budget", tp_src.contains("_enforce_budget") and tp_src.contains("_budget_bytes"))
-	_check("tier limits wired", main_src.contains("set_limits(1, 12)") and main_src.contains("set_limits(1, 20)"))
+	_check("tier limits wired", main_src.contains("set_limits(1, 12, 200)") and main_src.contains("set_limits(1, 20, 175)"))
 	for art in ["wheel_user/wheel.png", "shop_mine/coins_big.png",
 			"profile_user/velvet.png", "pass_user/bg.jpg",
 			"world_tour/scene_sunset.jpg", "vs_user/vs_emblem.png",
@@ -40,16 +40,30 @@ func _ready() -> void:
 	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.45/185", presets.contains("version/code=185")
-		and presets.contains("version/name=\"14.45\"")
-		and upd.contains("MY_VERSION_CODE := 185"))
+	_check("version sync 14.49/189", presets.contains("version/code=189")
+		and presets.contains("version/name=\"14.49\"")
+		and upd.contains("MY_VERSION_CODE := 189"))
+	# Jan 1 home freeze after Gmail:
+	var rf_src := _read("res://scripts/remote_flags.gd")
+	_check("flags cached before home", rf_src.contains("load_cached")
+		and rf_src.contains("remote-flags.json"))
+	_check("flags apply live", rf_src.contains("changed_callback")
+		and main_src.contains("_on_remote_flags_changed"))
+	_check("no immediate post-login page rewarm",
+		not main_src.contains("warm.append_array(PAGE_PRELOAD)\n\t			_preload.request(warm)"))
+	_check("login art release keeps home pins",
+		main_src.contains("release_paths(LAUNCH_PRELOAD)"))
+	_check("one decode every tier", main_src.contains("set_limits(1, 32, 125)"))
+	_check("home menus 30fps every tier",
+		main_src.contains("home 30fps every tier"))
 	var home_src := _read("res://scripts/home_dec11.gd")
+	_check("home fx live kill switch", home_src.contains("set_home_fx_enabled"))
 	var qm_src := _read("res://scripts/quality_manager.gd")
 	var fx_src := _read("res://scripts/polish_fx.gd")
 	_check("anim step tiers", qm_src.contains("func anim_step()") and home_src.contains("QualityManager.anim_step()"))
-	_check("no modulate weak tiers", home_src.count('QualityManager.tier == "full"') >= 2)
-	_check("glow frozen minimal", fx_src.contains("layer.frozen = true"))
-	_check("shimmer off minimal", fx_src.contains("clip_contents sweep off on 1 GB"))
+	_check("no modulate pulse any tier", not home_src.contains("node.modulate = Color(1, 1, 1).lerp"))
+	_check("glow frozen every tier", fx_src.contains("layer.frozen = true"))
+	_check("shimmer full tier only", fx_src.contains("clip_contents sweep full tier only"))
 	# Behaviour: queue drains one at a time, budget evicts.
 	var tp = load("res://scripts/threaded_preload.gd").new()
 	tp.set_limits(1, 4)

@@ -315,7 +315,8 @@ func _ready() -> void:
 	# Threaded art loads start a couple of frames after the
 	# splash is up (loader threads, never the main thread).
 	_start_launch_preload.call_deferred()
-	RemoteFlags.fetch(self) # server kill-switches, no download needed
+	RemoteFlags.changed_callback = _on_remote_flags_changed
+	RemoteFlags.fetch(self) # cached first, then live server flags
 	await _show_intro()
 	_init_core()
 	_log_launch("intro done")
@@ -357,9 +358,9 @@ func _start_launch_preload() -> void:
 		# Dec31 all-screens audit: one decode at a time +
 		# LRU pin budget on 4GB/1GB (threaded_preload.gd).
 		match _ram_tier():
-			"minimal": _preload.set_limits(1, 12)
-			"low": _preload.set_limits(1, 20)
-			_: _preload.set_limits(2, 48)
+			"minimal": _preload.set_limits(1, 12, 200)
+			"low": _preload.set_limits(1, 20, 175)
+			_: _preload.set_limits(1, 32, 125)
 		# Dec31 home stuck->exit: home art FIRST on every tier
 		# (threaded, during intro/login), then login art. Home
 		# build must never decode its icons synchronously.
@@ -569,6 +570,22 @@ func _log_memory(tag: String) -> void:
 		int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)) / 1048576,
 		int(Performance.get_monitor(Performance.OBJECT_COUNT))])
 
+## Server flags apply LIVE, not only at next launch: turning a
+## flag off cancels queued page art, drops cached ads and stops
+## home FX already on screen.
+func _on_remote_flags_changed() -> void:
+	if not RemoteFlags.page_preload and _preload != null:
+		_preload.release_except(HOME_PRELOAD)
+	if not RemoteFlags.ads_preload:
+		Ads.drop_preloads()
+	if not RemoteFlags.home_fx and _home != null \
+			and is_instance_valid(_home) \
+			and _home.has_method("set_home_fx_enabled"):
+		_home.call("set_home_fx_enabled", false)
+	_log_launch("remote flags ads=%s page=%s fx=%s" % [
+		RemoteFlags.ads_preload, RemoteFlags.page_preload,
+		RemoteFlags.home_fx])
+
 ## Dec 20: pause home's whole subtree (its _process, looping
 ## tweens, sparkle particles) while a visible full-screen overlay
 ## covers it; resume the moment the overlay is gone. The veil and
@@ -627,14 +644,15 @@ func _process(delta: float) -> void:
 					_preload.release_except([])
 		elif _preload_released_for_login:
 			_preload_released_for_login = false
-			# Dec 23 v14.25: after login, minimal re-warms ONLY
-			# the next-match set (never the full page art on
-			# 1 GB); other tiers re-warm pages + next match.
+			# Jan 1 ROOT CAUSE: this used to request next-match +
+			# ALL page art IMMEDIATELY when the Gmail sheet closed,
+			# on every tier, in the same seconds home icons started
+			# moving — decode/upload work stacked on the reveal and
+			# the phone froze then exited. Re-warm only through the
+			# delayed idle scheduler (tier slice + server flag).
 			if _preload != null and _entry == null and _match == null \
 					and _home != null and is_instance_valid(_home):
-				var warm: Array = _next_match_preload_paths()
-				warm.append_array(PAGE_PRELOAD)
-				_preload.request(warm)
+				_schedule_page_preload(_home)
 	# v10.1 startup watchdog (see _launch_started_msec): 20 s with
 	# NO screen up means the launch is stuck — force home now. A
 	# showing entry screen is a VALID screen (the player is
@@ -1027,7 +1045,9 @@ func _dismiss_entry_overlay() -> void:
 ## session; drop the pins so home/entry peaks stay low.
 func _release_launch_art() -> void:
 	if _preload != null:
-		_preload.release_except(PAGE_PRELOAD)
+		# Only login art goes. Home pins stay resident for the
+		# reveal; release_except(PAGE) dropped them all here.
+		_preload.release_paths(LAUNCH_PRELOAD)
 
 ## Google sign-in completed (native chooser — the screen
 ## owns that pair; Accounts already claimed/restored the cloud
@@ -1077,7 +1097,7 @@ func _finish_entry_to_home() -> void:
 		# before anything that could error.
 		_dismiss_entry_overlay()
 		_home.refresh()
-		Engine.max_fps = 30 if _ram_tier() != "full" else 60 # Dec30 low(4GB) menus 30 too
+		Engine.max_fps = 30 # Jan1: menus 30fps every tier
 		_schedule_ads_preload() # Dec 23: every home re-checks
 		if _preload != null:
 			_schedule_page_preload(_home)
@@ -1558,7 +1578,7 @@ func _on_match_exit_to_home() -> void:
 	# BEFORE win art loads (same-frame peak killed 4GB at win window).
 	if _preload != null:
 		_preload.release_except([])
-	Engine.max_fps = 30 if _ram_tier() != "full" else 60
+	Engine.max_fps = 30 # Jan1: result 30fps every tier
 	flow.show_banner.call_deferred()
 
 func _show_coin_rewards(pot: int) -> void:
@@ -1682,7 +1702,7 @@ func _schedule_ads_preload(retry: bool = false) -> void:
 		return
 	_ads_preload_timer_pending = true
 	Ads.set_preload_policy(_ram_tier() != "full") # Dec31 4GB+1GB rewarded-only preload
-	var delay := 5.0 if retry else (30.0 if _ram_tier() != "full" else 10.0) # Dec31 home exit: ads never load in first home seconds
+	var delay := 5.0 if retry else (45.0 if _ram_tier() != "full" else 20.0) # Jan1: ads never load in first home seconds
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_ads_preload_timer_pending = false
 		if _entry != null or _match != null or Accounts.is_login_pending() \
@@ -1705,7 +1725,7 @@ func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 	if _page_preload_timer_pending:
 		return
 	_page_preload_timer_pending = true
-	var delay := 5.0 if retry else (25.0 if _ram_tier() != "full" else 8.0) # Dec31 home exit: no all-screen warming in first home seconds
+	var delay := 5.0 if retry else (35.0 if _ram_tier() != "full" else 15.0) # Jan1: no all-screen warming in first home seconds
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
 		_page_preload_timer_pending = false
 		if _entry != null or Accounts.is_login_pending():
@@ -1830,7 +1850,7 @@ func _show_home() -> void:
 	# Dec 22: minimal-RAM phones render menus at 30 fps (half
 	# the GPU/power draw); matches restore 60 in
 	# _release_preload_for_match.
-	Engine.max_fps = 30 if _ram_tier() != "full" else 60 # Dec31 menus 30fps 4GB/1GB
+	Engine.max_fps = 30 # Jan1: home 30fps every tier, icons still move
 	_log_memory("home")
 	# v10.5 lazy Ads init (Dec 7): NO Ads init on home, ever. The
 	# old deferred warm_up still ran MobileAds.initialize() — a

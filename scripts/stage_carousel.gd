@@ -286,7 +286,7 @@ func _process(delta: float) -> void:
 	# frame looping all children); phase from the wall clock, so
 	# the pulse itself is unchanged.
 	_arrow_accum += delta
-	if _arrow_accum < 0.033:
+	if _arrow_accum < QualityManager.anim_step():
 		return
 	_arrow_accum = 0.0
 	var t := Time.get_ticks_msec() / 1000.0

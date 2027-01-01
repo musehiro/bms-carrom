@@ -217,7 +217,7 @@ class GlossBar:
 	func _process(delta: float) -> void:
 		_t += delta
 		_accum += delta
-		if _accum >= 0.033: # ~30 fps shimmer, freeze-safe
+		if _accum >= QualityManager.anim_step(): # tier-stepped shimmer
 			_accum = 0.0
 			queue_redraw()
 	func _rounded(rect: Rect2, col: Color, radius: int) -> void:

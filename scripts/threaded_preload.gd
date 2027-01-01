@@ -31,14 +31,18 @@ var _budget_bytes := 20 * 1024 * 1024
 # but poll() discards the result instead of pinning it.
 # Re-requesting a path un-ignores it.
 var _ignored: Dictionary = {} # path -> true
+var _start_delay_ms := 150
+var _next_start_msec := 0
 var _requested := 0
 var _settled := 0
 
 ## Tier limits from main: minimal 1 load / 12 MB pins,
 ## low (4GB) 1 / 20 MB, full 2 / 48 MB.
-func set_limits(max_inflight: int, budget_mb: int) -> void:
+func set_limits(max_inflight: int, budget_mb: int,
+		start_delay_ms: int = 150) -> void:
 	_max_inflight = maxi(1, max_inflight)
 	_budget_bytes = maxi(4, budget_mb) * 1024 * 1024
+	_start_delay_ms = maxi(0, start_delay_ms)
 	_enforce_budget()
 
 ## Queue resources for background loading, in priority order.
@@ -58,6 +62,10 @@ func request(paths: Array) -> void:
 	_start_next()
 
 func _start_next() -> void:
+	# Jan 1: never start decodes back-to-back. One texture upload
+	# at a time, with a breath between starts, on every tier.
+	if Time.get_ticks_msec() < _next_start_msec:
+		return
 	while _pending.size() < _max_inflight and not _queue.is_empty():
 		var path: String = _queue.pop_front()
 		if _cache.has(path):
@@ -70,6 +78,8 @@ func _start_next() -> void:
 		var err := ResourceLoader.load_threaded_request(path, "", true)
 		if err == OK:
 			_pending.append(path)
+			_next_start_msec = Time.get_ticks_msec() + _start_delay_ms
+			return
 		else:
 			_settled += 1 # load() fallback at use time
 
@@ -78,8 +88,15 @@ func _start_next() -> void:
 func poll() -> void:
 	if _pending.is_empty() and _queue.is_empty():
 		return
+	# Collect at most ONE finished load per frame: load_threaded_get
+	# uploads the texture on the main thread, and two uploads in
+	# one frame is exactly the home freeze shape.
 	var still: Array = []
+	var collected := false
 	for path in _pending:
+		if collected:
+			still.append(path)
+			continue
 		var status := ResourceLoader.load_threaded_get_status(path)
 		if status == ResourceLoader.THREAD_LOAD_LOADED:
 			var res: Resource = ResourceLoader.load_threaded_get(path)
@@ -88,10 +105,12 @@ func poll() -> void:
 			else:
 				_store(path, res)
 			_settled += 1
+			collected = true
 		elif status == ResourceLoader.THREAD_LOAD_FAILED \
 				or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			_ignored.erase(path)
 			_settled += 1 # dropped; load() fallback at use time
+			collected = true
 		else:
 			still.append(path)
 	_pending = still
@@ -148,6 +167,27 @@ func release_except(keep: Array) -> int:
 	for path in _pending:
 		if not keep.has(path):
 			_ignored[path] = true
+	return dropped
+
+## Drop only these pins/queued loads (login art after entry),
+## leaving home/page pins resident. release_except(PAGE) used
+## to drop every home pin at the exact login->home reveal.
+func release_paths(paths: Array) -> int:
+	var dropped := 0
+	for path in paths:
+		var p := String(path)
+		if _cache.has(p):
+			_cache_bytes -= _estimate_bytes(_cache[p])
+			_cache.erase(p)
+			_cache_order.erase(p)
+			dropped += 1
+		if _queue.has(p):
+			_queue.erase(p)
+			_settled += 1
+		if _pending.has(p):
+			_ignored[p] = true
+	if _cache_bytes < 0:
+		_cache_bytes = 0
 	return dropped
 
 ## Test observability.

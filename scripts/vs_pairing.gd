@@ -1178,7 +1178,7 @@ func _process(delta: float) -> void:
 	_anim_t += delta
 	# Dec 16 freeze fix: ring redraws at ~30 fps, not every frame.
 	_ring_accum += delta
-	if _ring_accum >= 0.033:
+	if _ring_accum >= QualityManager.anim_step():
 		_ring_accum = 0.0
 		for card in _left_cards + _right_cards:
 			var av: AvatarView = card["view"]

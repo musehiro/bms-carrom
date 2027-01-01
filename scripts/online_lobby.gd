@@ -42,11 +42,15 @@ var _radar: RadarView = null
 class RadarView:
 	extends Control
 	var _angle := 0.0
+	var _accum := 0.0
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 	func _process(delta: float) -> void:
 		_angle += delta * 1.2
-		queue_redraw()
+		_accum += delta
+		if _accum >= QualityManager.anim_step(): # Jan1 tier step
+			_accum = 0.0
+			queue_redraw()
 	func _draw() -> void:
 		var c := size / 2
 		var r := minf(size.x, size.y) / 2.0 - 6.0

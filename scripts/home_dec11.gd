@@ -75,11 +75,13 @@ func _ready() -> void:
 	# sit above the bg and below every live control, never eat
 	# taps, and replace the old dead HomeAmbient redraw waste.
 	var sc0 := _scale()
-	if RemoteFlags.home_fx: # server kill-switch (Dec31)
-		PolishFx.glow(self, Rect2(165 * sc0.x, 575 * sc0.y,
+	if RemoteFlags.home_fx: # server kill-switch, cached + live
+		var glow := PolishFx.glow(self, Rect2(165 * sc0.x, 575 * sc0.y,
 			230 * sc0.x, 210 * sc0.y))
-		PolishFx.sparkles(self, Rect2(Vector2.ZERO, size),
+		glow.name = "HomeFxGlow"
+		var spark := PolishFx.sparkles(self, Rect2(Vector2.ZERO, size),
 			Color(1, 0.85, 0.3), 10, 18)
+		spark.name = "HomeFxSparkles"
 	var profile_plate := _u("profile_top", Rect2(0, 88, 300, 140), "profile_requested")
 	# Dec 16 (user): his exact supplied frame by real level/world
 	# rank around the profile pic on the home plate too (rides
@@ -131,7 +133,8 @@ func _ready() -> void:
 	# it was wired to discpool_chosen, so stage/city cards appeared
 	# stacked over the VS screen and no bot game ever started.
 	var bot_btn := _u("bot", Rect2(150, 560, 260, 240), "bot_chosen")
-	PolishFx.gold_shimmer(bot_btn, 3.5) # primary play CTA (Dec 18)
+	if RemoteFlags.home_fx:
+		PolishFx.gold_shimmer(bot_btn, 3.5) # primary play CTA
 	_u("2p", Rect2(430, 560, 260, 240), "carrom_chosen")
 	_u("4p", Rect2(150, 820, 260, 240), "doubles_chosen")
 	_u("free", Rect2(430, 820, 260, 240), "freestyle_chosen")
@@ -169,12 +172,34 @@ func _ready() -> void:
 	_anim.append([level_label, level_label.position, "bob", float("profile_top".hash() % 628) / 100.0])
 	# Coins/gems/chest sparkle (gold, pink, gold).
 	var sc2 := _scale()
-	RoyalUi.sparkle(self, Vector2(435 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1, 0.85, 0.3), 22)
-	RoyalUi.sparkle(self, Vector2(700 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1.0, 0.55, 0.70), 20)
-	if QualityManager.tier != "minimal": # Dec31: 3rd emitter off on 1 GB
-		RoyalUi.sparkle(self, Vector2(771 * sc2.x, 532 * sc2.y), Vector2(46 * sc2.x, 40 * sc2.y), Color(1, 0.85, 0.3), 24)
+	if RemoteFlags.home_fx:
+		var sp1 := RoyalUi.sparkle(self, Vector2(435 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1, 0.85, 0.3), 22)
+		sp1.name = "HomeFxCoins"
+		var sp2 := RoyalUi.sparkle(self, Vector2(700 * sc2.x, 138 * sc2.y), Vector2(90 * sc2.x, 26 * sc2.y), Color(1.0, 0.55, 0.70), 20)
+		sp2.name = "HomeFxGems"
+		if QualityManager.tier == "full": # Jan1: 3rd emitter full only
+			var sp3 := RoyalUi.sparkle(self, Vector2(771 * sc2.x, 532 * sc2.y), Vector2(46 * sc2.x, 40 * sc2.y), Color(1, 0.85, 0.3), 24)
+			sp3.name = "HomeFxChest"
 	refresh()
 	PolishFx.fade_in(self, 0.18) # gentle home entrance (Dec 18)
+
+## Live server kill-switch: stop FX already on screen. Icon
+## bob/pulse motion itself stays (the player likes it moving).
+func set_home_fx_enabled(enabled: bool) -> void:
+	if enabled:
+		return
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if n != self and (String(n.name).begins_with("HomeFx")
+				or String(n.name) == "GoldShimmer"):
+			if n is CPUParticles2D:
+				(n as CPUParticles2D).emitting = false
+			n.set_process(false)
+			if n is CanvasItem:
+				(n as CanvasItem).visible = false
 
 func _u(tex_name: String, r: Rect2, sig: String) -> TextureRect:
 	var sc := _scale()
@@ -711,15 +736,11 @@ func _process(delta: float) -> void:
 				var k := 1.0 + sin(_t * 2.4 + ph) * 0.012
 				if node.scale.x >= 0.99:
 					node.scale = Vector2(k, k)
-				# Dec31: modulate on large textures forces a
-				# blend recomposite; weak tiers move only.
-				if QualityManager.tier == "full":
-					node.modulate = Color(1, 1, 1).lerp(Color(1.12, 1.08, 0.95), 0.5 + 0.5 * sin(_t * 2.4 + ph))
+				# Jan1: no modulate on large textures any tier;
+				# scale/position motion stays, blend recomposite goes.
 			"shine", "pulse":
 				var k2 := 1.0 + sin(_t * 3.0 + ph) * 0.02
 				node.scale = Vector2(k2, k2)
-				if QualityManager.tier == "full":
-					node.modulate = Color(1, 1, 1).lerp(Color(1.15, 1.1, 0.9), 0.5 + 0.5 * sin(_t * 3.0 + ph))
 
 func _add_mode(i: int, rect: Rect2, sig: String) -> void:
 	var b := TextureButton.new()

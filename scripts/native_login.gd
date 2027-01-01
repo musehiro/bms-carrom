@@ -34,7 +34,7 @@ signal facebook_still_waiting
 ## Main also reports focus loss/gain (ad, sheet, home button)
 ## through set_unfocused; any tap clears a stale unfocused flag
 ## (Main._input), so a missed focus-in can never strand 15 fps.
-const NORMAL_MAX_FPS := 60
+const NORMAL_MAX_FPS := 30 # Jan1: sheet close lands on home (30fps menu cap)
 const SHEET_MAX_FPS := 15
 static var _sheet_active := false
 static var _unfocused := false

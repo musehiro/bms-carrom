@@ -509,7 +509,7 @@ static func bob(node: Control, amp: float = 5.0, period: float = 1.6) -> void:
 static func sparkle(parent: Node, centre: Vector2, spread: Vector2, col: Color = Color(1, 0.85, 0.3), amount: int = 26) -> CPUParticles2D:
 	var p := CPUParticles2D.new()
 	p.position = centre
-	p.amount = mini(QualityManager.particle_amount(amount), 24) # Dec 16 cap 24, v14.24 tier scale
+	p.amount = mini(QualityManager.particle_amount(amount), 12) # Jan1 cap 12 every tier
 	p.lifetime = 1.4
 	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	p.emission_rect_extents = spread
@@ -519,8 +519,7 @@ static func sparkle(parent: Node, centre: Vector2, spread: Vector2, col: Color =
 	p.initial_velocity_max = 46.0
 	p.gravity = Vector2(0, -26)
 	p.color = col
-	if QualityManager.tier != "full":
-		p.fixed_fps = 15 # Dec31: CPU particles at 15 Hz on weak phones
+	p.fixed_fps = 15 # Jan1: CPU particles at 15 Hz every tier
 	PolishFx.apply_soft(p, 10.0, 20.0) # soft round motes (Dec 18)
 	parent.add_child(p)
 	p.emitting = true

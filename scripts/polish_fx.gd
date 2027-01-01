@@ -167,8 +167,8 @@ static func _kill_tween(owner: Node) -> void:
 ## input never blocked). Safe before the node enters the tree.
 ## Skips nodes already mid-animation (alpha < 0.99).
 static func fade_in(c: Control, dur: float = 0.18) -> void:
-	if QualityManager.tier == "minimal":
-		return # Dec31: no full-screen modulate fade on 1 GB
+	if QualityManager.tier != "full":
+		return # Jan1: no full-screen modulate fade on weak tiers
 	if c.modulate.a < 0.99 or c.has_meta("polish_fade"):
 		return
 	c.set_meta("polish_fade", true)
@@ -193,8 +193,8 @@ static func _fade_now(c: Control, dur: float) -> void:
 ## sweeps, no _process, killed with the host. Freeze-safe: one
 ## tween + one small gradient texture per host, idempotent.
 static func gold_shimmer(host: Control, interval: float = 2.8) -> void:
-	if QualityManager.tier == "minimal":
-		return # Dec31: clip_contents sweep off on 1 GB
+	if QualityManager.tier != "full":
+		return # Jan1: clip_contents sweep full tier only
 	if host.has_meta("gold_shimmer"):
 		return
 	host.set_meta("gold_shimmer", true)
@@ -279,11 +279,9 @@ static func burst(parent: Node, centre: Vector2, col: Color = GOLD,
 static func sparkles(parent: Node, rect: Rect2, col: Color = GOLD,
 		count: int = 12, seed_value: int = 7) -> SparkleLayer:
 	var layer := SparkleLayer.new()
-	var cap := MAX_AMBIENT
+	var cap := 7 # Jan1: ambient stars capped every tier
 	if QualityManager.tier == "minimal":
 		cap = 4
-	elif QualityManager.tier == "low":
-		cap = 7
 	layer.setup(rect, col, clampi(count, 1, cap), seed_value)
 	parent.add_child(layer)
 	return layer
@@ -294,8 +292,7 @@ static func sparkles(parent: Node, rect: Rect2, col: Color = GOLD,
 static func glow(parent: Node, rect: Rect2, col: Color = GOLD) -> GlowLayer:
 	var layer := GlowLayer.new()
 	layer.setup(rect, col)
-	if QualityManager.tier == "minimal":
-		layer.frozen = true # Dec31: static halo, no blurred redraw loop on 1 GB
+	layer.frozen = true # Jan1: static halo every tier, no blurred redraw loop
 	parent.add_child(layer)
 	return layer
 
