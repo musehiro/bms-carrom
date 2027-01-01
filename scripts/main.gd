@@ -160,6 +160,8 @@ var _loading: LoadingScreen = null
 var _nearby: NearbyScreen = null
 var _match: MatchScreen = null
 var _entry: EntryScreen = null # v9 entry: the login-choice screen — null when not showing
+var _entry_pending := false # Jan 1: re-sign-in overlay waiting for Home (never mount over a stage/match screen)
+var _pending_entry_notice := ""
 var _name_sheet_entry_flow := false # the open name sheet belongs to the entry flow (cancel goes home, not back to the entry screen)
 var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
 var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
@@ -929,6 +931,19 @@ func _clear() -> void:
 # notice line under the buttons.
 
 func _show_entry_with_notice(notice := "") -> void:
+	# Jan 1 (user screenshot): the background session restore can
+	# fail AFTER the player already tapped 2 PLAYERS. Mounting the
+	# login overlay then put it over the stage card — card visible
+	# (z 10) but its ENTER tap swallowed by the overlay's scroll
+	# container: click sound, no match, stuck. The overlay only
+	# ever mounts on Home; anywhere else it waits for Home.
+	if _entry == null and (_home == null or not is_instance_valid(_home)):
+		_entry_pending = true
+		_pending_entry_notice = notice
+		_log_launch("entry overlay deferred until home")
+		return
+	_entry_pending = false
+	_pending_entry_notice = ""
 	if _entry != null:
 		_entry.queue_free()
 		_entry = null
@@ -1132,8 +1147,24 @@ func _on_sign_in_requested() -> void:
 ## Re-entrant-safe: a second online tap while the sheet is open does
 ## nothing — the first sheet's `then` still runs on save.
 func _ensure_online_identity_and_name(players: int, then: Callable) -> void:
-	if _name_sheet != null:
-		return # the sheet is already open — its save runs its `then`
+	if _name_sheet != null and is_instance_valid(_name_sheet):
+		# Jan 1: never a silent dead tap — the open sheet takes THIS
+		# tap's continuation and comes to the front where it can be
+		# seen and used (it may sit under a newer screen).
+		_pending_online_then = then
+		_name_sheet.visible = true
+		move_child(_name_sheet, get_child_count() - 1)
+		return
+	_name_sheet = null # stale ref to a freed sheet never blocks ENTER
+	if not Accounts.has_identity() and Accounts.session_needs_sign_in():
+		# Expired session: say so and take the player to the login
+		# overlay on Home — never silently create a fresh anonymous
+		# identity over their Gmail profile, never a dead ENTER tap.
+		_toast("Your sign-in expired — sign in again to play online.")
+		_entry_pending = true
+		_pending_entry_notice = "Your sign-in expired — sign in again to restore your coins and level."
+		_show_home()
+		return
 	if not Accounts.has_identity():
 		var anon := await Accounts.ensure_anonymous_session()
 		if not Accounts.has_identity():
@@ -1157,8 +1188,12 @@ func _ensure_online_identity_and_name(players: int, then: Callable) -> void:
 	then.call()
 
 func _show_name_sheet(then: Callable, prefill: String = "") -> void:
-	if _name_sheet != null:
+	if _name_sheet != null and is_instance_valid(_name_sheet):
+		_pending_online_then = then
+		_name_sheet.visible = true
+		move_child(_name_sheet, get_child_count() - 1)
 		return
+	_name_sheet = null
 	_pending_online_then = then
 	_name_sheet = NameSheet.new()
 	add_child(_name_sheet)
@@ -1874,6 +1909,14 @@ func _show_home() -> void:
 	# Keep the cloud profile up to date (coins/XP change after matches
 	# and ads). Silent no-op when there is no session yet.
 	Accounts.sync_to_cloud()
+	# Jan 1: a re-sign-in overlay that arrived while the player was
+	# on a stage/match screen mounts now, on Home, where it belongs.
+	if _entry_pending:
+		var notice := _pending_entry_notice
+		_entry_pending = false
+		_pending_entry_notice = ""
+		_show_entry_with_notice(notice)
+		return
 	# v8.2: a sign-in/link that adopted a provider name already taken
 	# by someone else left link_name_suggestion — open the name sheet
 	# pre-filled with the suggested variant, so the player picks a
@@ -4664,6 +4707,7 @@ func _toast(text: String) -> void:
 	if is_instance_valid(_toast_label):
 		_toast_label.queue_free()
 	_toast_label = Label.new()
+	_toast_label.z_index = 200 # Jan 1: above stage cards (z 10) — a gate refusal must be seen
 	_toast_label.text = text
 	_toast_label.add_theme_font_size_override("font_size", 22)
 	_toast_label.add_theme_color_override("font_color", Color(1, 0.9, 0.5))

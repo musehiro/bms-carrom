@@ -40,9 +40,9 @@ func _ready() -> void:
 	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.49/189", presets.contains("version/code=189")
-		and presets.contains("version/name=\"14.49\"")
-		and upd.contains("MY_VERSION_CODE := 189"))
+	_check("version sync 14.51/191", presets.contains("version/code=191")
+		and presets.contains("version/name=\"14.51\"")
+		and upd.contains("MY_VERSION_CODE := 191"))
 	# Jan 1 home freeze after Gmail:
 	var rf_src := _read("res://scripts/remote_flags.gd")
 	_check("flags cached before home", rf_src.contains("load_cached")
@@ -64,6 +64,27 @@ func _ready() -> void:
 	_check("no modulate pulse any tier", not home_src.contains("node.modulate = Color(1, 1, 1).lerp"))
 	_check("glow frozen every tier", fx_src.contains("layer.frozen = true"))
 	_check("shimmer full tier only", fx_src.contains("clip_contents sweep full tier only"))
+	# Jan 1 2 PLAYERS ENTER stuck: expired-session login overlay
+	# mounted over the stage card and swallowed the ENTER tap.
+	_check("entry overlay deferred off home",
+		main_src.contains("_entry_pending = true")
+		and main_src.contains("entry overlay deferred until home"))
+	_check("pending entry mounts on home",
+		main_src.contains("if _entry_pending:"))
+	_check("expired session gate explains itself",
+		main_src.contains("session_needs_sign_in()")
+		and main_src.contains("sign in again to play online"))
+	_check("name sheet never silent dead tap",
+		main_src.contains("move_child(_name_sheet, get_child_count() - 1)"))
+	_check("toast above stage cards", main_src.contains("_toast_label.z_index = 200"))
+	var main_inst = load("res://scripts/main.gd").new()
+	main_inst._home = null
+	main_inst._entry = null
+	main_inst._show_entry_with_notice("expired")
+	_check("entry deferred behaviour", main_inst._entry_pending
+		and main_inst._entry == null
+		and main_inst._pending_entry_notice == "expired")
+	main_inst.free()
 	# Behaviour: queue drains one at a time, budget evicts.
 	var tp = load("res://scripts/threaded_preload.gd").new()
 	tp.set_limits(1, 4)

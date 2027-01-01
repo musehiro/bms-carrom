@@ -404,6 +404,15 @@ var turn_time_left := 25.0
 var turn_time_max := 25.0
 var timeouts_in_a_row := 0
 var remote_timeouts := 0
+## Jan 1 (user): a match NEVER waits for one player. The pause
+## menu does not freeze the tree, and screen-off / background
+## time is caught up on resume from the wall clock — the turn
+## timer keeps running, an absent player's turn times out and
+## skips, bots keep playing their turns, and the match finishes
+## win or lose even if he comes back hours later. Real players
+## must never sit waiting on someone who put the phone down.
+var _backgrounded_at_unix := 0.0
+var _catching_up := false
 ## v8.4 TURN/RESULT AUTHORITY (Dec 2 mirrored-win fix): ONE phone
 ## decides turns, timeouts and forfeit results — the BREAKER
 ## (rules_state["breaker"] == local_seat; in 2p the local frame puts
@@ -2068,7 +2077,7 @@ func _shoot(dir: Vector2, power: float, by_local: bool, speed_override: float = 
 		_shot_start_pos[i] = pieces[i]["pos"]
 	_prev_striker_vel = _pending_impulse
 	Sfx.click(power, (_striker["pos"] as Vector2).x)
-	if Save.vibration_on:
+	if Save.vibration_on and not _catching_up:
 		Input.vibrate_handheld(30)
 	if by_local and net:
 		# The shot carries the striker's position + seat so every client
@@ -2201,7 +2210,7 @@ func _on_piece_pocketed(p: Dictionary) -> void:
 	# stacking on the ones already there (queen too).
 	board_view.add_to_pocket(String(p["kind"]), int(p.get("pocket_idx", 0)))
 	Sfx.pocket(String(p["kind"]), (p["pos"] as Vector2).x)
-	if Save.vibration_on:
+	if Save.vibration_on and not _catching_up:
 		Input.vibrate_handheld(60)
 
 func _free_spot_near(pos: Vector2) -> Vector2:
@@ -2419,7 +2428,7 @@ func _apply_events(events: Array, shooter: int) -> void:
 					_show_message("Opponent pocketed the Red — they must cover it with another puck", 2.5)
 				# No pocket sound here: _on_piece_pocketed already
 				# played the real fall when she dropped.
-				if Save.vibration_on:
+				if Save.vibration_on and not _catching_up:
 					Input.vibrate_handheld(60)
 				if shooter == local_seat:
 					_my_queen_pending = true
@@ -3339,6 +3348,98 @@ func _tick_display_timer(delta: float) -> void:
 	if _remote_shot_in_flight:
 		return
 	turn_time_left = maxf(0.0, turn_time_left - delta)
+
+## Jan 1 (user): stamp the wall clock when the app leaves the
+## screen mid-match (power button, home, another app); on return,
+## replay the elapsed time through the match (see
+## _catch_up_after_background). Focus-out also fires for system
+## sheets/ads — a short absence just deducts its seconds, which
+## is exactly what the other players experienced too.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED \
+			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if _backgrounded_at_unix <= 0.0 and not result_shown \
+				and phase != "over" and not rules_state.is_empty():
+			_backgrounded_at_unix = Time.get_unix_time_from_system()
+	elif what == NOTIFICATION_APPLICATION_RESUMED \
+			or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		if _backgrounded_at_unix > 0.0:
+			var elapsed := Time.get_unix_time_from_system() - _backgrounded_at_unix
+			_backgrounded_at_unix = 0.0
+			if elapsed >= 0.5:
+				# Deferred: let queued net messages / the resume
+				# frame land first, then settle the clock.
+				_catch_up_after_background.call_deferred(elapsed)
+
+## Jan 1 (user): the match kept running while this phone was
+## off/backgrounded — settle it now. Every seat's clock ran:
+## a seat that never shot times out and the turn skips to the
+## next player; local bots actually play their turns (plan +
+## physics settled synchronously, muted); the local player's
+## own turns skip the same way. Runs until the elapsed time is
+## consumed or the match ends — coming back two hours later
+## finds a finished match, never a frozen one. Online, only
+## the authority settles turns (the other phone's display clock
+## just deducts; the authority's turn/result messages sync it).
+func _catch_up_after_background(elapsed: float) -> void:
+	if _catching_up or result_shown or phase == "over" \
+			or rules_state.is_empty() or _tutorial_active:
+		return
+	if mode == "online" and not _is_turn_authority() and _any_real_shot:
+		_tick_display_timer(elapsed)
+		return
+	_catching_up = true
+	var bus := AudioServer.get_bus_index("Master")
+	var was_muted := AudioServer.is_bus_mute(bus) if bus >= 0 else false
+	if bus >= 0:
+		AudioServer.set_bus_mute(bus, true)
+	var remaining := elapsed
+	var guard := 0
+	while remaining > 0.01 and not result_shown and phase != "over" and guard < 600:
+		guard += 1
+		if phase == "shooting":
+			# A stroke in flight when the screen went off settles
+			# now, consuming its real flight time.
+			var steps := 0
+			while phase == "shooting" and steps < 1800:
+				steps += 1
+				_physics_process(CarromPhysics.FIXED_DT)
+				remaining -= CarromPhysics.FIXED_DT
+			continue
+		if phase != "place":
+			break
+		var turn := int(rules_state["turn"])
+		if _is_local_ai_mode() and turn != local_seat:
+			# Bot seat: it played while he was away. Plan if
+			# needed, then consume its human timeline.
+			if _ai_stage == 0:
+				_run_ai(0.0)
+			var plan_left := maxf(0.0, float(_ai_plan.get("total", 0.0)) - _ai_t)
+			if plan_left > turn_time_left:
+				# The bot's own clock ran out before its plan
+				# finished — its turn skips like anyone's.
+				remaining -= turn_time_left
+				_tick_timer(turn_time_left + 0.01)
+			elif remaining < plan_left:
+				turn_time_left -= remaining
+				_run_ai(remaining)
+				remaining = 0.0
+			else:
+				remaining -= plan_left
+				turn_time_left -= plan_left
+				_run_ai(plan_left + 0.01) # fires the shot
+		elif remaining < turn_time_left:
+			turn_time_left -= remaining
+			remaining = 0.0
+		else:
+			# This seat never shot: time out, skip to the next.
+			remaining -= turn_time_left
+			_tick_timer(turn_time_left + 0.01)
+	if bus >= 0:
+		AudioServer.set_bus_mute(bus, was_muted)
+	_catching_up = false
+	_refresh_turn_timer()
+	_update_hud()
 
 func _tick_timer(delta: float) -> void:
 	# v8.4: the non-authority phone NEVER decides a STARTED match on
@@ -5479,13 +5580,12 @@ func _on_pause_pressed() -> void:
 		return
 	if get_tree().paused:
 		return
-	# F5: actually pause — freezing the tree stops _process (turn timer
-	# + AI) and _physics_process while the menu is open. The popup runs
-	# with PROCESS_MODE_ALWAYS so its buttons still work; every exit
-	# from it unpauses first.
-	get_tree().paused = true
+	# Jan 1 (user): the menu NEVER pauses the match — the turn
+	# timer keeps running, bots keep playing, and an absent
+	# player's turn times out and skips. Other players (real or
+	# bot) must not sit waiting because one player opened a menu
+	# or put the phone down. The dim blocks board input only.
 	var pop: Dictionary = UiKit.popup_window("PAUSED", Vector2(480, 380))
-	pop["dim"].process_mode = Node.PROCESS_MODE_ALWAYS
 	_hud.add_child(pop["dim"])
 	var box: VBoxContainer = pop["box"]
 	var resume := UiKit.gold_button("RESUME", 28)
@@ -5526,7 +5626,7 @@ func _show_message(text: String, seconds: float) -> void:
 	# the drain below, direct ones are skipped (they are 2.5 s
 	# transient hints, and the panel closes long before the next
 	# one matters).
-	if _quick_chat_is_open():
+	if _quick_chat_is_open() or _catching_up:
 		return
 	_msg_label.text = text
 	_msg_pill.visible = true
@@ -5629,6 +5729,8 @@ func _ensure_quick_chat() -> void:
 ## clearly winning or about to lose. One short phrase + smiley
 ## near its profile; caps/gap in QuickChat.bot_should_react.
 func _maybe_bot_reaction(shooter: int, kinds: Array) -> void:
+	if _catching_up:
+		return # Jan 1: no chat spam for shots played while away
 	if player_count != 2 or _hud_root == null or _is_freestyle():
 		return
 	if mode == "online" and not opponent_is_matchmaking_bot:
