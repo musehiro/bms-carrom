@@ -162,7 +162,16 @@ var _match: MatchScreen = null
 var _entry: EntryScreen = null # v9 entry: the login-choice screen — null when not showing
 var _entry_pending := false # Jan 1: re-sign-in overlay waiting for Home (never mount over a stage/match screen)
 var _pending_entry_notice := ""
-var _launch_gate: Control = null # Jan 1 fast-tap: loading gate over Home until launch identity settles
+var _launch_gate: Control = null # Jan 1: 0-100 loading gate over Home (see _show_launch_gate)
+var _gate_bar: ProgressBar = null
+var _gate_pct: Label = null
+var _gate_button: Button = null
+var _gate_shown := 0.0 # visible count 0..100 (animated, never jumps)
+var _gate_elapsed := 0.0
+var _gate_settled := false # identity done (or 20 s backstop) -> count may reach 100
+var _gate_pending_entry := false # at button tap, show login overlay on top
+var _gate_pending_notice := ""
+var _gate_tail_done := false
 var _name_sheet_entry_flow := false # the open name sheet belongs to the entry flow (cancel goes home, not back to the entry screen)
 var _name_sheet: NameSheet = null # v8.2: the choose-your-name sheet — null when not showing
 var _pending_online_then: Callable = Callable() # v8.2: the online action waiting for a name (called once the name is claimed)
@@ -350,8 +359,9 @@ func _ready() -> void:
 	# only after sign-in/entry completes (_check_update_after_login),
 	# and only when a genuinely newer build is published.
 	if Save.session_refresh_token == "" and EntryScreen.needs_entry_screen():
-		_log_launch("fresh: home first, then entry overlay")
-		_show_entry()
+		_log_launch("fresh: home first, loading gate, then entry overlay")
+		_show_launch_gate()
+		_gate_settle_entry("")
 		return
 	_launch_background()
 
@@ -445,63 +455,194 @@ func _log_launch(step: String) -> void:
 ## except the expired-session re-sign-in overlay.
 var _update_checked := false
 func _check_update_after_login() -> void:
+	if not is_inside_tree():
+		return
 	if _update_checked:
 		return
 	_update_checked = true
 	preload("res://scripts/update_check.gd").new().check(self)
 
-## Jan 1 fast-tap (user screenshot): home shows while the session
-## restore runs in the background. A fast 2 PLAYERS tap opened the
-## stage card, then the expired-session login overlay mounted
-## BEHIND the card — register buttons highlighted at the sides,
-## nothing tappable, stuck. Waiting on Home a moment worked
-## because restore had settled. Fix: a visible loading gate over
-## Home blocks every tap until identity settles (restore ok,
-## expired -> entry overlay, or anon done). 20 s backstop opens
-## it no matter what — local play is never stranded.
+## Jan 1 evening (user spec, exact): after the intro video the
+## home page loads BEHIND a loading window — a bar counting
+## 0 to 100, every tap blocked until 100. At 100 a highlighted
+## button appears and ONLY tapping it removes the window; it
+## never auto-removes. Built from his supplied elements: gold
+## bar (same style as LoadingScreen) + his gold price button
+## (RoyalUi GREEN = price_gold.png) with Cinzel text.
+## The count is tied to real launch work: it climbs to 90 while
+## identity (restore / anonymous) is still settling, creeps
+## toward 99 on a slow network, and only reaches 100 once
+## identity has settled — success, expired (login then shows
+## ON TOP after the tap), or failure. A 20 s backstop settles
+## it no matter what, so the player is never trapped below 100.
+## Minimum visible count ~2.5 s: never a jump straight to 100.
+const GATE_MIN_COUNT_S := 2.5
+const GATE_BACKSTOP_S := 20.0
+
 func _show_launch_gate() -> void:
 	if _launch_gate != null and is_instance_valid(_launch_gate):
 		return
+	_gate_shown = 0.0
+	_gate_elapsed = 0.0
+	_gate_settled = false
+	_gate_pending_entry = false
+	_gate_pending_notice = ""
+	_gate_tail_done = false
 	var gate := ColorRect.new()
-	gate.color = Color(0.05, 0.01, 0.02, 0.72)
+	gate.name = "LaunchLoadingGate"
+	gate.color = Color(0.05, 0.01, 0.02, 0.62) # home visible behind
 	gate.set_anchors_preset(Control.PRESET_FULL_RECT)
-	gate.mouse_filter = Control.MOUSE_FILTER_STOP
+	gate.mouse_filter = Control.MOUSE_FILTER_STOP # blocks every tap
 	gate.z_index = 90
-	var label := Label.new()
-	label.text = "Loading…"
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 34)
-	label.set_anchors_preset(Control.PRESET_CENTER)
-	label.position = Vector2(-120, -24)
-	label.size = Vector2(240, 48)
-	gate.add_child(label)
+	var box := VBoxContainer.new()
+	box.name = "GateBox"
+	box.add_theme_constant_override("separation", 16)
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.position = Vector2(-260, -150)
+	box.size = Vector2(520, 300)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gate.add_child(box)
+	var title := RoyalUi.label("LOADING", 40, RoyalUi.GOLD_LIGHT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	_gate_bar = ProgressBar.new()
+	_gate_bar.name = "GateBar"
+	_gate_bar.min_value = 0
+	_gate_bar.max_value = 100
+	_gate_bar.value = 0
+	_gate_bar.show_percentage = false
+	_gate_bar.custom_minimum_size = Vector2(520, 34)
+	_gate_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.10, 0.05, 0.03, 0.95)
+	bar_bg.set_corner_radius_all(17)
+	bar_bg.border_color = UiKit.GOLD
+	bar_bg.set_border_width_all(2)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = UiKit.GOLD_LIGHT
+	bar_fill.set_corner_radius_all(15)
+	_gate_bar.add_theme_stylebox_override("background", bar_bg)
+	_gate_bar.add_theme_stylebox_override("fill", bar_fill)
+	box.add_child(_gate_bar)
+	_gate_pct = RoyalUi.label("0%", 36, RoyalUi.CREAM)
+	_gate_pct.name = "GatePct"
+	_gate_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_gate_pct)
+	# His gold button, highlighted (pulsing) once shown at 100.
+	# Space reserved from the start so nothing jumps.
+	_gate_button = RoyalUi.button("\u25b6  PLAY", 38, RoyalUi.GREEN)
+	_gate_button.name = "GatePlayButton"
+	_gate_button.custom_minimum_size = Vector2(340, 92)
+	_gate_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_gate_button.visible = false
+	_gate_button.pressed.connect(_dismiss_launch_gate)
+	box.add_child(_gate_button)
 	add_child(gate)
+	move_child(gate, get_child_count() - 1)
 	_launch_gate = gate
 	_log_launch("launch gate shown")
-	get_tree().create_timer(20.0).timeout.connect(_close_launch_gate)
+	if is_inside_tree():
+		get_tree().create_timer(GATE_BACKSTOP_S).timeout.connect(_gate_backstop)
+
+## 20 s with identity still unsettled (dead network / hung
+## restore): settle anyway — count reaches 100, button appears,
+## player taps through to local play. Never trapped.
+func _gate_backstop() -> void:
+	if _launch_gate != null and is_instance_valid(_launch_gate) and not _gate_settled:
+		_log_launch("launch gate backstop settle")
+		_gate_settled = true
+
+## Advance the visible count. Called from _process.
+func _update_launch_gate(delta: float) -> void:
+	if _launch_gate == null or not is_instance_valid(_launch_gate):
+		return
+	_gate_elapsed += delta
+	var target := 100.0 if _gate_settled else minf(99.0, 90.0 + _gate_elapsed * 0.45)
+	if _gate_shown < target:
+		_gate_shown = minf(target, _gate_shown + delta * 100.0 / GATE_MIN_COUNT_S)
+		if _gate_bar != null:
+			_gate_bar.value = _gate_shown
+		if _gate_pct != null:
+			_gate_pct.text = "%d%%" % int(_gate_shown)
+	if _gate_shown >= 100.0 and _gate_button != null and not _gate_button.visible:
+		_gate_button.visible = true
+		_log_launch("launch gate 100, button shown")
+		if _gate_button.is_inside_tree():
+			var tw := _gate_button.create_tween().set_loops()
+			tw.tween_property(_gate_button, "scale", Vector2(1.07, 1.07), 0.45)
+			tw.tween_property(_gate_button, "scale", Vector2.ONE, 0.45)
+
+## Identity settled, home is the destination. If the gate is
+## already gone (backstop + tap beat the network), run the
+## launch tail now; otherwise the button tap runs it.
+func _gate_settle_home() -> void:
+	_gate_settled = true
+	if _launch_gate == null or not is_instance_valid(_launch_gate):
+		_launch_tail()
+
+## Identity settled, re-sign-in needed: login overlay shows
+## only AFTER the button tap, mounted on top of Home (never
+## behind a stage card — _show_entry_with_notice defers if a
+## non-home screen is somehow up).
+func _gate_settle_entry(notice: String) -> void:
+	_gate_settled = true
+	if _launch_gate != null and is_instance_valid(_launch_gate):
+		_gate_pending_entry = true
+		_gate_pending_notice = notice
+	else:
+		_show_entry_with_notice(notice)
+
+## The ONLY way the window leaves: the player taps the button
+## at 100. No timer ever removes it.
+func _dismiss_launch_gate() -> void:
+	if _gate_shown < 100.0:
+		return
+	_close_launch_gate()
+	_log_launch("launch gate dismissed by tap")
+	if _gate_pending_entry:
+		_gate_pending_entry = false
+		var notice := _gate_pending_notice
+		_gate_pending_notice = ""
+		_show_entry_with_notice(notice)
+	elif _gate_settled:
+		_launch_tail()
+	# else: backstop tap before identity settled — the settle
+	# call runs the tail / entry when the network answers.
+
+func _launch_tail() -> void:
+	if _gate_tail_done:
+		return
+	_gate_tail_done = true
+	Friends.start_listening()
+	_check_update_after_login()
+	_log_launch("background sign-in done")
+	_log_memory("after login") # Dec 22 v14.24 Gemini checkpoint
 
 func _close_launch_gate() -> void:
 	if _launch_gate != null and is_instance_valid(_launch_gate):
+		# Remove NOW, not next frame: a queued-free gate still in
+		# the child list reads as a non-home screen and would
+		# defer the login overlay that must mount on top.
+		if _launch_gate.get_parent() == self:
+			remove_child(_launch_gate)
 		_launch_gate.queue_free()
 	_launch_gate = null
+	_gate_bar = null
+	_gate_pct = null
+	_gate_button = null
 
 func _launch_background() -> void:
 	_show_launch_gate()
 	if Save.session_refresh_token != "":
 		await Accounts.restore_session()
 		if Accounts.session_needs_sign_in():
-			_close_launch_gate()
-			_show_entry_with_notice("Your sign-in expired — sign in again to restore your coins and level.")
+			_gate_settle_entry("Your sign-in expired — sign in again to restore your coins and level.")
 			return
 	elif not Accounts.has_identity():
 		var anon := await Accounts.ensure_anonymous_session()
 		if not bool(anon.get("ok", false)):
 			push_warning("Anonymous sign-in failed at startup (%s) — continuing local-only." % String(anon.get("error", "?")))
-	_close_launch_gate()
-	Friends.start_listening()
-	_check_update_after_login()
-	_log_launch("background sign-in done")
-	_log_memory("after login") # Dec 22 v14.24 Gemini checkpoint
+	_gate_settle_home()
 
 func _continue_launch() -> void:
 	if not Accounts.has_identity():
@@ -652,6 +793,7 @@ func _update_home_pause() -> void:
 		_home.process_mode = want
 
 func _process(delta: float) -> void:
+	_update_launch_gate(delta)
 	if _preload != null and not _preload.is_done():
 		_preload.poll()
 	# Dec 19 night crash-again (board shown, app closes): entering
@@ -925,6 +1067,9 @@ func _clear() -> void:
 	_match = null
 	_entry = null # freed with the children above
 	_launch_gate = null # freed with the children above
+	_gate_bar = null
+	_gate_pct = null
+	_gate_button = null
 	_name_sheet_entry_flow = false
 	_name_sheet = null # freed with the children above
 	_pending_online_then = Callable()
@@ -1028,7 +1173,7 @@ func _show_entry() -> void:
 	# did not mount with its Guest button (a build that cannot show
 	# it), never leave the player on a dead loading screen: fall
 	# through to the guest launch so home is always reachable.
-	if _entry._guest_button == null:
+	if _entry._guest_button == null and is_inside_tree(): # _ready builds it on tree entry
 		push_warning("[LAUNCH] entry screen mounted without its Guest button — continuing as guest")
 		_entry.queue_free()
 		_entry = null
@@ -1964,7 +2109,7 @@ func _show_home() -> void:
 	Accounts.sync_to_cloud()
 	# Jan 1: a re-sign-in overlay that arrived while the player was
 	# on a stage/match screen mounts now, on Home, where it belongs.
-	if _entry_pending:
+	if _entry_pending and (_launch_gate == null or not is_instance_valid(_launch_gate)):
 		var notice := _pending_entry_notice
 		_entry_pending = false
 		_pending_entry_notice = ""

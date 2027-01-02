@@ -40,9 +40,9 @@ func _ready() -> void:
 	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.52/192", presets.contains("version/code=192")
-		and presets.contains("version/name=\"14.52\"")
-		and upd.contains("MY_VERSION_CODE := 192"))
+	_check("version sync 14.53/193", presets.contains("version/code=193")
+		and presets.contains("version/name=\"14.53\"")
+		and upd.contains("MY_VERSION_CODE := 193"))
 	# Jan 1 home freeze after Gmail:
 	var rf_src := _read("res://scripts/remote_flags.gd")
 	_check("flags cached before home", rf_src.contains("load_cached")
@@ -70,7 +70,7 @@ func _ready() -> void:
 		main_src.contains("_entry_pending = true")
 		and main_src.contains("entry overlay deferred until home"))
 	_check("pending entry mounts on home",
-		main_src.contains("if _entry_pending:"))
+		main_src.contains("if _entry_pending and (_launch_gate == null"))
 	_check("expired session gate explains itself",
 		main_src.contains("session_needs_sign_in()")
 		and main_src.contains("sign in again to play online"))

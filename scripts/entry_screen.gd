@@ -370,6 +370,8 @@ func show_recovery_ui() -> void:
 	_set_message(_info_label, "Still waiting for Google? Tap RETRY below to pick your account again, or CANCEL to play as a guest.")
 
 func _set_message(label: Label, text: String) -> void:
+	if label == null:
+		return
 	label.text = text
 	label.visible = text != ""
 

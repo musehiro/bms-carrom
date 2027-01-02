@@ -162,6 +162,17 @@ func _free_main() -> void:
 		_main = null
 	await _frames(5)
 
+## Jan 1 evening spec: 0-100 loading gate over home, highlighted
+## button at 100, only its tap removes the window. Drive it.
+func _tap_launch_gate() -> bool:
+	var btn_ok := await _wait_for_condition(
+		func() -> bool: return _main._gate_button != null and _main._gate_button.visible, 25.0)
+	_check("entry: loading gate reaches 100, button shows", btn_ok)
+	if btn_ok:
+		(_main._gate_button as Button).pressed.emit()
+		await _frames(3)
+	return btn_ok
+
 func _run() -> void:
 	print("=== BMS Carrom v9 entry-flow tests ===")
 	_had_save = FileAccess.file_exists(SAVE_PATH)
@@ -202,6 +213,7 @@ func _test_fresh_install() -> void:
 	_new_main()
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 10.0)
 	_check("entry: home is up first on a fresh install", home_ok)
+	await _tap_launch_gate()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry: login-choice screen overlays home on a fresh install", entry_ok)
 	_check("entry: only one login screen at launch (the entry screen)", entry_ok)
@@ -228,6 +240,7 @@ func _test_fresh_install() -> void:
 ## launch continues to home (v9 entry — the old flow went straight
 ## to home; the entry screen is the only difference).
 func _tap_guest_to_home() -> bool:
+	await _tap_launch_gate()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry: login-choice screen shows", entry_ok)
 	if not entry_ok:
@@ -253,6 +266,7 @@ func _test_saved_anon_restore() -> void:
 	_new_main()
 	var home_ok := await _wait_for_condition(func() -> bool: return _main._home != null, 20.0)
 	_check("entry: home appears on the re-launch", home_ok)
+	await _tap_launch_gate()
 	_check("entry: re-launch restores the SAME anon uid", Supabase.user_id == uid, Supabase.user_id)
 	_check("entry: re-launch shows no login screen", _main._entry == null)
 	_check("entry: re-launch shows no entry screen", _main._entry == null)
@@ -265,10 +279,11 @@ func _test_expired_session() -> void:
 	Save.save()
 	await _free_main()
 	_new_main()
+	await _tap_launch_gate()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 20.0)
 	_check("entry: expired session shows the entry screen", entry_ok)
 	_check("entry: expired session shows the expired notice", _main._entry != null and _find_label_containing(_main._entry, "expired") != null)
-	_check("entry: expired session shows no home", _main._home == null)
+	_check("entry: expired login on top of home", _main._entry != null and _main._entry.get_index() == _main.get_child_count() - 1)
 
 # --- offline: entry screen, Guest, then home; bots play, online says so ---
 func _test_offline() -> void:
@@ -410,6 +425,7 @@ func _test_facebook_not_configured() -> void:
 	_reset_save_fresh()
 	await _free_main()
 	_new_main()
+	await _tap_launch_gate()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry fb: login-choice screen shows", entry_ok)
 	if not entry_ok:
@@ -453,6 +469,7 @@ func _test_facebook_return() -> void:
 	Accounts.set_native_login_test_plugin(mock)
 	await _free_main()
 	_new_main()
+	await _tap_launch_gate()
 	var entry_ok := await _wait_for_condition(func() -> bool: return _main._entry != null, 10.0)
 	_check("entry fb: login-choice screen shows", entry_ok)
 	if not entry_ok:
