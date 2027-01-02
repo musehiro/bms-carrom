@@ -81,6 +81,7 @@ var _sim_interstitial_done := false
 # A warm_up() preload leaves this false and just stays preloaded.
 var _interstitial_show_pending := false
 var _interstitial_in_flight := false # Dec 16: X-exit guard, one at a time
+var _interstitial_force := true # Jan2: remembered across the staggered start
 var _simulated := false
 # F9: AdMob init is deferred off the startup path — the native SDK init
 # call lives in initialize_sdk() below, not in _ready().
@@ -281,6 +282,50 @@ func _any_load_in_flight() -> bool:
 	return _preload_rewarded_loading or _preload_interstitial_loading \
 		or _rewarded_loading or _interstitial_loading
 
+## Jan 2 (user phone, every ad place): the game exited BEFORE
+## every ad played, not only the wheel. Audit of all ad sites
+## (13 rewarded taps, result-exit interstitial x2, match + VS
+## banners) found one shared shape at this choke point: the
+## first ad of a session ran MobileAds.initialize() AND the
+## native load in the same call stack as the tap, over a heavy
+## animated screen; slot 2 of a two-ad sequence loaded in the
+## same frame slot 1 dismissed; a banner load could run beside
+## a full-screen load. Fix here so EVERY site gets it: slot
+## starts are staggered — first init settles before any load,
+## every start waits a beat after the tap, slot 2 waits for
+## the native activity teardown, and a start waits out an
+## in-flight banner load (bounded). State/guards are set by
+## the caller immediately, so double-taps and busy buttons
+## behave exactly as before; only the native load moves.
+const FIRST_INIT_SETTLE_SEC := 0.7
+const SLOT_START_SETTLE_SEC := 0.35
+const BETWEEN_SLOTS_SETTLE_SEC := 0.6
+
+func _defer_slot_start(kind: String, gen: int, delay: float,
+		banner_waits: int = 0) -> void:
+	if get_tree() == null:
+		_start_slot_now(kind, gen)
+		return
+	get_tree().create_timer(delay).timeout.connect(func() -> void:
+		if kind == "rewarded":
+			if not _rewarded_active or gen != _rewarded_gen:
+				return # cancelled while settling: no load, no settle
+		else:
+			if not _interstitial_in_flight or gen != _interstitial_gen:
+				return
+		if (_match_banner_loading or _vs_banner_loading) \
+				and banner_waits < 6:
+			_defer_slot_start(kind, gen, 0.3, banner_waits + 1)
+			return
+		_start_slot_now(kind, gen))
+
+func _start_slot_now(kind: String, gen: int) -> void:
+	if kind == "rewarded":
+		if _rewarded_active and gen == _rewarded_gen:
+			_start_rewarded_slot()
+	elif _interstitial_in_flight and gen == _interstitial_gen:
+		_start_interstitial_slot(_interstitial_force)
+
 ## A load finished/failed or an ad dismissed: start whatever was
 ## deferred (a pending show first, then preloads) — still one
 ## native load at a time, never behind a showing ad.
@@ -375,6 +420,9 @@ func show_match_banner() -> bool:
 		return false # Dec31: no native banner during play on 4GB/1GB
 	if not _forced_ads_allowed():
 		return false
+	if _rewarded_active or _interstitial_in_flight \
+			or _fullscreen_showing() or _any_load_in_flight():
+		return false # Jan2: never load a banner beside a full-screen ad load/show
 	# Dec 19 night crash-again (user v14.7: board shown, then the
 	# app closes entering a match): this banner was the FIRST
 	# native AdMob call of the session, 0.6 s after the board
@@ -432,8 +480,13 @@ func hide_match_banner() -> void:
 ## the intended reserved slot/placeholder. No fill / headless
 ## keeps the labelled placeholder. Same gate + test IDs.
 func show_vs_banner() -> bool:
+	if _preload_minimal:
+		return false # Jan2: same weak-phone gate as match banner — a 300x250 native load on 4GB/1GB is an exit risk, placeholder stays
 	if not _forced_ads_allowed():
 		return false
+	if _rewarded_active or _interstitial_in_flight \
+			or _fullscreen_showing() or _any_load_in_flight():
+		return false # Jan2: never load a banner beside a full-screen ad load/show
 	# Same Dec 19 night rule as show_match_banner: the VS banner
 	# never starts the native SDK either — placeholder until an
 	# explicit ad use has initialized it.
@@ -541,7 +594,10 @@ func show_rewarded(reason: String, count: int = 1) -> void:
 	if not _ads_allowed():
 		rewarded_failed.emit(reason)
 		return
+	var first_init := not _sdk_initialized
 	initialize_sdk()
+	hide_match_banner()
+	hide_vs_banner()
 	_seq_gen += 1
 	_rewarded_gen = _seq_gen
 	_rewarded_active = true
@@ -550,7 +606,10 @@ func show_rewarded(reason: String, count: int = 1) -> void:
 	_seq_reason = reason
 	_rew_remaining = maxi(0, count - 1)
 	_seq_remaining = _rew_remaining
-	_start_rewarded_slot()
+	# Jan2: never init+load in the tap's call stack (see
+	# _defer_slot_start) — every rewarded site benefits.
+	_defer_slot_start("rewarded", _rewarded_gen,
+		FIRST_INIT_SETTLE_SEC if first_init else SLOT_START_SETTLE_SEC)
 
 ## Fix 7: cancel the optional (rewarded) sequence — Win/Lose X
 ## during optional-ad loading. Bumps the generation so every
@@ -648,7 +707,10 @@ func _rewarded_slot_earned(simulated: bool) -> void:
 	if _rew_remaining > 0:
 		_rew_remaining -= 1
 		_seq_remaining = _rew_remaining
-		_start_rewarded_slot()
+		# Jan2: slot 2 loads after the dismiss teardown settles,
+		# never in the dismiss frame itself.
+		_defer_slot_start("rewarded", _rewarded_gen,
+			BETWEEN_SLOTS_SETTLE_SEC)
 		return
 	_rewarded_active = false
 	_seq_kind = ""
@@ -900,13 +962,21 @@ func _show_interstitial(force: bool, count: int = 1) -> bool:
 	if not force and Save.interstitial_counter % AdsConfig.INTERSTITIAL_EVERY_N_MATCHES != 0:
 		return false
 	_interstitial_in_flight = true
+	_interstitial_force = force
+	var first_init := not _sdk_initialized
 	initialize_sdk()
+	hide_match_banner()
+	hide_vs_banner()
 	_seq_gen += 1
 	_interstitial_gen = _seq_gen
 	_seq_kind = "interstitial"
 	_int_remaining = maxi(0, count - 1)
 	_seq_remaining = _int_remaining
-	_start_interstitial_slot(force)
+	# Jan2: staggered start, same as rewarded (see
+	# _defer_slot_start). force only picks the simulated length;
+	# the real slot start is identical either way.
+	_defer_slot_start("interstitial", _interstitial_gen,
+		FIRST_INIT_SETTLE_SEC if first_init else SLOT_START_SETTLE_SEC)
 	return true
 
 func _start_interstitial_slot(force: bool = true) -> void:
@@ -966,7 +1036,9 @@ func _interstitial_slot_done() -> void:
 	if _int_remaining > 0:
 		_int_remaining -= 1
 		_seq_remaining = _int_remaining
-		_start_interstitial_slot(true)
+		# Jan2: slot 2 after teardown settle (see rewarded).
+		_defer_slot_start("interstitial", _interstitial_gen,
+			BETWEEN_SLOTS_SETTLE_SEC)
 		return
 	_seq_kind = ""
 	_seq_remaining = 0

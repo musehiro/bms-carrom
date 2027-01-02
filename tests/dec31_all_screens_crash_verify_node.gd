@@ -40,9 +40,9 @@ func _ready() -> void:
 	_check("shop no ad preload", not shop_src.contains("Ads.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.55/195", presets.contains("version/code=195")
-		and presets.contains("version/name=\"14.55\"")
-		and upd.contains("MY_VERSION_CODE := 195"))
+	_check("version sync 14.56/196", presets.contains("version/code=196")
+		and presets.contains("version/name=\"14.56\"")
+		and upd.contains("MY_VERSION_CODE := 196"))
 	# Jan 1 home freeze after Gmail:
 	var rf_src := _read("res://scripts/remote_flags.gd")
 	_check("flags cached before home", rf_src.contains("load_cached")
