@@ -302,7 +302,6 @@ var _core_init_done := false
 # every home show re-checks the ad/art warm-up, so a no-fill
 # failure retries on the next home instead of never. The guard
 # only stops duplicate timers stacking while one is pending.
-var _ads_preload_timer_pending := false
 var _page_preload_timer_pending := false
 
 ## Dec 21 (user, v14.11 phone): tapping the app felt stuck/hitchy
@@ -1311,7 +1310,6 @@ func _finish_entry_to_home() -> void:
 		_dismiss_entry_overlay()
 		_home.refresh()
 		Engine.max_fps = 30 # Jan1: menus 30fps every tier
-		_schedule_ads_preload() # Dec 23: every home re-checks
 		if _preload != null:
 			_schedule_page_preload(_home)
 		_log_memory("home after entry (reused)")
@@ -1729,21 +1727,10 @@ func _on_match_exit_to_home() -> void:
 	flow.player_name = Save.player_name
 	flow.opponent_name = opp
 	add_child(flow)
-	# Dec 23 v14.25: warm the result ads ~2.5 s after the result
-	# window is up (NOT the same stack as match teardown / win
-	# art — Dec 21 freeze lesson), so WATCH AD and the HOME
-	# interstitial are instant from cache. Guarded: only while
-	# this result flow is still the live one and no new match
-	# has started. preload_ads dedupes cached/loading formats.
-	# Dec31 crash: NO ad preload on result for low/minimal (4GB/1GB);
-	# native ad load on top of win art was the exit peak. Full only, delayed.
-	# Dec31 user: preload in background so the coin tap never loads.
-	# All tiers, 3s after result settles (match freed, particles done);
-	# low/minimal policy = rewarded only, one native load.
-	Ads.set_preload_policy(_ram_tier() != "full")
-	get_tree().create_timer(3.0).timeout.connect(func() -> void:
-		if _match == null and _winlose_flow == flow and is_instance_valid(flow):
-			Ads.preload_ads())
+	# Jan 2 (user): ad preload REMOVED. No background ad load
+	# after a win — that load landing on home+wheel exited the
+	# game. Result ads load on demand when tapped / on HOME exit.
+	Ads.set_preload_policy(_ram_tier() != "full") # banner tier gate only
 	flow.ad_requested.connect(func(kind: String) -> void:
 		# Dec 16 (user): "extra"/"small" = optional rewarded ad on
 		# the Win/Lose window (credit handled in _on_rewarded_earned,
@@ -1920,33 +1907,6 @@ func _on_chest_popup_closed() -> void:
 ## 5 s, until the entry overlay is gone (guest/Google done) —
 ## ads still never load before registration, exactly as the v9
 ## gate always said.
-func _schedule_ads_preload(retry: bool = false) -> void:
-	# Dec 23 v14.25 TikTok-style preload (user): warm 1 rewarded
-	# + 1 interstitial while the MENU is idle so WATCH AD and
-	# result HOME play instantly — on minimal-RAM phones too
-	# (Dec 22 skipped them, so 1 GB always download-waited).
-	# Still never stacked on login/entry: a few seconds of
-	# settled home first (minimal 6 s, other tiers 3 s), and
-	# while entry / a match / a pending native login blocks,
-	# retry every ~5 s. Every home show re-checks (in-flight
-	# guard only): preload_ads dedupes cached/loading formats,
-	# and a no-fill failure retries on the next home.
-	if _ads_preload_timer_pending:
-		return
-	_ads_preload_timer_pending = true
-	Ads.set_preload_policy(_ram_tier() != "full") # Dec31 4GB+1GB rewarded-only preload
-	var delay := 5.0 if retry else (45.0 if _ram_tier() != "full" else 20.0) # Jan1: ads never load in first home seconds
-	get_tree().create_timer(delay).timeout.connect(func() -> void:
-		_ads_preload_timer_pending = false
-		if _entry != null or _match != null or Accounts.is_login_pending() \
-				or (_preload != null and not _preload.is_done()):
-			# Dec31: never stack a native ad load on background
-			# art decoding — wait until the queue drains.
-			_schedule_ads_preload(true)
-			return
-		if _home != null and is_instance_valid(_home) and RemoteFlags.ads_preload:
-			Ads.preload_ads())
-
 func _schedule_page_preload(home_ref: Control, retry: bool = false) -> void:
 	# Dec 23 v14.25: next-screen art warmed on loader threads
 	# while the menu is idle. Minimal (1 GB): ONLY the
@@ -2066,10 +2026,7 @@ func _show_home() -> void:
 	_home.invite_send_chosen.connect(_on_invite_send_chosen)
 	_home.group_invite_send_chosen.connect(_on_group_invite_send_chosen)
 	_home.refresh()
-	# Dec 23 v14.25: EVERY home show re-checks the ad warm-up
-	# (settled-home delay + guards in _schedule_ads_preload;
-	# cached/loading formats dedupe inside Ads).
-	_schedule_ads_preload()
+	# Jan 2 (user): no ad preload on home — ads load on demand.
 	# Dec 17 page lag: warm the next pages' heavy art on loader
 	# threads while home is up (deduped; poll in _process).
 	if _preload != null:

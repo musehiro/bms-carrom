@@ -31,18 +31,18 @@ func _ready() -> void:
 			"win_user/bg.jpg", "lose_user/bg.jpg",
 			"stages_dec16/frame.png", "home_user/leader.png"]:
 		_check("warmed " + art, main_src.contains(art))
-	_check("ads wait for art queue", main_src.contains("not _preload.is_done()"))
+	_check("no ad preload call in main", not main_src.contains("Ads.preload_ads()"))
 	_check("transition helper", main_src.contains("func _await_transition()"))
 	_check("login window not covered: launch awaits home", main_src.contains("await _show_home()"))
 	_check("login window not covered: home under entry", main_src.contains("move_child(_home, _entry.get_index())"))
 	_check("transitions separated", main_src.count("await _await_transition()") >= 12,
 		str(main_src.count("await _await_transition()")))
-	_check("shop ad deferred", shop_src.contains("create_timer(3.0)") and not shop_src.contains("\n\tAds.preload_ads()"))
+	_check("shop no ad preload", not shop_src.contains("Ads.preload_ads()"))
 	var presets := _read("res://export_presets.cfg")
 	var upd := _read("res://scripts/update_check.gd")
-	_check("version sync 14.53/193", presets.contains("version/code=193")
-		and presets.contains("version/name=\"14.53\"")
-		and upd.contains("MY_VERSION_CODE := 193"))
+	_check("version sync 14.54/194", presets.contains("version/code=194")
+		and presets.contains("version/name=\"14.54\"")
+		and upd.contains("MY_VERSION_CODE := 194"))
 	# Jan 1 home freeze after Gmail:
 	var rf_src := _read("res://scripts/remote_flags.gd")
 	_check("flags cached before home", rf_src.contains("load_cached")

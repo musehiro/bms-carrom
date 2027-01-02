@@ -11,7 +11,7 @@ extends RefCounted
 const FLAGS_URL := "https://buddhikabms.github.io/carrom-version.json"
 const CACHE_PATH := "user://remote-flags.json"
 
-static var ads_preload := true
+static var ads_preload := false # Jan 2: preload removed in code
 static var page_preload := true
 static var home_fx := true
 static var changed_callback := Callable()
@@ -57,7 +57,7 @@ static func apply(flags: Dictionary) -> void:
 
 static func _apply(flags: Dictionary, notify: bool) -> void:
 	var old := [ads_preload, page_preload, home_fx]
-	ads_preload = bool(flags.get("ads_preload", true))
+	ads_preload = false # Jan 2: server flag can never re-enable preload
 	page_preload = bool(flags.get("page_preload", true))
 	home_fx = bool(flags.get("home_fx", true))
 	var f := FileAccess.open(CACHE_PATH, FileAccess.WRITE)

@@ -89,12 +89,7 @@ func _ready() -> void:
 	royal_timer.timeout.connect(_refresh_royal)
 	add_child(royal_timer)
 	royal_timer.start()
-	# Dec31 all-screens audit: never load a native ad on the
-	# shop tap frame, stacked on shop art decoding. Warm it
-	# once the page has settled; home already warms it too.
-	get_tree().create_timer(3.0).timeout.connect(func() -> void:
-		if is_inside_tree():
-			Ads.preload_ads())
+	# Jan 2 (user): ad preload removed — shop ads load on tap.
 	_section(box, "PREMIUM CHESTS")
 	_row3(box, [
 		["PRO CHEST", "100 GEMS", func() -> void: _buy_chest(100)],
