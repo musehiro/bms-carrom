@@ -1820,7 +1820,7 @@ func _show_lucky_shot() -> void:
 	add_child(_lucky_shot)
 	_lucky_shot.setup()
 	_lucky_shot.closed.connect(_on_lucky_shot_closed)
-	_lucky_shot.ad_requested.connect(func() -> void: Ads.maybe_show_interstitial())
+	# Jan 2: no interstitial after the free wheel spin (exit on landing).
 
 func _on_lucky_shot_closed() -> void:
 	_lucky_shot = null

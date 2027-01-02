@@ -25,7 +25,6 @@ extends Control
 ## gold pointer, gold SPIN button.
 
 signal closed
-signal ad_requested
 
 # Our own reward table: one prize per wedge, {"coins": n, "gems": m}.
 # Never the reference's numbers. Gems are the scarce free earn.
@@ -357,7 +356,13 @@ func _land_on(index: int) -> void:
 		status_label.text = "You won ◉ %d coins!" % granted_coins
 	balance_label.text = "Balance: ◉ %d · ◆ %d" % [Save.coins, Save.gems]
 	_celebrate()
-	emit_signal("ad_requested")
+	# Jan 2 (user phone): NO ad after the free spin. Landing used
+	# to emit ad_requested -> Ads.maybe_show_interstitial(), so on
+	# a fresh session the first native SDK init + on-demand
+	# interstitial load/show stacked on home+wheel+particles the
+	# moment the wheel landed and the game exited. The free daily
+	# spin is ad-free by design (header); ads stay on explicit
+	# rewarded taps and the result exit sequence.
 	spin_button.disabled = true
 	if spin_center: spin_center.disabled = true
 	spin_button.text = "SPIN TOMORROW"
